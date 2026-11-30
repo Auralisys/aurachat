@@ -128,7 +128,7 @@
                 </div>
               </div>
               <div class="composer__project"><button id="project-select" class="model-select__trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="project-menu" data-i18n-aria-label="chat.project"><svg data-icon="project" aria-hidden="true"></svg><span id="project-name"></span><svg data-icon="chevron" aria-hidden="true"></svg></button><div id="project-menu" class="model-menu" role="menu" data-i18n-aria-label="chat.project" hidden></div></div>
-              <p id="attachment-note" class="composer-note" data-i18n="chat.attachment_note" hidden></p><p id="linked-note" class="composer-note" data-i18n="chat.linked_note" hidden></p><p id="composer-status" class="composer-note" role="status" hidden></p>
+              <p id="attachment-note" class="composer-note" data-i18n="chat.attachment_note" hidden></p><p id="linked-note" class="composer-note" data-i18n="chat.linked_note" hidden></p>
               <p class="composer__hint" data-i18n="chat.hint"></p>
             </div>
             <aside id="activity-dock" class="activity-dock" data-i18n-aria-label="activity.title" hidden><div id="activity-card" class="activity-card"></div></aside>
@@ -149,13 +149,90 @@
             <button id="browser-back" type="button" class="icon-button" data-i18n-aria-label="browser.back" data-i18n-title="browser.back"><svg data-icon="back" aria-hidden="true"></svg></button>
             <button id="browser-forward" type="button" class="icon-button" data-i18n-aria-label="browser.forward" data-i18n-title="browser.forward"><svg data-icon="forward" aria-hidden="true"></svg></button>
             <button id="browser-reload" type="button" class="icon-button" data-i18n-aria-label="browser.reload" data-i18n-title="browser.reload"><svg data-icon="reload" aria-hidden="true"></svg></button>
-            <input id="browser-address" class="browser-address" type="text" inputmode="url" spellcheck="false" enterkeyhint="go" data-i18n-aria-label="browser.address" data-i18n-placeholder="browser.address_placeholder">
-            <button id="browser-capture" type="button" class="icon-button browser-capture" data-i18n-aria-label="browser.capture" data-i18n-title="browser.capture"><svg data-icon="capture" aria-hidden="true"></svg></button>
-            <button id="browser-external" type="button" class="icon-button" data-i18n-aria-label="browser.external" data-i18n-title="browser.external"><svg data-icon="external" aria-hidden="true"></svg></button>
+            <div class="browser-address-box">
+              <div class="browser-address-field">
+                <input id="browser-address" class="browser-address" type="text" inputmode="url" spellcheck="false" enterkeyhint="go" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox" aria-controls="browser-suggestions" data-i18n-aria-label="browser.address" data-i18n-placeholder="browser.address_placeholder">
+                <button id="browser-external" type="button" class="icon-button browser-external" data-i18n-aria-label="browser.external" data-i18n-title="browser.external"><svg data-icon="external" aria-hidden="true"></svg></button>
+              </div>
+              <div id="browser-suggestions" class="browser-suggestions" role="listbox" data-i18n-aria-label="browser.suggestions" hidden></div>
+            </div>
+            <button id="browser-share" type="button" class="browser-share" hidden><svg data-icon="computer" aria-hidden="true"></svg><span id="browser-share-label"></span></button>
+            <button id="browser-capture" type="button" class="browser-share browser-capture" data-i18n-title="browser.annotate_tip"><svg data-lucide="MessageSquarePlus" aria-hidden="true"></svg><span data-i18n="browser.annotate"></span></button>
+            <button id="browser-extensions" type="button" class="icon-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="browser-extensions-popover" data-i18n-aria-label="browser.extensions" data-i18n-title="browser.extensions"><svg data-lucide="Puzzle" aria-hidden="true"></svg></button>
+            <button id="browser-menu-button" type="button" class="icon-button" aria-haspopup="menu" aria-expanded="false" aria-controls="browser-menu" data-i18n-aria-label="browser.menu" data-i18n-title="browser.menu"><svg data-lucide="EllipsisVertical" aria-hidden="true"></svg></button>
+            <div id="browser-extensions-popover" class="browser-menu browser-menu--note" role="dialog" tabindex="-1" aria-labelledby="browser-extensions-title" hidden>
+              <h2 id="browser-extensions-title" data-i18n="browser.extensions"></h2>
+              <p data-i18n="browser.extensions_note"></p>
+            </div>
+            <div id="browser-menu" class="browser-menu" role="menu" tabindex="-1" aria-orientation="vertical" data-i18n-aria-label="browser.menu" hidden>
+              <button type="button" role="menuitem" data-menu="find"><svg data-lucide="Search" aria-hidden="true"></svg><span data-i18n="browser.find"></span></button>
+              <button type="button" role="menuitem" data-menu="print"><svg data-lucide="Printer" aria-hidden="true"></svg><span data-i18n="browser.print"></span></button>
+              <hr role="separator">
+              <div class="browser-menu__zoom" role="group" data-i18n-aria-label="browser.zoom">
+                <span data-i18n="browser.zoom"></span>
+                <button type="button" role="menuitem" data-menu="zoom-out" data-i18n-aria-label="browser.zoom_out" data-i18n-title="browser.zoom_out"><svg data-lucide="Minus" aria-hidden="true"></svg></button>
+                <output id="browser-zoom-value">100%</output>
+                <button type="button" role="menuitem" data-menu="zoom-in" data-i18n-aria-label="browser.zoom_in" data-i18n-title="browser.zoom_in"><svg data-lucide="Plus" aria-hidden="true"></svg></button>
+                <button type="button" role="menuitem" data-menu="zoom-reset" data-i18n-aria-label="browser.zoom_reset" data-i18n-title="browser.zoom_reset"><svg data-lucide="RotateCcw" aria-hidden="true"></svg></button>
+              </div>
+              <hr role="separator">
+              <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="browser-menu-devices" data-menu="device"><svg data-lucide="MonitorSmartphone" aria-hidden="true"></svg><span data-i18n="browser.device"></span><svg data-lucide="ChevronRight" class="browser-menu__more" aria-hidden="true"></svg></button>
+              <div id="browser-menu-devices" class="browser-menu__sub" role="group" data-i18n-aria-label="browser.device" hidden>
+                <button type="button" role="menuitemradio" aria-checked="true" data-device=""><span data-i18n="browser.device_responsive"></span><svg data-lucide="Check" class="browser-menu__check" aria-hidden="true"></svg></button>
+                <button type="button" role="menuitemradio" aria-checked="false" data-device="phone"><span data-i18n="browser.device_phone"></span><small>390 × 844</small><svg data-lucide="Check" class="browser-menu__check" aria-hidden="true"></svg></button>
+                <button type="button" role="menuitemradio" aria-checked="false" data-device="tablet"><span data-i18n="browser.device_tablet"></span><small>820 × 1180</small><svg data-lucide="Check" class="browser-menu__check" aria-hidden="true"></svg></button>
+                <button type="button" role="menuitemradio" aria-checked="false" data-device="laptop"><span data-i18n="browser.device_laptop"></span><small>1280 × 800</small><svg data-lucide="Check" class="browser-menu__check" aria-hidden="true"></svg></button>
+              </div>
+              <button type="button" role="menuitem" data-menu="capture"><svg data-lucide="Camera" aria-hidden="true"></svg><span data-i18n="browser.screenshot"></span></button>
+              <hr role="separator">
+              <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu="autofill" disabled><svg data-lucide="KeyRound" aria-hidden="true"></svg><span data-i18n="browser.autofill"></span><svg data-lucide="Check" class="browser-menu__check" aria-hidden="true"></svg></button>
+              <button type="button" role="menuitem" data-menu="downloads"><svg data-lucide="Download" aria-hidden="true"></svg><span data-i18n="browser.downloads"></span></button>
+              <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="browser-menu-history" data-menu="history"><svg data-lucide="History" aria-hidden="true"></svg><span data-i18n="browser.history"></span><svg data-lucide="ChevronRight" class="browser-menu__more" aria-hidden="true"></svg></button>
+              <div id="browser-menu-history" class="browser-menu__sub" role="group" data-i18n-aria-label="browser.history" hidden></div>
+              <button type="button" role="menuitem" data-menu="clear"><svg data-lucide="Trash2" aria-hidden="true"></svg><span data-i18n="browser.clear"></span></button>
+              <hr role="separator">
+              <button type="button" role="menuitem" data-menu="settings"><svg data-lucide="Settings" aria-hidden="true"></svg><span data-i18n="browser.settings"></span></button>
+            </div>
           </form>
           <div id="browser-progress" class="browser-progress" hidden></div>
-          <p id="browser-status" class="browser-status" role="status" hidden></p>
+          <form id="browser-find" class="browser-find" role="search" hidden>
+            <input id="browser-find-input" type="text" spellcheck="false" autocomplete="off" enterkeyhint="search" maxlength="200" data-i18n-aria-label="browser.find" data-i18n-placeholder="browser.find">
+            <span id="browser-find-count" class="browser-find__count" role="status" aria-live="polite"></span>
+            <button id="browser-find-prev" type="button" class="icon-button" data-i18n-aria-label="browser.find_prev" data-i18n-title="browser.find_prev"><svg data-lucide="ChevronUp" aria-hidden="true"></svg></button>
+            <button id="browser-find-next" type="button" class="icon-button" data-i18n-aria-label="browser.find_next" data-i18n-title="browser.find_next"><svg data-lucide="ChevronDown" aria-hidden="true"></svg></button>
+            <button id="browser-find-close" type="button" class="icon-button" data-i18n-aria-label="browser.find_close" data-i18n-title="browser.find_close"><svg data-lucide="X" aria-hidden="true"></svg></button>
+          </form>
           <div id="browser-view" class="browser-view">
+            <div id="browser-device-caption" class="browser-device-caption" aria-live="polite" hidden></div>
+            <section id="browser-annotate" class="browser-annotate" role="dialog" aria-modal="false" aria-labelledby="browser-annotate-title" hidden>
+              <h2 id="browser-annotate-title" class="sr-only" data-i18n="browser.annotate_title"></h2>
+              <p id="browser-annotate-help" class="sr-only" data-i18n="browser.annotate_help"></p>
+              <div id="browser-annotate-live" class="sr-only" aria-live="polite"></div>
+              <div id="browser-annotate-stage" class="browser-annotate__stage" tabindex="0" aria-describedby="browser-annotate-help">
+                <div id="browser-annotate-frame" class="browser-annotate__frame">
+                  <img id="browser-annotate-image" class="browser-annotate__image" alt="" draggable="false">
+                  <div id="browser-annotate-box" class="browser-annotate__box" hidden><span id="browser-annotate-tag" class="browser-annotate__tag"></span></div>
+                  <div id="browser-annotate-markers" class="browser-annotate__markers">
+                    <span id="browser-annotate-ghost" class="browser-annotate__ghost" hidden><svg data-lucide="MessageSquare" aria-hidden="true"></svg></span>
+                  </div>
+                </div>
+                <form id="browser-annotate-pill" class="browser-annotate__pill" hidden>
+                  <div class="browser-annotate__row">
+                    <button id="browser-annotate-info" type="button" class="icon-button" aria-expanded="false" aria-controls="browser-annotate-details" data-i18n-aria-label="browser.annotate_details" data-i18n-title="browser.annotate_details"><svg data-lucide="SlidersHorizontal" aria-hidden="true"></svg></button>
+                    <textarea id="browser-annotate-text" rows="1" maxlength="1000" data-i18n-aria-label="browser.annotate_placeholder" data-i18n-placeholder="browser.annotate_placeholder"></textarea>
+                    <button id="browser-annotate-mic" type="button" class="icon-button annotator__mic" data-i18n-aria-label="annotations.dictate" data-i18n-title="annotations.dictate"><svg data-icon="mic" aria-hidden="true"></svg></button>
+                    <button id="browser-annotate-delete" type="button" class="icon-button" data-i18n-aria-label="annotations.remove" data-i18n-title="annotations.remove" hidden><svg data-lucide="Trash2" aria-hidden="true"></svg></button>
+                    <button id="browser-annotate-submit" type="submit" class="browser-annotate__submit" data-i18n-aria-label="browser.annotate_submit" data-i18n-title="browser.annotate_submit" disabled><svg data-lucide="Check" aria-hidden="true"></svg></button>
+                  </div>
+                  <div id="browser-annotate-details" class="browser-annotate__details" hidden></div>
+                </form>
+              </div>
+              <footer class="browser-annotate__foot">
+                <span id="browser-annotate-count" class="browser-annotate__count" role="status"></span>
+                <button id="browser-annotate-cancel" type="button" class="btn" data-i18n="annotations.cancel"></button>
+                <button id="browser-annotate-attach" type="button" class="btn btn--primary" data-i18n="browser.annotate_attach"></button>
+              </footer>
+            </section>
             <div id="file-previews" hidden></div>
             <div id="browser-empty" class="browser-empty">
               <section class="newtab-section" aria-labelledby="panel-tools-title">
@@ -167,6 +244,7 @@
                   <button type="button" data-panel-tool="agents"><svg data-icon="agents" aria-hidden="true"></svg><span class="panel-tool__text"><span class="panel-tool__title" data-i18n="activity.agents"></span><span class="panel-tool__info" data-panel-info="agents"></span></span><kbd>Ctrl+Shift+A</kbd></button>
                   <button type="button" data-panel-tool="outputs"><svg data-icon="file" aria-hidden="true"></svg><span class="panel-tool__text"><span class="panel-tool__title" data-i18n="activity.outputs"></span><span class="panel-tool__info" data-panel-info="outputs"></span></span><kbd>Ctrl+Shift+O</kbd></button>
                   <button type="button" data-panel-tool="sources"><svg data-icon="sources" aria-hidden="true"></svg><span class="panel-tool__text"><span class="panel-tool__title" data-i18n="activity.sources"></span><span class="panel-tool__info" data-panel-info="sources"></span></span><kbd>Ctrl+Shift+F</kbd></button>
+                  <button type="button" data-panel-tool="plan"><svg data-icon="plan" aria-hidden="true"></svg><span class="panel-tool__text"><span class="panel-tool__title" data-i18n="activity.plan"></span><span class="panel-tool__info" data-panel-info="plan"></span></span><kbd>Ctrl+Shift+P</kbd></button>
                 </div>
                 <p id="panel-git-note" data-i18n="panel.git_note" hidden></p>
               </section>
@@ -216,7 +294,7 @@
     <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
       <h2 id="help-title" data-i18n="menu.help"></h2>
       <p data-i18n="help.intro"></p>
-      <dl><div><dt data-i18n="sidebar.new_chat"></dt><dd><kbd>Ctrl + N</kbd></dd></div><div><dt data-i18n="ui.collapse"></dt><dd><kbd>Ctrl + B</kbd></dd></div><div><dt data-i18n="titlebar.settings"></dt><dd><kbd>Ctrl + ,</kbd></dd></div><div><dt data-i18n="help.send"></dt><dd><kbd>Enter</kbd></dd></div><div><dt data-i18n="help.new_line"></dt><dd><kbd>Shift + Enter</kbd></dd></div><div><dt data-i18n="help.panel_git"></dt><dd><kbd>Ctrl + Shift + G</kbd></dd></div><div><dt data-i18n="help.panel_shells"></dt><dd><kbd>Ctrl + Shift + S</kbd></dd></div><div><dt data-i18n="help.panel_agents"></dt><dd><kbd>Ctrl + Shift + A</kbd></dd></div><div><dt data-i18n="help.panel_outputs"></dt><dd><kbd>Ctrl + Shift + O</kbd></dd></div><div><dt data-i18n="help.panel_sources"></dt><dd><kbd>Ctrl + Shift + F</kbd></dd></div></dl>
+      <dl><div><dt data-i18n="sidebar.new_chat"></dt><dd><kbd>Ctrl + N</kbd></dd></div><div><dt data-i18n="ui.collapse"></dt><dd><kbd>Ctrl + B</kbd></dd></div><div><dt data-i18n="titlebar.settings"></dt><dd><kbd>Ctrl + ,</kbd></dd></div><div><dt data-i18n="help.send"></dt><dd><kbd>Enter</kbd></dd></div><div><dt data-i18n="help.new_line"></dt><dd><kbd>Shift + Enter</kbd></dd></div><div><dt data-i18n="help.panel_git"></dt><dd><kbd>Ctrl + Shift + G</kbd></dd></div><div><dt data-i18n="help.panel_shells"></dt><dd><kbd>Ctrl + Shift + S</kbd></dd></div><div><dt data-i18n="help.panel_agents"></dt><dd><kbd>Ctrl + Shift + A</kbd></dd></div><div><dt data-i18n="help.panel_outputs"></dt><dd><kbd>Ctrl + Shift + O</kbd></dd></div><div><dt data-i18n="help.panel_sources"></dt><dd><kbd>Ctrl + Shift + F</kbd></dd></div><div><dt data-i18n="help.panel_plan"></dt><dd><kbd>Ctrl + Shift + P</kbd></dd></div></dl>
       <form method="dialog"><button class="btn btn--primary" data-i18n="modal.close"></button></form>
     </dialog>
     <div id="settings-overlay" class="overlay" hidden>
@@ -269,6 +347,8 @@
           <p data-i18n="mcp.cookies_note"></p>
           <label class="preference-row"><span data-i18n="mcp.passwords"></span><input id="browser-save-passwords" type="checkbox" aria-describedby="browser-passwords-note" disabled></label>
           <p id="browser-passwords-note" class="settings-hint" data-i18n="mcp.passwords_note"></p>
+          <label class="preference-row"><span data-i18n="browser.suggest_setting"></span><input id="browser-suggest-google" type="checkbox" aria-describedby="browser-suggest-note"></label>
+          <p id="browser-suggest-note" class="settings-hint" data-i18n="browser.suggest_note"></p>
         </section>
         <section id="settings-skills" hidden>
           <div class="settings-section-head"><div><h3 data-i18n="skills.settings_title"></h3><p data-i18n="skills.settings_note"></p></div><button id="skills-refresh" class="btn" data-i18n="skills.refresh"></button></div>
@@ -290,11 +370,14 @@
     <script src="vendor/purify.min.js"></script>
     <dialog id="permission-confirm" class="permission-confirm" aria-labelledby="permission-confirm-title"><form method="dialog"><svg data-icon="shield" aria-hidden="true"></svg><h2 id="permission-confirm-title" data-i18n="permissions.confirm_title"></h2><p id="permission-confirm-project"></p><p data-i18n="permissions.full_description"></p><p data-i18n="permissions.command_scope"></p><div><button value="deny" data-i18n="project.cancel" autofocus></button><button value="allow" class="approval-allow" data-i18n="permissions.confirm_full"></button></div></form></dialog>
     <dialog id="model-confirm" class="permission-confirm model-confirm" aria-labelledby="model-confirm-title"><form method="dialog"><svg data-icon="cpu" aria-hidden="true"></svg><h2 id="model-confirm-title" data-i18n="chat.model_change_title"></h2><p data-i18n="chat.model_change_body"></p><div><button value="stay" data-i18n="chat.model_change_stay" autofocus></button><button value="switch" class="approval-allow" data-i18n="chat.model_change_switch"></button></div></form></dialog>
+    <div id="snackbar" class="snackbar" hidden><span id="snackbar-text" class="snackbar__text" role="status"></span><button id="snackbar-close" type="button" class="icon-button" data-i18n-aria-label="modal.close" data-i18n-title="modal.close"><svg data-icon="close" aria-hidden="true"></svg></button></div>
+    <script src="snackbar.js"></script>
     <script src="permissions.js"></script>
     <script src="questions.js"></script>
     <script src="voice.js"></script>
     <script src="activity.js"></script>
     <script src="git.js"></script>
+    <script src="plan.js"></script>
     <script src="chat-scroll.js"></script>
     <script src="chat-rail.js"></script>
     <script src="chat-progress.js"></script>
@@ -311,6 +394,9 @@
     <script src="video.js"></script>
     <script src="image-annotations.js"></script>
     <script src="browser.js"></script>
+    <script src="browser-suggest.js"></script>
+    <script src="browser-menu.js"></script>
+    <script src="browser-annotate.js"></script>
     <script src="vendor/xterm.js"></script>
     <script src="vendor/xterm-fit.js"></script>
     <script src="terminal.js"></script>
@@ -318,6 +404,8 @@
     <dialog id="git-push-confirm" class="permission-confirm" aria-labelledby="git-push-title"><form method="dialog"><h2 id="git-push-title" data-i18n="git.confirm_push"></h2><p id="git-push-target"></p><p data-i18n="git.push_note"></p><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="push" class="approval-allow" data-i18n="git.push"></button></div></form></dialog>
     <dialog id="terminal-close-confirm" class="permission-confirm" aria-labelledby="terminal-close-title" aria-describedby="terminal-close-note"><form method="dialog"><h2 id="terminal-close-title" data-i18n="terminal.close_title"></h2><p id="terminal-close-note"></p><label class="confirm-skip"><input id="terminal-close-skip" type="checkbox"><span data-i18n="terminal.close_skip"></span></label><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="close" class="git-discard-confirm-action" data-i18n="terminal.close_confirm"></button></div></form></dialog>
     <dialog id="git-discard-confirm" class="permission-confirm" aria-labelledby="git-discard-title" aria-describedby="git-discard-note"><form method="dialog"><h2 id="git-discard-title" data-i18n="git.discard_title"></h2><p id="git-discard-note" data-i18n="git.discard_note"></p><ul id="git-discard-files"></ul><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="discard" class="git-discard-confirm-action" data-i18n="git.discard_confirm"></button></div></form></dialog>
+    <dialog id="browser-clear-confirm" class="permission-confirm" aria-labelledby="browser-clear-title" aria-describedby="browser-clear-note"><form method="dialog"><h2 id="browser-clear-title" data-i18n="browser.clear_title"></h2><p id="browser-clear-note" data-i18n="browser.clear_note"></p><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="clear" class="git-discard-confirm-action" data-i18n="browser.clear_confirm"></button></div></form></dialog>
+    <dialog id="browser-annotate-discard" class="permission-confirm" aria-labelledby="browser-annotate-discard-title" aria-describedby="browser-annotate-discard-note"><form method="dialog"><h2 id="browser-annotate-discard-title" data-i18n="browser.annotate_discard_title"></h2><p id="browser-annotate-discard-note" data-i18n="browser.annotate_discard_note"></p><div><button value="cancel" data-i18n="annotations.cancel" autofocus></button><button value="discard" class="git-discard-confirm-action" data-i18n="browser.annotate_discard_confirm"></button></div></form></dialog>
     <dialog id="update-dialog" class="update-dialog" aria-labelledby="update-title" aria-describedby="update-message" tabindex="-1">
       <img src="assets/logo-auralisys.svg" alt="" />
       <h2 id="update-title"></h2>

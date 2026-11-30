@@ -1,5 +1,5 @@
-// UI-only Git actions: previews never mutate the repository; commit/push need confirmation.
-const gitView = {key:null, root:null, manualRoot:false, repositories:null, truncated:false, epoch:0, operation:0, data:null, error:'', statusError:'', loading:false, working:false, staging:null, preview:null, message:'', combined:false, panel:null, editor:null, refreshTimer:null};
+// Git panel in the style of VS Code's Source Control: staging is mirrored locally, the commit is direct and the push asks for confirmation.
+const gitView = {key:null, root:null, manualRoot:false, repositories:null, truncated:false, epoch:0, operation:0, data:null, error:'', statusError:'', loading:false, working:false, staging:null, message:'', collapsed:{staged:false, unstaged:false}, panel:null, editor:null, refreshTimer:null};
 
 function gitProject() {
   return activeConversation()?.project || state.data.projects.find(p => p.id === state.pendingProjectId);
@@ -11,7 +11,7 @@ function gitContext() {
   if (gitView.key !== key) {
     if ($('#git-push-confirm')?.open) $('#git-push-confirm').close('cancel');
     if ($('#git-discard-confirm')?.open) $('#git-discard-confirm').close('cancel');
-    Object.assign(gitView, {key, root:project?.source_folders?.[0], manualRoot:false, repositories:null, truncated:false, epoch:gitView.epoch + 1, data:null, error:'', statusError:'', loading:false, working:false, staging:null, preview:null, message:'', panel:null, editor:null});
+    Object.assign(gitView, {key, root:project?.source_folders?.[0], manualRoot:false, repositories:null, truncated:false, epoch:gitView.epoch + 1, data:null, error:'', statusError:'', loading:false, working:false, staging:null, message:'', panel:null, editor:null});
     if (project && gitView.root) queueMicrotask(() => refreshGit());
   }
   return project;
@@ -41,12 +41,12 @@ async function refreshGit(background = false) {
       if (!gitView.repositories.includes(root)) {
         root = gitView.root = gitView.repositories[0] || null;
         gitView.manualRoot = false;
-        gitView.data = null;gitView.preview = null;gitView.message = '';gitView.editor = null;
+        gitView.data = null;gitView.message = '';gitView.editor = null;
       }
     }
     if (!root) {gitView.data = null;gitView.statusError = '';return;}
     let data;
-    if (gitView.repositories.length > 1 && !gitView.manualRoot && !gitView.preview && !gitView.message) {
+    if (gitView.repositories.length > 1 && !gitView.manualRoot && !gitView.message) {
       const statuses = await Promise.all(gitView.repositories.map(async repository => ({
         root:repository, data:await gitRequest('status', {root:repository}),
       })));
@@ -69,7 +69,6 @@ async function refreshGit(background = false) {
     if (operation !== gitView.operation) {changed = false;return;}
     changed ||= !!gitView.statusError || JSON.stringify(data) !== JSON.stringify(gitView.data);
     gitView.data = data;gitView.statusError = '';
-    if (gitView.preview && gitView.preview.index_revision !== data.revision) gitView.preview.stale = true;
   } catch (error) {
     if (epoch === gitView.epoch && root === gitView.root && operation === gitView.operation) {gitView.data = null;gitView.statusError = localizeError(error);changed = true;}
   } finally {
@@ -139,7 +138,7 @@ async function gitStage(side, paths) {
   const existing = gitView.staging;
   const queue = gitView.staging ||= {epoch:gitView.epoch, confirmed:structuredClone(gitView.data), jobs:[]};
   queue.jobs.push({side, paths});
-  gitView.operation++;gitView.preview = null;gitView.error = '';
+  gitView.operation++;gitView.error = '';
   renderQueuedStaging(queue);
   if (existing) return;
   try {
@@ -203,47 +202,106 @@ async function gitDiscard(paths) {
   if (epoch === gitView.epoch) scheduleGitRefresh();
 }
 
+// Letter of one side, as in VS Code (untracked files read "U"). A pending move keeps the file's old status, so a blank side borrows the other one.
+function gitLetter(side, file) {
+  const [index = ' ', tree = ' '] = String(file.status || ''), staged = side === 'staged';
+  if (index + tree === '??') return staged ? 'A' : 'U';
+  const letter = (staged ? index : tree).trim() || (staged ? tree : index).trim();
+  return !staged && letter === 'A' ? 'U' : letter;
+}
+
+function renderGitFile(side, file) {
+  const row = activityText('div', '', 'git-file');row.title = file.path;
+  const name = pathName(file.path), dir = file.path.slice(0, Math.max(0, file.path.length - name.length - 1));
+  const path = activityText('span', '', 'git-file-path');path.append(activityText('span', name, 'git-file-name'));
+  if (dir) path.append(activityText('span', dir, 'git-file-dir'));
+  const pending = gitPending(file.path), stats = file[side], letter = gitLetter(side, file);
+  row.classList.toggle('is-stage-pending', pending);
+  if (pending) row.setAttribute('aria-busy', 'true');
+  row.append(fileIcon(file.path), path);
+  if (pending) row.append(activityText('span', t('git.staging_pending'), 'git-file-pending'));
+  row.append(stats.binary ? activityText('span', t('git.binary'), 'git-file-stats') : gitStats(stats));
+  const status = activityText('span', letter, 'git-status');status.dataset.status = letter;status.setAttribute('aria-hidden', 'true');
+  row.append(status);
+  const actions = activityText('div', '', 'git-file-actions');
+  const open = activityButton(`${t('git.open_file')} · ${file.path}`, 'external', () => openProjectFile(`${gitView.root}/${file.path}`, gitProject()?.id));
+  open.disabled = String(file.status || '').includes('D');open.dataset.activityFocus = `open:${side}:${file.path}`;
+  actions.append(open);
+  if (side === 'unstaged') {
+    const discard = activityButton(`${t('git.discard')} · ${file.path}`, file.status === '??' ? 'trash' : 'undo', () => gitDiscard([file.path]));
+    discard.classList.add('git-discard-action');
+    discard.disabled = gitView.working || !!gitView.staging || state.busy;
+    discard.dataset.activityFocus = `discard:${file.path}`;
+    actions.append(discard);
+  }
+  const action = activityButton(`${t(side === 'staged' ? 'git.unstage' : 'git.stage')} · ${file.path}`, side === 'staged' ? 'minimize' : 'plus', () => gitStage(side, [file.path]));
+  action.disabled = gitView.working || pending || state.busy;action.dataset.activityFocus = `${side}:${file.path}`;
+  actions.append(action);
+  row.append(actions);
+  return row;
+}
+
+// Empty sections are not shown, as in VS Code; the collapsed state is kept per side.
 function renderGitFiles(panel, side) {
   const files = gitFiles(side);
+  if (!files.length) return;
   const section = activityText('section', '', 'git-file-group');section.dataset.gitSide = side;
+  section.classList.toggle('is-collapsed', gitView.collapsed[side]);
   const header = activityText('div', '', 'git-file-heading');
-  header.append(activityText('h3', `${t(`git.${side}`)} · ${files.length}`));
-  const actionKey = side === 'staged' ? 'git.unstage_all' : 'git.stage_all';
-  const buttons = activityText('div', '', 'git-file-actions');
+  const toggle = activityText('button', '', 'git-file-toggle');toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(!gitView.collapsed[side]));toggle.dataset.activityFocus = `toggle:${side}`;
+  toggle.append(icon('chevron'), activityText('span', t(`git.${side}`), 'git-file-title'));
+  toggle.onclick = () => {
+    const collapsed = gitView.collapsed[side] = !gitView.collapsed[side];
+    section.classList.toggle('is-collapsed', collapsed);toggle.setAttribute('aria-expanded', String(!collapsed));
+  };
+  const buttons = activityText('div', '', 'git-heading-actions');
   if (side === 'unstaged') {
-    const discard = gitButton('git.discard_all', () => gitDiscard(files.map(file => file.path)), !files.length || !!gitView.staging || state.busy);
-    discard.classList.add('git-discard-action');buttons.append(discard);
+    const discard = activityButton(t('git.discard_all'), 'undo', () => gitDiscard(files.map(file => file.path)));
+    discard.classList.add('git-discard-action');discard.disabled = gitView.working || !!gitView.staging || state.busy;
+    discard.dataset.activityFocus = 'discard-all';buttons.append(discard);
   }
-  buttons.append(gitButton(actionKey, () => gitStage(side, files.map(file => file.path)), !files.some(file => !gitPending(file.path)) || state.busy));
-  header.append(buttons);
-  section.append(header);
-  if (!files.length) section.append(activityText('p', t(`git.empty_${side}`), 'activity-empty'));
-  for (const file of files) {
-    const row = activityText('div', '', 'git-file');
-    const stats = file[side];
-    const path = activityText('span', file.path, 'git-file-path');path.title = file.path;
-    const action = activityButton(`${t(side === 'staged' ? 'git.unstage' : 'git.stage')} · ${file.path}`, side === 'staged' ? 'minimize' : 'plus', () => gitStage(side, [file.path]));
-    const pending = gitPending(file.path);
-    action.disabled = gitView.working || pending || state.busy;
-    row.classList.toggle('is-stage-pending', pending);
-    if (pending) {
-      row.setAttribute('aria-busy', 'true');
-    }
-    action.dataset.activityFocus = `${side}:${file.path}`;
-    row.append(fileIcon(file.path), path);
-    if (pending) row.append(activityText('span', t('git.staging_pending'), 'git-file-pending'));
-    row.append(stats.binary ? activityText('span', t('git.binary'), 'git-file-stats') : gitStats(stats));
-    if (side === 'unstaged') {
-      const discard = activityButton(`${t('git.discard')} · ${file.path}`, 'trash', () => gitDiscard([file.path]));
-      discard.classList.add('git-discard-action');
-      discard.disabled = gitView.working || !!gitView.staging || state.busy;
-      discard.dataset.activityFocus = `discard:${file.path}`;
-      row.append(discard);
-    }
-    row.append(action);
-    section.append(row);
-  }
+  const all = activityButton(t(side === 'staged' ? 'git.unstage_all' : 'git.stage_all'), side === 'staged' ? 'minimize' : 'plus', () => gitStage(side, files.map(file => file.path)));
+  all.disabled = gitView.working || !files.some(file => !gitPending(file.path)) || state.busy;all.dataset.activityFocus = `${side}-all`;
+  buttons.append(all);
+  header.append(toggle, buttons, activityText('span', String(files.length), 'git-count'));
+  section.append(header, ...files.map(file => renderGitFile(side, file)));
   panel.append(section);
+}
+
+// Message box with the AI button, then the split Commit button (the menu adds "Commit and push").
+function renderGitCommit(panel, data) {
+  const staged = gitFiles('staged');
+  const box = activityText('div', '', 'git-message');
+  const message = gitView.editor ||= document.createElement('textarea');
+  message.id = 'git-message';message.rows = 3;message.dataset.activityFocus = 'git-message';
+  message.setAttribute('aria-label', t('git.message'));
+  message.placeholder = data.branch ? t('git.message_placeholder').replace('{branch}', data.branch) : t('git.message');
+  if (message.value !== gitView.message) message.value = gitView.message;
+  message.disabled = gitView.working;
+  const generate = activityButton(t('git.generate'), 'sparkles', () => gitGenerate());
+  generate.title = `${t('git.generate')}\n${t('git.model_note')}`;
+  generate.disabled = !staged.length || gitView.working || !!gitView.staging;generate.dataset.activityFocus = 'git-generate';
+  box.append(message, generate);
+  const commit = activityText('div', '', 'git-commit');
+  const main = activityText('button', '', 'git-commit__main');main.type = 'button';
+  main.append(icon('check'), t('git.commit_staged'));main.onclick = () => gitCommit(false);
+  const more = activityButton(t('git.commit_options'), 'chevron', () => showTreeMenu(commit, more, 'Git', [
+    ['check', 'git.commit_staged', () => gitCommit(false)],
+    ['send', 'git.commit_staged_push', () => gitCommit(true), !data.upstream],
+  ]));
+  more.classList.add('git-commit__more');more.dataset.activityFocus = 'git-commit-more';configureMenuTrigger(more);
+  const sync = () => {
+    main.disabled = more.disabled = !staged.length || !data.branch || state.busy || gitView.loading || gitView.working || !!gitView.staging || !gitView.message.trim();
+  };
+  message.oninput = () => {gitView.message = message.value;sync();};
+  message.onkeydown = event => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    event.preventDefault();if (!main.disabled) gitCommit(false);
+  };
+  sync();
+  commit.append(main, more);panel.append(box, commit);
+  if (!staged.length && data.files.length) panel.append(activityText('p', t('git.stage_first'), 'activity-empty'));
 }
 
 function renderGitPanel(content) {
@@ -256,43 +314,25 @@ function renderGitPanel(content) {
     const select = document.createElement('select');select.setAttribute('aria-label', t('git.repository'));
     for (const root of gitView.repositories) {const option = document.createElement('option');option.value = root;option.textContent = root;option.selected = root === gitView.root;select.append(option);}
     select.disabled = gitView.working || gitView.loading || !!gitView.staging;
-    select.onchange = () => {gitView.root = select.value;gitView.manualRoot = true;gitView.epoch++;gitView.data = null;gitView.preview = null;gitView.message = '';gitView.editor = null;refreshGit();};panel.append(select);
+    select.onchange = () => {gitView.root = select.value;gitView.manualRoot = true;gitView.epoch++;gitView.data = null;gitView.message = '';gitView.editor = null;refreshGit();};panel.append(select);
   }
-  const header = activityText('div', '', 'git-actions');
-  header.append(gitButton('git.refresh', () => refreshGit(), gitView.loading));
-  panel.append(header);
+  const data = gitView.data;
+  const bar = activityText('div', '', 'git-repo');
+  bar.append(icon('git'), activityText('span', data ? data.branch || t('git.detached') : t('git.changes'), 'git-branch'));
+  if (data) bar.append(gitStats(data), gitButton('git.push', () => gitPush(), !data.upstream || !data.ahead || state.busy || !!gitView.staging));
+  const refresh = activityButton(t('git.refresh'), 'reload', () => refreshGit());
+  refresh.disabled = gitView.loading || gitView.working;refresh.dataset.activityFocus = 'git-refresh';
+  bar.append(refresh);panel.append(bar);
+  if (data) panel.append(activityText('p', data.upstream ? `${data.upstream} · ↑${data.ahead} ↓${data.behind}` : t('git.no_upstream'), 'activity-empty git-upstream'));
   const error = activityText('p', gitView.statusError || gitView.error, 'activity-shell-error');error.setAttribute('role', 'alert');panel.append(error);
-  if (gitView.loading && !gitView.data) {panel.append(activityText('p', t('git.loading'), 'activity-empty'));return;}
+  if (gitView.loading && !data) {panel.append(activityText('p', t('git.loading'), 'activity-empty'));return;}
   if (gitView.truncated) panel.append(activityText('p', t('git.discovery_truncated'), 'activity-empty'));
   if (gitView.repositories?.length === 0) panel.append(activityText('p', t('git.no_repositories'), 'activity-empty'));
-  const data = gitView.data;if (!data) return;
-  panel.append(activityText('h3', `${data.branch || t('git.detached')} · ${t('git.changes')}`), gitStats(data));
-  panel.append(activityText('p', data.upstream ? `${data.upstream} · ↑${data.ahead} ↓${data.behind}` : t('git.no_upstream'), 'activity-empty'));
+  if (!data) return;
+  renderGitCommit(panel, data);
+  if (gitView.working) panel.append(activityText('p', t('git.working'), 'activity-empty'));
   if (!data.files.length) panel.append(activityText('p', t('git.clean'), 'activity-empty'));
   renderGitFiles(panel, 'staged');renderGitFiles(panel, 'unstaged');
-  const actions = activityText('div', '', 'git-actions');
-  const unavailable = !gitFiles('staged').length || !data.branch || state.busy || gitView.loading || !!gitView.staging;
-  actions.append(gitButton('git.commit', () => gitPreview(false), unavailable), gitButton('git.push', () => gitPush(), !data.upstream || !data.ahead || state.busy || !!gitView.staging));
-  const more = activityButton(t('git.more'), 'more', () => showTreeMenu(actions, more, 'Git', [['send','git.commit_push',() => gitPreview(true)]]));
-  more.classList.add('git-menu-trigger');
-  more.disabled = unavailable || gitView.working;configureMenuTrigger(more, 'tree-menu');actions.append(more);panel.append(actions);
-  if (gitView.working) panel.append(activityText('p', t('git.working'), 'activity-empty'));
-  if (!gitView.preview) return;
-  const preview = activityText('section', '', 'git-preview');
-  preview.append(activityText('h3', t('git.review')));
-  if (gitView.preview.stale) preview.append(activityText('p', t('git.stale'), 'activity-shell-error'));
-  const diff = activityText('pre', gitView.preview.diff, 'activity-terminal');diff.tabIndex = 0;diff.setAttribute('aria-label', t('git.diff'));preview.append(diff);
-  const label = activityText('label', t('git.message'));label.htmlFor = 'git-message';
-  const message = gitView.editor ||= document.createElement('textarea');message.id = 'git-message';message.rows = 4;
-  message.dataset.activityFocus = 'git-message';
-  if (message.value !== gitView.message) message.value = gitView.message;
-  message.disabled = gitView.working;
-  message.oninput = () => {gitView.message = message.value;confirm.disabled = !message.value.trim() || gitView.working || gitView.preview?.stale || state.busy;};
-  const buttons = activityText('div', '', 'git-actions');
-  buttons.append(gitButton('git.generate', () => gitGenerate(), !gitFiles('staged').length));
-  const confirm = gitButton(gitView.combined ? 'git.confirm_commit_push' : 'git.confirm_commit', () => gitCommit(), !gitView.message.trim() || gitView.preview.stale || state.busy);
-  confirm.classList.add('git-primary');buttons.append(confirm);
-  preview.append(label, message, activityText('p', t('git.model_note'), 'activity-empty'), buttons);panel.append(preview);
 }
 
 async function gitWork(work) {
@@ -305,36 +345,23 @@ async function gitWork(work) {
   finally {if (epoch === gitView.epoch && root === gitView.root) {gitView.working = false;gitView.panel = null;renderActivity();}}
 }
 
-async function gitPreview(combined) {
-  openActivity('git');
-  if (!gitFiles('staged').length) {
-    gitView.error = t('git.stage_first');gitView.panel = null;renderActivity();return;
-  }
-  await gitWork(async () => {
-    gitView.preview = await gitRequest('preview');gitView.combined = combined;
-  });
-}
-
 async function gitGenerate() {
-  await gitWork(async () => {
-    const result = await gitRequest('generate');
-    gitView.preview = result;gitView.message = result.message;
-  });
+  await gitWork(async () => {gitView.message = (await gitRequest('generate')).message;});
 }
 
-async function gitCommit() {
-  const combined = gitView.combined;
+async function gitCommit(combined) {
   const epoch = gitView.epoch;
   let committed = false;
   await gitWork(async () => {
-    await gitRequest('commit', {revision:gitView.preview.revision, message:gitView.message});
-    committed = true;gitView.preview = null;gitView.message = '';gitView.editor = null;
+    await gitRequest('commit', {revision:gitView.data.revision, message:gitView.message});
+    committed = true;gitView.message = '';
     composerStatus(t('git.committed'));
   });
-  if (committed && epoch === gitView.epoch) {
-    await refreshGit();
-    if (combined && epoch === gitView.epoch) await gitPush();
-  }
+  if (epoch !== gitView.epoch) return;
+  // A rejected commit keeps the message; the refresh picks up the new revision for the next try.
+  if (!committed) {scheduleGitRefresh();return;}
+  await refreshGit();
+  if (combined && epoch === gitView.epoch) await gitPush();
 }
 
 async function gitPush() {

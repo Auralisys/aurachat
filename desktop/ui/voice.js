@@ -492,7 +492,7 @@ function voiceUi(message = '') {
   updateComposerControls();
   if (active && !voice.frame) drawVoiceWave();
   if (!active) { cancelAnimationFrame(voice.frame); voice.frame = null; }
-  syncAnnotatorVoice();syncQuestionVoice();
+  syncAnnotatorVoice();syncQuestionVoice();syncBrowserAnnotateVoice();
 }
 
 function releaseRecording(recording) {

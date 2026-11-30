@@ -235,7 +235,7 @@ impl LiveTurn {
             "user_content": self.user_content,
             "user_message": self.user_message.as_ref().map(|message|{
                 let content=message["content"].as_str().unwrap_or("");
-                let mut user=json!({"role":"user","content":truncate_chars(content,LIVE_MAX_FIELD),"attachments":[]});
+                let mut user=json!({"role":"user","content":truncate_chars(content,LIVE_MAX_FIELD),"attachments":live_previews(message)});
                 // Ranges only mean something over the whole text, so a truncated message shows as plain text.
                 if message["pastes"].is_array() && content.chars().count()<=LIVE_MAX_FIELD {user["pastes"]=message["pastes"].clone();}
                 user
@@ -264,6 +264,8 @@ impl LiveTurn {
         // Firestore limits bytes, including escaped JSON and nested agent details.
         while serde_json::to_vec(&document).map_or(usize::MAX,|bytes|bytes.len())>750_000 {
             document["truncated"]=json!(true);
+            // The user's own images are what the phone needs least.
+            if let Some(files)=document.get_mut("user_message").and_then(|message|message.get_mut("attachments")).and_then(Value::as_array_mut).filter(|files|!files.is_empty()){files.clear();continue;}
             let segments=document["segments"].as_array_mut().unwrap();
             if !segments.is_empty(){segments.remove(0);continue;}
             let activity=document["activity"].as_array_mut().unwrap();
@@ -275,6 +277,14 @@ impl LiveTurn {
         }
         document
     }
+}
+
+/// The desktop's own small JPEGs of the user's images, re-checked because the document is published as is.
+fn live_previews(message: &Value) -> Vec<Value> {
+    let Some(files) = message["attachments"].as_array() else { return Vec::new() };
+    files.iter().filter(|file| file["mime_type"] == "image/jpeg" && file["data"].as_str().is_some_and(|data| data.len() <= crate::llm::LIVE_PREVIEW_MAX))
+        .take(crate::llm::LIVE_PREVIEWS)
+        .map(|file| json!({"name":truncate_chars(file["name"].as_str().unwrap_or("image.jpg"),LIVE_MAX_FIELD),"mime_type":"image/jpeg","data":file["data"]})).collect()
 }
 
 fn upsert_activity(list: &mut Vec<Value>, event: Value) {
@@ -1238,6 +1248,28 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         assert!(turn.document("c")["user_message"].get("pastes").is_none());
         turn.user_message=Some(json!({"role":"user","content":"plain","attachments":[]}));
         assert!(turn.document("c")["user_message"].get("pastes").is_none());
+    }
+    #[test]fn live_document_keeps_only_small_user_previews_and_never_tool_images(){
+        let jpeg=|name:&str,size:usize|json!({"name":name,"mime_type":"image/jpeg","data":"A".repeat(size),"annotation":{"comments":[]}});
+        let mut turn=LiveTurn::running(1,Some("u".into()),"t","Q");
+        let mut files=vec![jpeg("big.jpg",crate::llm::LIVE_PREVIEW_MAX+1),json!({"name":"x.png","mime_type":"image/png","data":"AAAA"})];
+        files.extend((0..5).map(|index|jpeg(&format!("{index}.jpg"),4)));
+        turn.user_message=Some(json!({"role":"user","content":"look","attachments":files}));
+        let shown=turn.document("c")["user_message"]["attachments"].clone();
+        let names:Vec<_>=shown.as_array().unwrap().iter().map(|file|file["name"].as_str().unwrap()).collect();
+        assert_eq!(names,["0.jpg","1.jpg","2.jpg","3.jpg"]);
+        assert!(shown[0].get("annotation").is_none());
+        // Tool previews are saved with the finished message, never in the live document.
+        turn.apply_progress("__activity",&json!({"kind":"tool","id":"t1","images":[{"mime_type":"image/jpeg","data":"AAAA"}]}).to_string(),2);
+        turn.apply_agent(json!({"id":"a","activity":[{"id":"x","kind":"tool","images":[{"mime_type":"image/jpeg","data":"AAAA"}]}]}),3);
+        turn.segments.push(json!({"role":"assistant","content":"","activity":[{"id":"y","kind":"tool","images":[{"mime_type":"image/jpeg","data":"AAAA"}]}]}));
+        assert!(!turn.document("c").to_string().contains("\"images\""));
+        // Over the Firestore limit the previews go before any history.
+        turn.user_message=Some(json!({"role":"user","content":"look","attachments":(0..4).map(|index|jpeg(&format!("{index}.jpg"),crate::llm::LIVE_PREVIEW_MAX)).collect::<Vec<_>>()}));
+        turn.segments=(0..7).map(|_|json!({"role":"assistant","content":"x".repeat(LIVE_MAX_CONTENT),"activity":[]})).collect();
+        let live=turn.document("c");
+        assert!(live["user_message"]["attachments"].as_array().unwrap().is_empty());
+        assert_eq!((live["segments"].as_array().unwrap().len(),live["truncated"].as_bool()),(7,Some(true)));
     }
     #[test]fn live_details_preserve_utf16_offsets_and_nested_tools(){
         let mut turn=LiveTurn::running(1,Some("u".into()),"t","Q");

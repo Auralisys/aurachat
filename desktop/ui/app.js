@@ -327,7 +327,7 @@ function icon(name) {
     }
     return svg;
   }
-  const glyph = {computer:'Monitor', gear:'Settings', person:'UserRound', cpu:'Cpu', microphone:'Mic', search:'Search', back:'ArrowLeft', trash:'Trash2', compose:'MessageCirclePlus', chat:'MessageSquare', project:'Folder', file:'FileText', image:'Image', fileCode:'FileCode', fileData:'FileJson', shield:'ShieldCheck', agents:'Bot', settings:'Settings2', terminal:'SquareTerminal', check:'Check', more:'Ellipsis', chevron:'ChevronDown', globe:'Globe', external:'ExternalLink', forward:'ArrowRight', reload:'RotateCw', capture:'MessageSquarePlus', summary:'List', panelRight:'PanelRight', expand:'Maximize2', restore:'Minimize2', git:'GitBranch', sources:'Files', link:'Link2', handoff:'ArrowRightLeft', alert:'CircleAlert'}[name];
+  const glyph = {computer:'Monitor', gear:'Settings', person:'UserRound', cpu:'Cpu', microphone:'Mic', search:'Search', back:'ArrowLeft', trash:'Trash2', compose:'MessageCirclePlus', chat:'MessageSquare', project:'Folder', file:'FileText', image:'Image', fileCode:'FileCode', fileData:'FileJson', shield:'ShieldCheck', agents:'Bot', settings:'Settings2', terminal:'SquareTerminal', check:'Check', more:'Ellipsis', chevron:'ChevronDown', globe:'Globe', external:'ExternalLink', forward:'ArrowRight', reload:'RotateCw', capture:'MessageSquarePlus', summary:'List', panelRight:'PanelRight', expand:'Maximize2', restore:'Minimize2', git:'GitBranch', sources:'Files', link:'Link2', handoff:'ArrowRightLeft', alert:'CircleAlert', plan:'ListChecks', sparkles:'Sparkles', undo:'Undo2'}[name];
   if (glyph && lucide.icons[glyph]) return lucide.createElement(lucide.icons[glyph], {class:'ui-icon','aria-hidden':'true'});
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -1427,10 +1427,7 @@ function renderMessages() {
   updateThinkingTimer();
 }
 
-function showError(msg) {
-  state.messages.push({ role: 'error', content: msg });
-  renderMessages();
-}
+function showError(msg) {composerStatus(msg);}
 
 function startTimer() {
   if (!state.timer) state.timer = setInterval(updateThinkingTimer, 1000);
@@ -1711,7 +1708,7 @@ async function send() {
   await flushQueue(id);
 }
 
-function composerStatus(message = '') {$('#composer-status').textContent=message;$('#composer-status').hidden=!message;}
+function composerStatus(message = '') {showSnackbar(message, 'composer');}
 
 // Quick handoff: the model writes the summary and creates the chat itself, so nothing is saved to a file.
 async function startHandoff(linked) {
@@ -1819,7 +1816,7 @@ async function addImageAttachments(sources, origin = state.activeConversationId)
   }
   if (origin !== state.activeConversationId) return;
   if (error) composerStatus(localizeError(error));
-  else if (!imageJobs.has(origin) && $('#composer-status').textContent === t('chat.preparing_image')) composerStatus();
+  else if (!imageJobs.has(origin) && snackbarText('composer') === t('chat.preparing_image')) composerStatus();
 }
 
 function clipboardImages(clipboard) {

@@ -169,7 +169,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
     await page.evaluate(fixture=>window.__picked=[{...fixture,video_data:btoa('not a video')}],fixture);
     await page.click('#composer-attach');await page.waitForFunction(()=>!imageJobs.size);
     assert.equal(await page.evaluate(()=>state.attachments.length),before);
-    assert.equal(await page.locator('#composer-status').textContent(),locales['errors.video_unreadable']);
+    assert.equal(await page.locator('#snackbar-text').textContent(),locales['errors.video_unreadable']);
     // Repeated names remain consistent with the catalog; removing one video only removes its own batch.
     await page.evaluate(fixture=>window.__picked=[fixture],fixture);await page.click('#composer-attach');
     await page.waitForFunction(()=>!imageJobs.size&&state.attachments.filter(isVideoAttachment).length===2);
@@ -187,7 +187,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
     await open('b');
     await page.evaluate(PNG=>{state.attachments=Array.from({length:8},(_,i)=>({name:`kept-${i}.png`,mime_type:'image/png',data:PNG,content:''}));renderDraft();},PNG);
     await page.click('#composer-attach');
-    assert.equal(await page.locator('#composer-status').textContent(),locales['errors.invalid_attachments']);
+    assert.equal(await page.locator('#snackbar-text').textContent(),locales['errors.invalid_attachments']);
     assert.equal(await page.evaluate(()=>state.attachments.length),8);
     await open('a');
     // Finite-duration repair for browser-recorded WebM, using the actual decoder.

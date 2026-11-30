@@ -351,7 +351,13 @@ pub fn commit(root: &Path, revision: &str, message: &str) -> Result<Value,String
     let _lock=OPERATIONS.lock().map_err(|_|"Git lock failed")?;
     let root=repository(root)?;
     if message.trim().is_empty()||message.len()>16000||message.contains('\0') {return Err("Enter a commit message (up to 16000 bytes).".into());}
-    if staged_preview(&root)?.0!=revision {return Err("Staging/HEAD changed after preview. Review the staged changes again.".into());}
+    // The panel commits the status revision (it already hashes the staged blobs); the phone commits a previewed "<index>:<tree>".
+    let current=if revision.contains(':') {staged_preview(&root)?.0} else {
+        ready(&root)?;
+        if run(&root,None,&["diff","--cached","--name-only","-z"])?.is_empty() {return Err("Stage changes before committing.".into());}
+        index_revision(&root,&head(&root)?)?
+    };
+    if current!=revision {return Err("Staging or HEAD changed. Review the staged changes again.".into());}
     run(&root,None,&["commit","-m",message]).map_err(|e|format!("{e}\nStaged changes are preserved. No push was performed."))?;
     Ok(json!({"head":head(&root)?}))
 }
@@ -488,6 +494,20 @@ mod tests {
         assert!(stage(&f.0,&paths(&["../outside"]),&revision,false).is_err());
         std::fs::create_dir(f.0.join("sub")).unwrap();
         assert!(super::status(&f.0.join("sub")).unwrap_err().contains("root"));
+    }
+
+    #[test]
+    fn direct_commit_uses_the_status_revision_and_requires_staged_changes() {
+        let f=Fixture::new("direct");
+        f.write("a.txt","one\n");f.write("b.txt","two\n");
+        let revision=|root:&Path|status(root).unwrap()["revision"].as_str().unwrap().to_string();
+        assert!(commit(&f.0,&revision(&f.0),"Nothing staged").unwrap_err().contains("Stage changes"));
+        let before=revision(&f.0);
+        stage_files(&f.0,&["a.txt"],false);
+        assert!(commit(&f.0,&before,"Stale").unwrap_err().contains("changed"));
+        commit(&f.0,&revision(&f.0),"Direct").unwrap();
+        assert_eq!(run(&f.0,None,&["show","HEAD:a.txt"]).unwrap(),"one\n");
+        assert!(run(&f.0,None,&["show","HEAD:b.txt"]).is_err());
     }
 
     #[test]

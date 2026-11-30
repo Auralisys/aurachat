@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import 'message_images.dart';
 import 'ui.dart';
 
 /// Assistant body only. Keep MessageView's padding and user bubble unchanged.
@@ -212,6 +213,7 @@ class _HistoryStep extends StatelessWidget {
     final running = live && event['status'] == 'running';
     final agentId = event['id'];
     final shellId = _shellId(event);
+    final images = messageImages(event['images']);
     return _Disclosure(
       title: '$title${status.isEmpty ? '' : ' · $status'}',
       icon: switch (kind) {
@@ -262,6 +264,14 @@ class _HistoryStep extends StatelessWidget {
             if (event[field.key] != null)
               _Detail(label: field.value, value: event[field.key]),
           if (kind == 'approval') _Detail(label: 'Azione', value: action),
+          if (images.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: MessageImages(
+                images: images,
+                alignment: WrapAlignment.start,
+              ),
+            ),
           if (nested)
             TurnHistory(
               message: Map<String, dynamic>.from(event),
@@ -356,4 +366,12 @@ const _actionLabels = {
   'execute_project_command': 'Esegui comando',
   'inspect_project_command': 'Controlla comando',
   'create_subagent': 'Crea agente',
+  'update_plan': 'Aggiorna il piano',
+  'message_chat': 'Messaggio a una chat collegata',
+  'ask_chat': 'Domanda a una chat collegata',
+  'compact_context': 'Compattazione conversazione',
+  'list_browser_tabs': 'Elenca schede del browser',
+  'open_browser_tab': 'Apri pagina',
+  'read_browser_tab': 'Leggi pagina',
+  'interact_browser_tab': 'Usa la pagina',
 };

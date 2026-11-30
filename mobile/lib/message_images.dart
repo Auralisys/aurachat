@@ -90,14 +90,19 @@ List<MessageImage> messageImages(Object? attachments) => [
 ];
 
 class MessageImages extends StatelessWidget {
-  const MessageImages({super.key, required this.images});
+  const MessageImages({
+    super.key,
+    required this.images,
+    this.alignment = WrapAlignment.end,
+  });
   final List<MessageImage> images;
+  final WrapAlignment alignment;
 
   @override
   Widget build(BuildContext context) {
     final size = images.length == 1 ? 200.0 : 104.0;
     return Wrap(
-      alignment: WrapAlignment.end,
+      alignment: alignment,
       spacing: 8,
       runSpacing: 8,
       children: [

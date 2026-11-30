@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 
 (async () => {
   const native=readFileSync(resolve(__dirname,'../src-tauri/src/browser.rs'),'utf8');
-  for(const name of ['open','bounds','action','close','capture']) {
+  for(const name of ['open','bounds','action','share','close','capture']) {
     assert.match(native,new RegExp(`#\\[tauri::command\\(rename_all = "snake_case"\\)\\]\\s*pub async fn browser_${name}\\(`),'Native command argument casing must match the JS tab_id contract');
   }
   const browser = await chromium.launch({channel:'msedge', headless:true, ignoreDefaultArgs:['--hide-scrollbars']});
@@ -38,7 +38,6 @@ const assert = require('node:assert/strict');
             if(args.action==='status')return {branch:'main',revision:'r1',added:3,removed:1,files:[
               {path:'app.js',status:'M ',added:3,removed:1,staged:{added:3,removed:1,binary:false},unstaged:null}
             ]};
-            if(args.action==='preview')return {revision:'r1',index_revision:'r1',diff:'+example'};
             throw Error(`Unexpected Git operation: ${args.action}`);
           }
           if(cmd==='browser_open'){
@@ -86,7 +85,7 @@ const assert = require('node:assert/strict');
     assert.equal(await tabs.count(),1);
     assert.equal(await page.locator('#activity-dock').isVisible(),true);
     assert.equal(await page.locator('#browser-empty').isVisible(),true);
-    assert.equal(await page.locator('#browser-empty [data-panel-tool]').count(),5,'The new tab lists every panel tool');
+    assert.equal(await page.locator('#browser-empty [data-panel-tool]').count(),6,'The new tab lists every panel tool');
     await page.waitForFunction(()=>/3/.test(document.querySelector('[data-panel-info="git"]').textContent));
     assert.equal(await page.locator('[data-panel-info="agents"]').innerText(),'Ancora niente');
     assert.equal(await page.locator('#panel-recent-empty').isVisible(),true);
@@ -133,7 +132,6 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(()=>Object.values(__pages).every(page=>!page.visible)),true);
     await page.locator('[data-activity-focus="group:git"]').click();
     assert.equal(await tabs.count(),4,'Git reuses its existing tab');
-    await page.locator('#activity-panel').getByRole('button',{name:'Commit…',exact:true}).click();
     await page.locator('#git-message').fill('Bozza da conservare');
     await select(first);await select(git);
     assert.equal(await page.locator('#git-message').inputValue(),'Bozza da conservare');
@@ -143,10 +141,19 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('.main').isVisible(),true);
     await page.locator('#browser-resize').focus();await page.keyboard.press('Home');
     assert.ok((await page.locator('.main').boundingBox()).width>=419,'Resizing keeps the chat readable beside the sidebar');
+    for(const rail of ['#browser-resize','#sidebar-resize']){
+      await page.locator(rail).hover();
+      await page.waitForFunction(selector=>getComputedStyle(document.querySelector(selector),'::after').backgroundColor==='rgb(187, 147, 251)',rail);
+      assert.equal(await page.locator(rail).evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(187, 147, 251, 0.16)',`${rail} shows the lavender accent on hover`);
+      const box=await page.locator(rail).boundingBox();
+      await page.screenshot({path:resolve(shots,`rail-hover${rail.replace('#','-')}.png`),clip:{x:Math.max(0,box.x-60),y:Math.max(0,box.y+200),width:140,height:240}});
+    }
+    await page.locator('#browser-resize').blur();await page.mouse.move(700,500);
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#browser-resize'),'::after').backgroundColor==='rgba(0, 0, 0, 0)');
     await page.getByRole('button',{name:'Chat two',exact:true}).first().click();
     await page.waitForFunction(()=>gitView.root==='C:\\fixture\\two'&&!gitView.loading);
     assert.equal(await tabs.filter({hasText:'Modifiche · Progetto two'}).count(),1);
-    assert.equal(await page.locator('#git-message').count(),0,'Commit drafts do not cross projects');
+    assert.deepEqual(await page.evaluate(()=>[gitView.message,document.querySelector('#git-message')?.value??'']),['',''],'Commit drafts do not cross projects');
     assert.equal(await page.evaluate(()=>Object.keys(__pages).length),3,'Browser tabs survive conversation switches');
     await page.setViewportSize({width:1001,height:900});
     const summary=await page.locator('#activity-dock').boundingBox(), chat=await page.locator('.main').boundingBox();
@@ -170,7 +177,7 @@ const assert = require('node:assert/strict');
     assert.equal(await address.inputValue(),'https://final.example/','An open acknowledgement cannot overwrite a redirect');
     await page.evaluate(()=>window.__failClose=true);
     await page.locator('.panel-tab.is-active .panel-tab__close').click();await settle();
-    assert.match(await page.locator('#browser-status').innerText(),/Close refused/);
+    assert.match(await page.locator('#snackbar-text').innerText(),/Close refused/);
     assert.equal(await page.locator('.panel-tab.is-active .panel-tab__close').isEnabled(),true,'Failed closes stay recoverable');
     await page.locator('.panel-tab.is-active .panel-tab__close').click();await settle();
     await page.click('#panel-add-tab');
@@ -181,9 +188,9 @@ const assert = require('node:assert/strict');
     await page.evaluate(()=>window.__releaseOpen());await settle();
     assert.equal(await page.evaluate(id=>!!__pages[id],slow),false,'Closing while opening cannot orphan a native page');
     await page.click('#panel-add-tab');await navigate('fail.example');
-    assert.match(await page.locator('#browser-status').innerText(),/Navigation refused/);
+    assert.match(await page.locator('#snackbar-text').innerText(),/Navigation refused/);
     await navigate('recovered.example');
-    assert.equal(await page.locator('#browser-status').isHidden(),true);
+    assert.equal(await page.locator('#snackbar').isHidden(),true);
     for(let i=0;i<5;i++)await page.click('#panel-add-tab');
     assert.equal(await page.locator('#panel-tabs').evaluate(el=>el.scrollWidth>el.clientWidth),true);
     const scrollbar=await page.locator('#panel-tabs').evaluate(el=>{

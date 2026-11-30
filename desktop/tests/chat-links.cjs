@@ -7,13 +7,15 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.addInitScript(({locales})=>{
     const created={kind:'tool',id:'t1',action:'create_chat',arguments:{title:'Seguito',message:'Handoff completo'},status:'completed',output:JSON.stringify({chat_id:'child',title:'Seguito',linked:true,status:'started'})};
     const missing={kind:'tool',id:'t2',action:'create_chat',arguments:{title:'Persa',message:'x'},status:'completed',output:JSON.stringify({chat_id:'gone',title:'Persa',linked:false,status:'started'})};
+    const sent={kind:'tool',id:'t3',action:'message_chat',arguments:{chat_id:'child',message:'Controlla'},status:'completed',output:JSON.stringify({status:'delivered',chat_id:'child',title:'Seguito'})};
+    const asked={kind:'tool',id:'t4',action:'ask_chat',arguments:{chat_id:'gone',question:'Cosa hai fatto?'},status:'failed',output:JSON.stringify({error:'That chat is not linked to this one'})};
     const chat=(id,title,updated_at,extra={})=>({id,title,created_at:1,updated_at,context_tokens:0,messages:[],messages_loaded:true,revision:'r0',...extra});
     window.__data={projects:[{id:'p',name:'Archivio',source_folders:[],conversations:[
       chat('files','Riordino dei documenti',8),
       chat('notes','Verifica dei documenti ricevuti e dei campi mancanti nel riepilogo finale',9,{linked_from:'files',created_at:1795172400000,model:'demo'}),
       chat('review','Revisione finale',7,{linked_from:'notes'}),
     ]}],conversations:[
-      chat('parent','Chat madre',5,{messages:[{role:'user',content:'Prepara tutto'},{role:'assistant',content:'Fatto, ho aperto una chat.',activity:[created,missing]}]}),
+      chat('parent','Chat madre',5,{messages:[{role:'user',content:'Prepara tutto'},{role:'assistant',content:'Fatto, ho aperto una chat.',activity:[created,missing,sent,asked]}]}),
       chat('child','Seguito',4,{linked_from:'parent',messages:[{role:'user',content:'Handoff completo'},{role:'assistant',content:'Riparto da qui.'}]}),
       chat('orphan','Orfana',3,{linked_from:'deleted'}),
       chat('free','Libera',2),
@@ -91,8 +93,11 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   assert.ok(box.x+box.width-(chevron.x+chevron.width)<=16,'The chevron sits at the right edge of the card');
   await page.locator('#messages .turn-history > summary').click();
   const steps=page.locator('#messages .turn-history .turn-step');
-  assert.equal(await steps.count(),1);
-  assert.match(await steps.first().locator('.turn-step__label').textContent(),/Nuova chat · Persa/);
+  assert.equal(await steps.count(),3);
+  assert.match(await steps.nth(0).locator('.turn-step__label').textContent(),/Nuova chat · Persa/);
+  // Messages between chats name the chat they went to; a chat that is gone leaves the plain label.
+  assert.equal((await steps.nth(1).locator('.turn-step__label').textContent()).trim(),`${locales['progress.message_chat']} · Seguito`);
+  assert.equal((await steps.nth(2).locator('.turn-step__label').textContent()).trim(),locales['progress.ask_chat']);
   assert.equal(await page.locator('#conversation-link').count(),0);
   await page.screenshot({path:resolve(shots,'created-card.png')});
 

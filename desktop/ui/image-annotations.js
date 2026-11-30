@@ -34,7 +34,8 @@ function cleanPageURL(value) {
 
 // Comments without text are dropped; an annotation without comments is removed.
 function buildAnnotation(comments, size, meta = {}) {
-  const kept = comments.map(comment => ({id:comment.id, x:roundUnit(comment.x), y:roundUnit(comment.y), text:String(comment.text || '').trim().slice(0, ANNOTATION_LIMIT.text)}))
+  const kept = comments.map(comment => ({id:comment.id, x:roundUnit(comment.x), y:roundUnit(comment.y), text:String(comment.text || '').trim().slice(0, ANNOTATION_LIMIT.text),
+    ...(meta.source === 'browser' && comment.element ? {element:comment.element} : {})}))
     .filter(comment => comment.text).slice(0, ANNOTATION_LIMIT.comments);
   if (!kept.length || !size?.width || !size?.height) return null;
   const annotation = {version:1, source:meta.source === 'browser' ? 'browser' : 'image', width:size.width, height:size.height, comments:kept};
@@ -70,6 +71,11 @@ function annotationOverlay(file) {
   return layer;
 }
 
+// "tag#id.class": how the page names the element a browser comment points at.
+function annotationElementLabel(element) {
+  return `${element.tag}${element.id ? `#${element.id}` : ''}${(element.classes || []).map(name => `.${name}`).join('')}`;
+}
+
 function annotationList(file) {
   const list = document.createElement('ol');list.className = 'annotation-notes';
   list.setAttribute('aria-label', t('annotations.comments'));
@@ -77,6 +83,10 @@ function annotationList(file) {
     const item = document.createElement('li');
     item.append(annotationMarker(index + 1, 'annotation-marker annotation-marker--static'));
     const text = document.createElement('span');text.textContent = comment.text;item.append(text);
+    if (comment.element) {
+      const target = document.createElement('code');target.className = 'annotation-notes__element';
+      target.textContent = annotationElementLabel(comment.element);text.append(target);
+    }
     list.append(item);
   });
   return list;
@@ -183,7 +193,7 @@ function dragMarker(marker, comment, event) {
   marker.setPointerCapture(event.pointerId);
   const move = moveEvent => {
     if (!moved && Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < 3) return;
-    moved = true;
+    moved = true;delete comment.element;
     const rect = canvas.getBoundingClientRect();
     comment.x = clampUnit((moveEvent.clientX - rect.left) / rect.width);comment.y = clampUnit((moveEvent.clientY - rect.top) / rect.height);
     marker.style.left = `${comment.x * 100}%`;marker.style.top = `${comment.y * 100}%`;
@@ -200,6 +210,7 @@ function markerKeys(marker, comment, event) {
   if (steps) {
     event.preventDefault();
     const step = event.shiftKey ? 0.05 : 0.01;
+    delete comment.element;
     comment.x = clampUnit(comment.x + steps[0] * step);comment.y = clampUnit(comment.y + steps[1] * step);
     marker.style.left = `${comment.x * 100}%`;marker.style.top = `${comment.y * 100}%`;
   } else if (event.key === 'Delete' || event.key === 'Backspace') {

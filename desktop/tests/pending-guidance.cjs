@@ -80,7 +80,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   menu=await openMenu();await menu.getByRole('menuitem',{name:'Modifica',exact:true}).click();
   await pending.waitFor({state:'detached'});
   assert.equal((await page.locator('#composer-input').textContent()).trim(),'Guida Y');
-  assert.match(await page.locator('#composer-status').textContent(),/Modifica la guida/);
+  assert.match(await page.locator('#snackbar-text').textContent(),/Modifica la guida/);
   await page.fill('#composer-input','Guida Y corretta');await page.click('#composer-send');
   await pending.filter({hasText:'Guida Y corretta'}).waitFor();
   assert.deepEqual((await calls('steer_chat')).map(a=>a.content),['Guida X','Guida Y','Guida Y corretta']);
@@ -98,7 +98,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await pending.filter({hasText:'Dal telefono'}).waitFor();
   await page.evaluate(()=>window.__read.add('m1'));
   menu=await openMenu();await menu.getByRole('menuitem',{name:'Annulla invio',exact:true}).click();
-  await page.waitForFunction(()=>/già letto la guida/.test(document.querySelector('#composer-status').textContent));
+  await page.waitForFunction(()=>/già letto la guida/.test(document.querySelector('#snackbar-text').textContent));
   await progress('__steering',JSON.stringify({role:'user',content:'Dal telefono',attachments:[],guidance_id:'m1'}));
   await pending.waitFor({state:'detached'});
   assert.equal(await page.locator('#messages .msg').filter({hasText:'Dal telefono'}).count(),1);

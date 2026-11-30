@@ -1,17 +1,36 @@
 // Native progress is scoped to each conversation, including background turns.
 const progressMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+// Tools with their own glyph; the rest fall back to their kind or name.
+const PROGRESS_ICONS = new Map(Object.entries({ask_user:'MessageCircle', create_chat:'MessageSquarePlus', message_chat:'MessageSquareShare', ask_chat:'MessageCircleQuestion', read_image:'ScanEye', update_plan:'ListChecks', compact_context:'FoldVertical', list_browser_tabs:'Globe', open_browser_tab:'Globe', read_browser_tab:'Globe', interact_browser_tab:'MousePointerClick'}));
+
 function progressIcon(item) {
-  const name = item?.action === 'ask_user' ? 'MessageCircle' : item?.action === 'create_chat' ? 'MessageSquarePlus' : item?.action === 'read_image' ? 'ScanEye' : item?.kind === 'approval' ? 'ShieldCheck' : item?.kind === 'agent' ? 'Bot' : item?.kind === 'reasoning' ? 'Brain' : /search/.test(item?.action) ? 'Search' : /write|edit/.test(item?.action) ? 'FilePenLine' : /read/.test(item?.action) ? 'FileText' : /list/.test(item?.action) ? 'FolderSearch' : 'Terminal';
+  const name = PROGRESS_ICONS.get(item?.action) || (item?.kind === 'approval' ? 'ShieldCheck' : item?.kind === 'agent' ? 'Bot' : item?.kind === 'reasoning' ? 'Brain' : /search/.test(item?.action) ? 'Search' : /write|edit/.test(item?.action) ? 'FilePenLine' : /read/.test(item?.action) ? 'FileText' : /list/.test(item?.action) ? 'FolderSearch' : 'Terminal');
   return lucide.createElement(lucide.icons[name], {class:'ui-icon', 'aria-hidden':'true'});
+}
+
+function progressHost(url) {
+  try {return new URL(url).hostname.replace(/^www\./, '');} catch (_) {return url;}
 }
 
 function progressLabel(item) {
   if (item.kind === 'approval') return `${approvalLabel(item)}${item.action?.path ? ` · ${item.action.path}` : ''}`;
   if (item.kind === 'agent') return item.title || t('activity.agent');
   if (item.kind === 'reasoning') return t('progress.reasoned');
+  if (item.action === 'compact_context') {
+    if (item.status === 'running') return t('progress.compact_context');
+    if (item.status !== 'completed') return t('progress.compact_failed');
+    return t('progress.compacted').replace('{count}', item.removed ?? 0).replace('{tokens}', Math.max(1, Math.round((item.tokens ?? 0) / 1000)));
+  }
   if (item.action === 'create_chat' && typeof item.arguments?.title === 'string') return `${t('progress.create_chat')} · ${item.arguments.title}`;
+  if ((item.action === 'message_chat' || item.action === 'ask_chat') && typeof item.arguments?.chat_id === 'string') {
+    const title = findConversation(item.arguments.chat_id)?.conversation.title;
+    if (title) return `${t(`progress.${item.action}`)} · ${title}`;
+  }
   if (item.action === 'create_subagent' && typeof item.arguments?.title === 'string') return `${t('activity.agent')} · ${item.arguments.title}`;
+  if (item.action === 'open_browser_tab' && typeof item.arguments?.url === 'string') return `${t('progress.open_browser_tab')} · ${progressHost(item.arguments.url)}`;
+  const browserKey = item.action === 'interact_browser_tab' ? `progress.browser_${item.arguments?.action}` : '';
+  if (browserKey && t(browserKey) !== browserKey) return t(browserKey);
   const key = `progress.${item.action}`;
   return `${t(key) === key ? item.action || t('progress.command') : t(key)}${item.path ? ` · ${item.path}` : ''}`;
 }
@@ -91,7 +110,8 @@ function updateProgressRow(row, original, live, last) {
     row.dataset.status = status;row.dataset.kind = item.kind;
     row.querySelector('.turn-step__status').textContent = item.kind === 'approval' ? approvalLabel(item) : t(`progress.${status}`);
     row.querySelector('.turn-step__label').classList.toggle('is-working-text',live && ['running','reviewing'].includes(status));
-    const text = item.kind === 'reasoning' ? item.text || '' : item.kind === 'approval' ? [item.reason && (item.reason === 'review_unavailable' ? t('permissions.review_unavailable') : item.reason),JSON.stringify(item.action,null,2)].filter(Boolean).join('\n\n') : [item.arguments && JSON.stringify(item.arguments,null,2),item.output].filter(Boolean).join('\n\n');
+    // A compaction opens onto the summary that replaced the old messages.
+    const text = item.kind === 'reasoning' ? item.text || '' : item.kind === 'approval' ? [item.reason && (item.reason === 'review_unavailable' ? t('permissions.review_unavailable') : item.reason),JSON.stringify(item.action,null,2)].filter(Boolean).join('\n\n') : [item.arguments && JSON.stringify(item.arguments,null,2),item.action === 'compact_context' && item.summary ? item.summary : item.output].filter(Boolean).join('\n\n');
     const body = row.lastElementChild;
     if (item.kind === 'reasoning') {
       body._reasoning = text;
@@ -119,15 +139,26 @@ function progressScroller(container, details) {
   });
 }
 
-// Images returned by tools (e.g. browser screenshots) are kept in memory for this
-// session only: the model already received them, the saved history keeps the text.
+// Full-size images returned by tools (e.g. browser screenshots) stay in memory for
+// this session; the saved history keeps only the small previews of `item.images`.
 const toolImages = new Map();
 let toolImagesSize = 0;
+const savedImages = new WeakMap();
+
+function toolImageFiles(images) {
+  return images.filter(image => IMAGE_TYPES.includes(image?.mime_type) && typeof image.data === 'string' && image.data)
+    .map((image, index) => ({name:`${t('chat.tool_image')} ${index + 1}`, mime_type:image.mime_type, data:image.data, content:''}));
+}
+
+function savedToolFiles(images) {
+  if (!Array.isArray(images)) return null;
+  if (!savedImages.has(images)) {const files = toolImageFiles(images);savedImages.set(images, files.length ? files : null);}
+  return savedImages.get(images);
+}
 
 function rememberToolImages(conversationId, item) {
   if (typeof item?.id !== 'string' || !Array.isArray(item.images)) return false;
-  const files = item.images.filter(image => IMAGE_TYPES.includes(image?.mime_type) && typeof image.data === 'string' && image.data)
-    .map((image, index) => ({name:`${t('chat.tool_image')} ${index + 1}`, mime_type:image.mime_type, data:image.data, content:''}));
+  const files = toolImageFiles(item.images);
   if (!files.length) return false;
   const key = `${conversationId}|${item.id}|${item.at}`, size = files.reduce((sum, file) => sum + file.data.length, 0);
   if (toolImages.has(key)) toolImagesSize -= toolImages.get(key).size;
@@ -140,7 +171,7 @@ function rememberToolImages(conversationId, item) {
 }
 
 function updateToolImages(row, item) {
-  const files = item.kind === 'tool' ? toolImages.get(`${state.activeConversationId}|${item.id}|${item.at}`)?.files : null;
+  const files = item.kind === 'tool' ? toolImages.get(`${state.activeConversationId}|${item.id}|${item.at}`)?.files || savedToolFiles(item.images) : null;
   let strip = row.querySelector(':scope > .turn-step__images');
   if (strip && strip._files === files) return;
   strip?.remove();
@@ -549,6 +580,7 @@ async function setupChatProgress() {
         const item = JSON.parse(payload.text);if (item.kind !== 'tool' || typeof item.id !== 'string') return;
         const previous = stream.activity.find(entry => entry.kind === 'tool' && entry.id === item.id);
         if (previous) Object.assign(previous, item);else stream.activity.push({...item, offset:stream.content.length});
+        if (item.action === 'update_plan' && state.activeConversationId === payload.conversation_id) scheduleActivityRender();
       } catch (_) {return;}
     } else if (payload.kind === '__tool_images') {
       let item;

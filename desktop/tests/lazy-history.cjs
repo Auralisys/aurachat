@@ -25,7 +25,7 @@ const {chromium}=require('playwright');const {readFileSync}=require('node:fs');c
  await page.evaluate(()=>window.__loads.b.resolve());await page.locator('#messages').getByText('Risposta b',{exact:true}).waitFor();
  assert.equal(await page.getByText('Risposta a',{exact:true}).count(),0);assert.equal(await page.locator('#composer-send').isEnabled(),true);
  await page.getByRole('button',{name:'Chat a',exact:true}).click();await page.evaluate(()=>window.__loads.a.reject('incomplete_conversation'));
- await page.locator('#composer-status').waitFor({state:'visible'});assert.equal(await page.locator('#composer-send').isDisabled(),true);
+ await page.locator('#snackbar').waitFor({state:'visible'});assert.equal(await page.locator('#composer-send').isDisabled(),true);
  await page.getByRole('button',{name:'Chat a',exact:true}).click();await page.evaluate(()=>window.__loads.a.resolve());await page.locator('#messages').getByText('Risposta a',{exact:true}).waitFor();
  assert.equal(await page.locator('#composer-send').isEnabled(),true);assert.deepEqual(errors,[]);
  console.log('PASS: metadata-only startup, lazy loading, send blocked until loaded, navigation race isolation, load failure and retry; mocked Firestore.');

@@ -15,7 +15,7 @@ function removeQueuedMessage(id, message) {
 
 function queueLocked(id) {return queuedTurns.steering.has(id) || queuedTurns.preparing.has(id);}
 function clearQueuedStatus(id) {
-  if (id === state.activeConversationId && !state.queues.get(id)?.length && $('#composer-status')?.textContent === t('chat.queued')) composerStatus();
+  if (id === state.activeConversationId && !state.queues.get(id)?.length && snackbarText('composer') === t('chat.queued')) composerStatus();
 }
 function refreshQueue(id) {clearQueuedStatus(id);if (id === state.activeConversationId) {renderMessages();updateComposerControls();}}
 

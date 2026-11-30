@@ -43,7 +43,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   const tiles=page.locator('#composer-attachments .image-tile:not(.image-tile--pending)');
   const skeletons=page.locator('#composer-attachments .image-tile--pending');
   const draftImages=()=>page.evaluate(()=>state.attachments.filter(isImageAttachment).map(f=>f.name));
-  const status=()=>page.locator('#composer-status').textContent();
+  const status=()=>page.locator('#snackbar-text').textContent();
   const composer=async()=>(await page.locator('#composer-input').textContent()).trim();
   const viewer=page.locator('dialog.image-viewer');
   const viewerClosed=()=>page.waitForFunction(()=>!document.querySelector('dialog.image-viewer')?.open);
@@ -179,6 +179,18 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   assert.equal(await only.getByRole('button',{name:'Copia messaggio',exact:true}).count(),0);
   await page.evaluate(()=>window.__runs.b.finish('Ricevuta.'));
   await page.locator('#messages').getByText('Ricevuta.').waitFor();
+
+  // Dopo un riavvio non resta nulla in memoria: il passaggio salvato mostra le anteprime piccole.
+  await page.fill('#composer-input','Ancora una');await page.click('#composer-send');
+  await page.waitForFunction(()=>window.__runs.b.args.content==='Ancora una');
+  const saved={kind:'tool',id:'t2',at:9,action:'browser_screenshot',status:'completed',output:'{"ok":true}',offset:0,images:[{mime_type:'image/jpeg',data:PNG},{mime_type:'text/plain',data:'eA=='}]};
+  await page.evaluate(step=>window.__runs.b.finish('Con anteprima salvata.',[step]),saved);
+  await page.locator('#messages').getByText('Con anteprima salvata.').waitFor();
+  const kept=page.locator('#messages .msg--assistant').last();
+  await kept.locator('.turn-history').evaluate(d=>{d.open=true;});
+  await kept.locator('.turn-step[data-step-id="t2"]').evaluate(d=>{d.open=true;});
+  await kept.locator('.turn-step__images .turn-step__image img[src^="blob:"]').waitFor();
+  assert.equal(await kept.locator('.turn-step__images .turn-step__image').count(),1);
 
   assert.deepEqual(errors,[]);
   console.log('image attachments ok');

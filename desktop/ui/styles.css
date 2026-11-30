@@ -18,8 +18,9 @@
   --c-panel: #15102a;           /* Console Panel */
   --c-text: #f5f0ff;            /* foreground */
   --c-text-muted: #b4aebd;      /* Muted Lilac */
-  --c-placeholder: #9c97a1;
+  --c-placeholder: #a6a1ab;
   --c-border: rgba(187, 147, 251, 0.18); /* hairline */
+  --c-rail-hover: rgba(187, 147, 251, 0.16); /* band under a hovered resize rail */
   --c-destructive: #d4183d;
 
   /* Spaziatura â€” ancore 12/24/48/96 da DESIGN.md, griglia 4px */
@@ -65,15 +66,17 @@
 /* Flat desktop shell. Ambient light is static and confined to welcome surfaces. */
 :root {
   --icon-stroke: 1.65;
-  --c-surface: #1b191f;
-  --c-panel: #29252f;
-  --c-sidebar: #151319;
-  --c-conversation: #19171d;
-  --c-shell: #211e26;
-  --c-hover: #2d2934;
-  --c-input: #333038;
+  --c-surface: #1a1a22;
+  --c-panel: #2a2937;
+  --c-sidebar: #13131a;
+  --c-conversation: #17171e;
+  --c-shell: #23232e;
+  --c-hover: #2f2e3d;
+  --c-input: #353444;
+  --c-active: #352c51;
+  --c-card-border: #2b2b39;
   --c-user: var(--c-card);
-  --c-soft-border: #45404d;
+  --c-soft-border: #413f56;
   --c-chat-unread: #5b9cff;
   --c-chat-done: #86d9a0;
   --c-chat-warning: #f5b83d;
@@ -109,11 +112,12 @@ input,textarea { caret-color:var(--c-glow); }
 .app-menu__item kbd { color:var(--c-text-muted); font:inherit; white-space:nowrap; }
 .modal__close svg { width:16px; height:16px; }
 .content { position:relative; flex:1; min-height:0; display:flex; background:var(--c-shell); }
-.workspace { position:relative; flex:1; display:flex; min-width:0; overflow:hidden; margin:0 var(--space-1) var(--space-1); border:1px solid var(--c-border); border-radius:var(--radius-xl); background:var(--c-conversation); }
+.workspace { position:relative; flex:1; display:flex; min-width:0; overflow:hidden; margin:0 0 0 var(--space-1); border:1px solid var(--c-card-border); border-right:0; border-radius:var(--radius-xl) 0 0 var(--radius-xl); background:var(--c-conversation); }
 .main,.view { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; }
 .sidebar { position:relative; width:var(--sidebar-width,var(--sidebar-min-width)); flex:none; display:flex; flex-direction:column; background:var(--c-shell); padding:var(--space-2); }
-.sidebar__resize { position:absolute; inset:0 -5px 0 auto; z-index:2; width:10px; cursor:col-resize; touch-action:none; user-select:none; }
-.sidebar__resize::after { content:''; position:absolute; inset:0 4px; }
+.sidebar__resize { position:absolute; inset:0 -5px 0 auto; z-index:2; width:10px; cursor:col-resize; touch-action:none; user-select:none; transition:background-color var(--motion-fast) ease-out; }
+.sidebar__resize::after { content:''; position:absolute; inset:0 4px; transition:background-color var(--motion-fast) ease-out; }
+.sidebar__resize:is(:hover,:focus-visible,.is-resizing) { background:var(--c-rail-hover); }
 .sidebar__resize:is(:hover,:focus-visible,.is-resizing)::after { background:var(--c-glow); }
 .sidebar__resize:focus-visible { outline:none; }
 @media (forced-colors:active) { .sidebar__resize:is(:hover,:focus-visible,.is-resizing)::after { background:Highlight; forced-color-adjust:none; } }
@@ -399,7 +403,7 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 #mcp-list .settings-signout > div { flex:1 1 200px; min-width:0; overflow-wrap:anywhere; }
 #settings-mcp > h3 { margin-top:var(--space-8); }
 #mcp-feedback { overflow-wrap:anywhere; }
-#browser-save-passwords,#terminal-confirm-close { flex-shrink:0; width:20px; height:20px; accent-color:var(--c-accent); }
+#browser-save-passwords,#browser-suggest-google,#terminal-confirm-close { flex-shrink:0; width:20px; height:20px; accent-color:var(--c-accent); }
 @media(max-width:850px) { .settings-nav { width:210px; } .settings-content { padding:var(--space-6); } .provider-row-status { display:none; } .settings-section-head { flex-wrap:wrap; gap:var(--space-4); } }
 @media(max-width:600px) {
   .overlay { padding:var(--space-1); }
@@ -659,6 +663,10 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .composer__stop { width:32px; height:32px; }
 .composer__hint { display:none; }
 .composer-note { font-size:12px; line-height:1.5; color:var(--c-text-muted); margin:8px 8px 0; }
+.snackbar { position:fixed; bottom:var(--space-6); left:var(--space-4); z-index:70; display:flex; align-items:center; gap:var(--space-2); max-width:min(520px,calc(100vw - 32px)); padding:var(--space-1) var(--space-1) var(--space-1) var(--space-4); border-radius:var(--radius-lg); background:var(--c-soft-border); box-shadow:var(--shadow-overlay); color:var(--c-text); font-size:var(--fs-small); line-height:1.45; }
+.snackbar__text { min-width:0; padding:var(--space-2) 0; overflow-wrap:anywhere; }
+@keyframes snackbar-in { from { opacity:0; transform:translateY(8px); } }
+@media (prefers-reduced-motion:no-preference) { .snackbar:not([hidden]) { animation:snackbar-in var(--motion-state) var(--motion-ease); } }
 .composer-attachments,.message-attachments { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
 .message-attachments { justify-content:flex-end; margin-top:8px; }
 .attachment-chip { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:6px 10px; border:1px solid var(--c-soft-border); border-radius:10px; background:var(--c-hover); font-size:12px; overflow-wrap:anywhere; }
@@ -815,7 +823,7 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .tree-project__head .tree-icon,.tree-project[open] > summary .tree-icon { color:var(--c-text-muted); }
 .tree-project[open] > summary .tree-icon { color:var(--c-glow); }
 .tree-project__head:hover,.tree-conv:hover,.tree-project__head:focus-within,.tree-conv:focus-within,.tree-project__head.is-menu-open,.tree-conv.is-menu-open { background:var(--c-hover); }
-.tree-conv.is-active { background:var(--c-input); }
+.tree-conv.is-active { background:var(--c-active); }
 .sidebar__section-head .section-label { color:var(--c-text-muted); }
 .sidebar__scroll { scrollbar-color:var(--scrollbar-thumb) transparent; }
 .tree-actions,.section-actions,.tree-disclosure,.section-label .ui-icon { transition:opacity var(--motion-fast) ease-out,transform var(--motion-state) var(--motion-ease); }

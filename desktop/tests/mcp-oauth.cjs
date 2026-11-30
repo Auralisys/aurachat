@@ -71,7 +71,7 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(()=>__calls.some(call=>call.cmd==='open_external_url'));
     assert.deepEqual(await page.evaluate(()=>__calls.filter(call=>call.cmd==='open_external_url').map(call=>call.args.url)),
       ['https://auth.example/authorize?state=private-state'],'System browser restarts from the authorization URL, never the current sign-in page');
-    assert.match(await page.locator('#browser-status').innerText(),/browser di sistema/);
+    assert.match(await page.locator('#snackbar-text').innerText(),/browser di sistema/);
     assert.equal(await page.evaluate(()=>browserPage.tabs.some(tab=>tab.id==='oauth-fixture')),true,'The pending sign-in survives the hand-off');
     await page.evaluate(()=>__finish());
     await page.waitForFunction(()=>!browserPage.tabs.some(tab=>tab.id==='oauth-fixture')&&!mcpBusy);

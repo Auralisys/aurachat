@@ -110,13 +110,13 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
  await page.getByRole('button',{name:'Leggi ad alta voce',exact:true}).waitFor();
  assert.equal(await page.locator('.read-aloud-status').count(),0);
  assert.equal(await page.evaluate(()=>window.__ttsContexts.at(-1).closed),true);
- assert.equal(await page.locator('#composer-status').innerText(),locales['voice.tts_error']);
+ assert.equal(await page.locator('#snackbar-text').innerText(),locales['voice.tts_error']);
  for(const failure of ['__ttsContextFails','__ttsResumeFails']){
   await page.evaluate(failure=>{composerStatus('');window[failure]=true;},failure);
   await page.getByRole('button',{name:'Leggi ad alta voce',exact:true}).click();
   await page.getByRole('button',{name:'Leggi ad alta voce',exact:true}).waitFor();
   assert.equal(await page.locator('.read-aloud-status').count(),0);
-  assert.equal(await page.locator('#composer-status').innerText(),locales['voice.tts_error']);
+  assert.equal(await page.locator('#snackbar-text').innerText(),locales['voice.tts_error']);
   await page.evaluate(failure=>window[failure]=false,failure);
  }
  await page.evaluate(()=>composerStatus(''));
@@ -199,7 +199,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
  assert.equal(await page.locator('#tts-voice option').count(),2);assert.equal(await page.locator('#tts-download').isVisible(),true);
  await page.click('#tts-download');await page.waitForFunction(()=>window.__ttsStatus.ready);assert.equal(await page.locator('#tts-remove').isVisible(),true);
  await page.click('#tts-remove');await page.waitForFunction(()=>!window.__ttsStatus.ready);assert.equal(await page.locator('#tts-remove').isVisible(),false);await page.click('#modal-close');
- await page.evaluate(()=>window.__nextFiles=Array.from({length:5},()=>({name:'x.txt',content:'x'})));await page.click('#composer-attach');await page.locator('#composer-status').waitFor({state:'visible'});
+ await page.evaluate(()=>window.__nextFiles=Array.from({length:5},()=>({name:'x.txt',content:'x'})));await page.click('#composer-attach');await page.locator('#snackbar').waitFor({state:'visible'});
  assert.equal(await page.locator('#composer-attachments').isVisible(),false);
  await page.keyboard.press('Control+n');await page.evaluate(()=>delete window.__nextFiles);await page.click('#composer-attach');await page.fill('#composer-input','Riassumi queste note e proponi i prossimi passi.');
  await page.setViewportSize({width:720,height:680});await page.screenshot({path:resolve(shots,'composer-compact.png')});

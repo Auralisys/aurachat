@@ -2,7 +2,7 @@
 // Native pages stay alive when hidden, but never paint over a dialog or menu.
 const browserPage = {open:false, expanded:false, tabs:[], active:null, frame:0, owner:null};
 const BROWSER_WIDTH = {min:360, keep:420, key:'aurachat.browserWidth'};
-const BROWSER_FLOATING = '.overlay:not([hidden]), .tree-menu:not([hidden]), .project-preview:not([hidden]), .model-menu:not([hidden]), .app-menu__panel:not([hidden]), .account-menu:not([hidden]), .boot-splash:not([hidden]), .context-info[open] > div';
+const BROWSER_FLOATING = '.overlay:not([hidden]), .tree-menu:not([hidden]), .project-preview:not([hidden]), .model-menu:not([hidden]), .app-menu__panel:not([hidden]), .account-menu:not([hidden]), .boot-splash:not([hidden]), .snackbar:not([hidden]), .browser-suggestions:not([hidden]), .browser-menu:not([hidden]), .browser-annotate:not([hidden]), .context-info[open] > div';
 let browserQueue = Promise.resolve();
 
 function browserIsOpen() { return browserPage.open; }
@@ -21,9 +21,7 @@ function queueBrowser(work) {
 }
 
 function setBrowserStatus(text = '', tab = activePanelTab()) {
-  if (tab) tab.status = text;
-  if (tab !== activePanelTab()) return;
-  const status = $('#browser-status');status.textContent = text;status.hidden = !text;
+  if (tab === activePanelTab()) showSnackbar(text, 'browser');
 }
 
 function browserError(error, tab) {
@@ -59,10 +57,16 @@ function syncBrowser() {
       const pages = browserPage.tabs.filter(tab => tab.page).sort((a, b) => Number(a === active) - Number(b === active));
       for (const tab of pages) {
         const shown = visible && tab === active;
-        const key = shown ? JSON.stringify(bounds) : 'hidden';
+        const frame = browserFrame(tab, bounds);
+        // Only the page on screen is zoomed: a hidden panel measures 1 px, which would zoom a device frame to the minimum.
+        if (shown && (tab.appliedZoom ?? 1) !== frame.zoom) {
+          tab.appliedZoom = frame.zoom;
+          try {await invoke('browser_zoom', {tab_id:tab.id, factor:frame.zoom});} catch (error) {browserError(error, tab);}
+        }
+        const key = shown ? JSON.stringify(frame.bounds) : 'hidden';
         if (tab.shown === key) continue;
         try {
-          await invoke('browser_bounds', {tab_id:tab.id, bounds, visible:shown});
+          await invoke('browser_bounds', {tab_id:tab.id, bounds:frame.bounds, visible:shown});
           tab.shown = key;
         } catch (error) {tab.shown = null;browserError(error, tab);}
       }
@@ -110,7 +114,7 @@ function renderPanelTabs() {
     const select = node.querySelector('[role=tab]');
     select.setAttribute('aria-selected', String(selected));select.tabIndex = selected ? 0 : -1;select.title = title;
     node.querySelector('.panel-tab__label').textContent = title;
-    const glyphName = tab.terminal ? 'terminal' : tab.file ? tab.file.icon : tab.section === 'git' ? 'git' : {outputs:'file',sources:'sources',agents:'agents',shells:'terminal'}[tab.section] || 'globe';
+    const glyphName = tab.terminal ? 'terminal' : tab.file ? tab.file.icon : tab.section === 'git' ? 'git' : {outputs:'file',sources:'sources',agents:'agents',shells:'terminal',plan:'plan'}[tab.section] || 'globe';
     const glyph = node.querySelector('.panel-tab__icon');
     if (glyph.dataset.icon !== glyphName) {glyph.dataset.icon = glyphName;glyph.replaceChildren(tab.file ? fileIcon(tab.file.path) : icon(glyphName));}
     glyph.classList.toggle('is-loading', !!tab.loading);
@@ -145,6 +149,11 @@ function renderBrowser() {
   const capture = $('#browser-capture');
   capture.hidden = !!tab?.file || !!(tab?.page && !tab.capture);
   capture.disabled = !browser || !tab.page || tab.busy || tab.oauth;
+  const share = $('#browser-share');
+  share.hidden = !(browser && tab.page && !tab.file && !tab.oauth);
+  share.classList.toggle('is-shared', !!tab?.shared);
+  $('#browser-share-label').textContent = t(tab?.shared ? 'browser.shared' : 'browser.share');
+  share.title = t(tab?.shared ? 'browser.shared_tip' : 'browser.share_tip');
   panel.setAttribute('aria-busy', String(!!(browser && tab.loading)));
   $('#browser-progress').hidden = !browser || !tab.loading;
   $('#file-previews').hidden = !tab?.file;
@@ -160,10 +169,13 @@ function renderBrowser() {
   const value = tab?.address ?? tab?.url ?? '';
   if (address.value !== value) address.value = value;
   address.title = tab?.title || tab?.url || '';
-  const status = $('#browser-status');status.textContent = tab?.status || '';status.hidden = !browser || !tab.status;
+  if (address.readOnly || $('#browser-bar').hidden || document.activeElement !== address) closeSuggestions();
   const git = $('#panel-open-git');
   git.disabled = !gitProject()?.source_folders?.length;
   $('#panel-git-note').hidden = !git.disabled;
+  if (browserFind.tab && (browserFind.tab !== tab || browserFind.url !== tab?.url || !browser)) closeBrowserFind();
+  syncBrowserAnnotate();
+  renderBrowserMenu();
   syncBrowser();
 }
 
@@ -234,6 +246,7 @@ function panelToolInfo(section, items) {
   }
   const list = items[section];
   if (!list.length) return t('panel.none_yet');
+  if (section === 'plan') return t('panel.plan_done').replace('{done}', planDoneCount(list)).replace('{total}', list.length);
   if (['agents','shells'].includes(section)) {
     const active = list.filter(item => ['running','waiting'].includes(item.status)).length;
     return active ? t('panel.running').replace('{count}', String(active)) : t('panel.all_done');
@@ -302,14 +315,14 @@ function setupNewTab() {
   $('#panel-recent-newer').onclick = () => pageRecent(-1);
   $('#panel-recent-older').onclick = () => pageRecent(1);
   $('#panel-recent-clear').onclick = () => {
-    try {localStorage.removeItem(browserHistoryKey());} catch (_) {}
+    clearBrowserHistory();
     newTabView.page = 0;renderNewTab();$('#browser-address').focus();
   };
   document.addEventListener('keydown', event => {
     if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey || event.repeat) return;
     // Synthetic and assistive input can arrive without a physical code.
     const letter = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key?.length === 1 ? event.key.toUpperCase() : '';
-    const section = {G:'git', S:'shells', A:'agents', O:'outputs', F:'sources'}[letter];
+    const section = {G:'git', S:'shells', A:'agents', O:'outputs', F:'sources', P:'plan'}[letter];
     if (!section || $('#view-chat').hidden || !$('#settings-overlay').hidden || $('.main').inert || document.querySelector('dialog[open]')) return;
     if (section === 'git' && !gitProject()?.source_folders?.length) return;
     event.preventDefault();openActivity(section);
@@ -332,8 +345,10 @@ function selectPanelTab(tab, {focus = false} = {}) {
   renderActivity();
   if (!wasOpen) setBrowserWidth(Number(localStorage.getItem(BROWSER_WIDTH.key)) || document.querySelector('.workspace').clientWidth * 0.46, false);
   if (previous !== tab) {
+    hideSnackbar('browser');
     $('#activity-panel-content').scrollTop = tab.scroll || 0;
     $('#browser-address').value = tab.address ?? tab.url;
+    closeSuggestions();
   }
   if (focus) $(`#panel-tab-${tab.id}`).focus({preventScroll:true});
   else if (tab.terminal) tab.terminal.term.focus();
@@ -341,7 +356,7 @@ function selectPanelTab(tab, {focus = false} = {}) {
 }
 
 function newPanelTab(section = null, id = crypto.randomUUID(), oauth = false, file = null) {
-  const tab = {id, oauth, section, page:false, capture:false, url:'', address:'', title:'', loading:false, busy:false, opening:false, closing:false, stateVersion:0, shown:null, status:'', selected:null, filter:'all', scroll:0};
+  const tab = {id, oauth, section, page:false, capture:false, url:'', address:'', title:'', loading:false, busy:false, opening:false, closing:false, stateVersion:0, shown:null, selected:null, filter:'all', scroll:0};
   if (file) Object.assign(tab, {file, title:pathName(file.path), address:file.url, url:file.url});
   browserPage.tabs.push(tab);
   selectPanelTab(tab);
@@ -473,14 +488,17 @@ async function captureBrowser() {
     if (!panelHasTab(tab) || conversationId !== state.activeConversationId || projectId !== state.pendingProjectId) throw new Error(t('browser.capture_context_changed'));
     const file = await prepareImage({data:shot.data, mime_type:shot.mime_type, name:browserCaptureName(shot)});
     setBrowserStatus('', tab);
-    const annotation = await openAnnotator(file, {opener:$('#browser-capture'), meta:{source:'browser', url:shot.url, title:shot.title, captured_at:Date.now()}});
+    const annotation = await openBrowserAnnotate(file, shot, {tab, conversationId, projectId});
     if (annotation === undefined) return;
     if (!panelHasTab(tab) || conversationId !== state.activeConversationId || projectId !== state.pendingProjectId) throw new Error(t('browser.capture_context_changed'));
     if (annotation) file.annotation = annotation;
     await addImageAttachments([{prepared:true, file}]);
     setBrowserStatus(t('browser.attached'), tab);
   } catch (error) {browserError(error, tab);}
-  finally {tab.busy = false;renderBrowser();}
+  finally {
+    tab.busy = false;renderBrowser();
+    if (document.activeElement === document.body) $('#browser-capture').focus();
+  }
 }
 
 // Links get their own tab; modifier-click keeps the system browser.
@@ -544,6 +562,7 @@ function resetPanelAccount() {
   const owner = state.config.firebase_auth_set ? (state.config.firebase_email || '') : null;
   if (owner === browserPage.owner) return;
   browserPage.owner = owner;
+  closeBrowserAnnotate(undefined);
   if ($('#terminal-close-confirm').open) $('#terminal-close-confirm').close('cancel');
   const tabs = browserPage.tabs;
   browserPage.tabs = [];browserPage.active = null;browserPage.open = false;browserPage.expanded = false;
@@ -565,6 +584,9 @@ async function setupBrowser() {
   $('#terminal-confirm-close').checked = terminalConfirmEnabled();
   $('#terminal-confirm-close').onchange = event => setTerminalConfirm(event.target.checked);
   setupNewTab();
+  setupBrowserSuggest();
+  setupBrowserMenu();
+  setupBrowserAnnotate();
   $('#browser-back').onclick = () => browserAction('back');
   $('#browser-forward').onclick = () => browserAction('forward');
   $('#browser-reload').onclick = () => {
@@ -573,6 +595,14 @@ async function setupBrowser() {
     else browserAction(tab?.loading ? 'stop' : 'reload');
   };
   $('#browser-capture').onclick = captureBrowser;
+  $('#browser-share').onclick = async () => {
+    const tab = activePanelTab();
+    if (!tab?.page || tab.oauth || tab.file) return;
+    const shared = !tab.shared;
+    tab.shared = shared;renderBrowser();
+    try {await queueBrowser(() => invoke('browser_share', {tab_id:tab.id, shared}));}
+    catch (error) {tab.shared = !shared;renderBrowser();browserError(error, tab);}
+  };
   $('#browser-external').onclick = openExternalBrowserPage;
   $('#browser-address').oninput = event => {const tab = activePanelTab();if (tab && !tab.section) tab.address = event.target.value;};
   $('#browser-bar').addEventListener('submit', event => {
@@ -584,6 +614,7 @@ async function setupBrowser() {
   $('#browser-address').addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     event.preventDefault();event.stopPropagation();
+    if (closeSuggestions()) return;
     const tab = activePanelTab();event.target.value = tab?.url || '';if (tab) tab.address = event.target.value;event.target.select();
   });
   $('#browser-panel').addEventListener('keydown', event => {
@@ -606,6 +637,7 @@ async function setupBrowser() {
     }
     tab.title = typeof payload.title === 'string' ? payload.title : '';
     tab.loading = !!payload.loading;
+    if (typeof payload.shared === 'boolean') tab.shared = payload.shared;
     if (tab.loading) setBrowserStatus('', tab);
     else recordBrowserVisit(tab);
     renderBrowser();
@@ -613,6 +645,19 @@ async function setupBrowser() {
   await appWindow.listen('browser-blocked', ({payload}) => {
     const tab = browserPage.tabs.find(tab => tab.id === payload?.tab_id);
     if (tab) {tab.loading = false;setBrowserStatus(t('errors.browser_blocked_url'), tab);renderBrowser();}
+  });
+  // A tab opened by the model already exists natively and starts shared; this adds it to the panel.
+  await appWindow.listen('browser-agent-tab', ({payload}) => {
+    if (!payload || typeof payload.tab_id !== 'string') return;
+    const visible = payload.conversation_id === state.activeConversationId;
+    let tab = browserPage.tabs.find(tab => tab.id === payload.tab_id && !tab.section && !tab.terminal);
+    if (!tab) {
+      tab = {id:payload.tab_id, oauth:false, section:null, page:true, capture:true, shared:true, url:payload.url || '', address:payload.url || '', title:payload.title || '', loading:!!payload.loading, busy:false, opening:false, closing:false, stateVersion:0, shown:null, selected:null, filter:'all', scroll:0};
+      browserPage.tabs.push(tab);
+    }
+    if (typeof payload.shared === 'boolean') tab.shared = payload.shared;
+    if (payload.show && visible) selectPanelTab(tab);
+    renderBrowser();
   });
   await appWindow.listen('browser-new-tab', ({payload}) => {
     if (browserPage.open && browserPage.active === payload?.tab_id && typeof payload.url === 'string') openBrowser(payload.url, {newTab:!activePanelTab()?.oauth});

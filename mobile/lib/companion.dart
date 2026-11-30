@@ -91,6 +91,30 @@ bool liveTurnRunning(Map<String, dynamic>? turn, [int? now]) =>
             ((turn['updated_at'] as num?)?.toInt() ?? 0) <
         20000;
 
+/// The user bubble of a turn started on the desktop, with its small image
+/// previews. Null while the phone already shows that message.
+Map<String, dynamic>? liveUserBubble(
+  Map<String, dynamic>? turn,
+  List<Map<String, dynamic>> messages, {
+  required bool requested,
+  String? pending,
+}) {
+  if (turn == null) return null;
+  final text = turn['user_content'] as String? ?? '';
+  final files = switch (turn['user_message']) {
+    {'attachments': final List<dynamic> files} => files,
+    _ => const [],
+  };
+  final shown = text.trim().isNotEmpty
+      ? !(requested && pending == text) &&
+            !messages.any((m) => m['role'] == 'user' && m['content'] == text)
+      // Without text, content cannot tell this turn's saved message apart.
+      : files.isNotEmpty &&
+            !requested &&
+            messages.lastOrNull?['role'] != 'user';
+  return shown ? {'role': 'user', 'content': text, 'attachments': files} : null;
+}
+
 /// Desktops from protocol 7 accept `watch`: phone pushes are opt-in per chat.
 const watchProtocol = 7;
 

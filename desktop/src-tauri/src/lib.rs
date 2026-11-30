@@ -21,6 +21,7 @@ mod approvals;
 mod agent_runs;
 mod chat_runs;
 mod chat_links;
+mod plan;
 mod questions;
 mod companion;
 mod updates;
@@ -88,8 +89,9 @@ pub struct AppState {
     history_save_lock: tauri::async_runtime::Mutex<()>,
     account_lock: tauri::async_runtime::Mutex<()>,
     running_chats: Mutex<std::collections::HashSet<String>>,
-    /// Chats created by the model whose first turn is still ahead or running.
-    spawned_chats: Mutex<std::collections::HashSet<String>>,
+    /// Chats whose turn was started by another chat (created or messaged by the model) and is still
+    /// ahead or running, with the number of chat-to-chat hops that led to it.
+    spawned_chats: Mutex<std::collections::HashMap<String, u8>>,
     chat_runs: chat_runs::ChatRuns,
     /// Chat currently shown in the focused main window; completion notices are
     /// redundant while the user is looking at it.
@@ -670,7 +672,12 @@ async fn chat_inner(
         }
         (history,user_message,keep_count,title_job)
     };
-    let mut live_message=serde_json::json!({"role":"user","content":user_message.content,"attachments":[]});
+    // The phone follows this message while the turn runs; a retry already has it saved.
+    let previews = if retry {Vec::new()} else {
+        let files = user_message.attachments.clone();
+        tauri::async_runtime::spawn_blocking(move || llm::attachment_previews(&files)).await.unwrap_or_default()
+    };
+    let mut live_message=serde_json::json!({"role":"user","content":user_message.content,"attachments":previews});
     if !user_message.pastes.is_empty() {live_message["pastes"]=serde_json::json!(user_message.pastes);}
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id,
         "status":"context","keep_count":keep_count,"user_message":live_message}));
@@ -751,8 +758,8 @@ async fn chat_inner(
         app:app.clone(),owner:uid.clone(),project:permissions::CHAT_KEY.into(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),
         intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone())
     });
-    // A chat created by the model may not create further chats on its first turn.
-    let spawn_chats = !state.spawned_chats.lock().unwrap().contains(&conversation_id);
+    // A turn started by another chat may not create further chats.
+    let spawn_chats = !state.spawned_chats.lock().unwrap().contains_key(&conversation_id);
     let completion = llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
         agent["conversation_id"] = serde_json::json!(conversation_id);
         let mut events = turn_activity.lock().unwrap();
@@ -1110,18 +1117,23 @@ async fn install_skill(app:tauri::AppHandle,state:tauri::State<'_,AppState>,sour
     Ok(())
 }
 
+/// Hands a message to the running turn of a chat; it reads it before its next request.
+fn queue_guidance(app:&tauri::AppHandle, state:&AppState, owner:&str, conversation_id:&str, message:ChatMessage) -> Result<String,String> {
+    // Every client (this window, remote desktops, mobile) shows unread guidance until it is read or withdrawn.
+    state.chat_runs.steer(owner,conversation_id,message,|item|{
+        let Ok(mut event)=serde_json::to_value(&item.message) else {return};
+        event["id"]=serde_json::json!(item.id);
+        let _=app.emit("chat-progress",serde_json::json!({"conversation_id":conversation_id,"kind":"__guidance_queued","text":event.to_string()}));
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 fn steer_chat(app:tauri::AppHandle, state: tauri::State<'_, AppState>, conversation_id:String, content:String, attachments:Option<Vec<Attachment>>, pastes:Option<serde_json::Value>) -> Result<serde_json::Value,String> {
     let owner=state.firestore.uid().ok_or("login_required")?;
     let content=clean(&content);
     let pastes=llm::valid_pastes(&content,llm::parse_pastes(pastes));
     let message=ChatMessage{role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
-    // Every client (this window, remote desktops, mobile) shows unread guidance until it is read or withdrawn.
-    let id=state.chat_runs.steer(&owner,&conversation_id,message,|item|{
-        let Ok(mut event)=serde_json::to_value(&item.message) else {return};
-        event["id"]=serde_json::json!(item.id);
-        let _=app.emit("chat-progress",serde_json::json!({"conversation_id":conversation_id,"kind":"__guidance_queued","text":event.to_string()}));
-    })?;
+    let id=queue_guidance(&app,&state,&owner,&conversation_id,message)?;
     Ok(serde_json::json!({"id":id}))
 }
 
@@ -1615,7 +1627,7 @@ pub fn run() {
                 history_save_lock: tauri::async_runtime::Mutex::new(()),
                 account_lock: tauri::async_runtime::Mutex::new(()),
                 running_chats: Mutex::new(std::collections::HashSet::new()),
-                spawned_chats: Mutex::new(std::collections::HashSet::new()),
+                spawned_chats: Mutex::new(std::collections::HashMap::new()),
                 chat_runs: chat_runs::ChatRuns::default(),
                 viewing_chat: Mutex::new(None),
             });
@@ -1706,7 +1718,8 @@ pub fn run() {
             choose_chat_files,
             read_chat_video,
             open_external_url, reveal_local_path
-            ,browser::browser_open, browser::browser_bounds, browser::browser_action, browser::browser_close, browser::browser_capture
+            ,browser::browser_open, browser::browser_bounds, browser::browser_action, browser::browser_share, browser::browser_close, browser::browser_capture, browser::browser_suggest
+            ,browser::browser_zoom, browser::browser_find, browser::browser_print, browser::browser_downloads, browser::browser_clear_data
             ,list_shells, stop_shell
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts

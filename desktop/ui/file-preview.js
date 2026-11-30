@@ -39,6 +39,7 @@ async function openProjectFile(input, projectId = mentionProjectId()) {
     html:/\.html?$/i.test(location.path), view:activityText('div','','file-preview'), icon:fileTypeIcon(location.path)};
   $('#file-previews').append(file.view);
   const tab = newPanelTab(null,crypto.randomUUID(),false,file);
+  recordBrowserFile(file);
   await loadProjectFile(tab);
 }
 

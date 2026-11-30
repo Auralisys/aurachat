@@ -1,7 +1,11 @@
+import 'package:aurachat_mobile/message_images.dart';
 import 'package:aurachat_mobile/turn_history.dart';
 import 'package:aurachat_mobile/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const _png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 Future<void> showTurn(
   WidgetTester tester,
@@ -350,6 +354,34 @@ void main() {
       expect(find.text('Aggregate duplicate'), findsNothing);
     },
   );
+
+  testWidgets('saved tool previews open as thumbnails inside their step', (
+    tester,
+  ) async {
+    await showTurn(tester, {
+      'activity': [
+        {
+          'kind': 'tool',
+          'id': 'shot',
+          'title': 'Screenshot',
+          'images': [
+            {'mime_type': 'image/jpeg', 'data': _png},
+          ],
+        },
+        {'kind': 'tool', 'id': 'text', 'title': 'Read', 'output': 'Done'},
+      ],
+    });
+    await expand(tester, 'Attività · 2');
+    expect(find.byType(MessageImages), findsNothing);
+    await expand(tester, 'Screenshot');
+    expect(find.byType(MessageImages), findsOneWidget);
+    await expand(tester, 'Read');
+    expect(find.byType(MessageImages), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Apri immagine'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('expanded step survives live updates and large text fits', (
     tester,

@@ -56,6 +56,40 @@ void main() {
     );
     expect(liveTurnRunning(null, now), isFalse);
   });
+  test('a desktop-started turn shows its image previews until the saved message arrives', () {
+    final jpeg = {'name': 'a.jpg', 'mime_type': 'image/jpeg', 'data': 'AAAA'};
+    Map<String, dynamic> turn(String text) => {
+      'user_content': text,
+      'user_message': {'attachments': [jpeg]},
+    };
+    Map<String, dynamic>? bubble(
+      Map<String, dynamic>? turn, {
+      List<Map<String, dynamic>> saved = const [],
+      bool requested = false,
+      String? pending,
+    }) => liveUserBubble(turn, saved, requested: requested, pending: pending);
+
+    expect(bubble(turn('Guarda'))!['attachments'], [jpeg]);
+    expect(bubble(turn(''))!['attachments'], [jpeg]);
+    expect(bubble({'user_content': 'Solo testo'})!['attachments'], isEmpty);
+    expect(bubble({'user_content': ''}), isNull);
+    expect(bubble(null), isNull);
+    // The phone's own pending bubble or the saved message already shows it.
+    expect(bubble(turn('Guarda'), requested: true, pending: 'Guarda'), isNull);
+    expect(bubble(turn(''), requested: true, pending: ''), isNull);
+    expect(
+      bubble(turn('Guarda'), saved: [{'role': 'user', 'content': 'Guarda'}]),
+      isNull,
+    );
+    expect(
+      bubble(turn(''), saved: [{'role': 'user', 'content': ''}]),
+      isNull,
+    );
+    expect(
+      bubble(turn(''), saved: [{'role': 'assistant', 'content': 'Ok'}]),
+      isNotNull,
+    );
+  });
   test('open chats are re-signalled to the desktop at a bounded cadence', () {
     const now = 1000000;
     expect(watchDue(null, now), isTrue);

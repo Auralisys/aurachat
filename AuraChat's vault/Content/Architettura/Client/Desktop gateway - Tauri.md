@@ -422,7 +422,9 @@ lo stato reale e segnalano eventuali operazioni parziali. Link/junction,
 submodule e file oltre 2 MiB vanno gestiti esternamente. Evitare editor concorrenti:
 il controllo prima dell'azione non rende atomico il working tree.
 Il commit usa esclusivamente l'indice esistente, preserva le modifiche non staged
-e richiede conferma; il modello genera un messaggio modificabile dal solo diff.
+(dal 30 novembre 2026 parte subito dal pannello, senza anteprima né conferma: vedi
+«Elenco del 30 novembre 2026»); **Genera con AI** invia al modello il diff staged e
+il contesto della chat, e il messaggio resta modificabile.
 Push separato con destinazione esplicita e nessuna operazione forzata.
 Revisioni dell'indice/HEAD/branch invalidano le anteprime obsolete.
 
@@ -1411,3 +1413,110 @@ dell'ultima chat usata.
 Test: `tests/permissions.cjs`, `question-dictation.cjs`, `sidebar-startup.cjs` e
 `cargo test permissions`. Il motore di trascrizione è ora Whisper Large v3 su
 GPU via Vulkan (vedi «Voce locale»).
+
+## Elenco del 30 novembre 2026
+
+Richiesta in blocco (quattordici punti) su browser interno, Git, piano della chat,
+avvisi, colori e comunicazione tra chat. Sono funzioni del desktop; il telefono
+cambia solo per le immagini e per le etichette dei nuovi strumenti nello storico
+dei passi. Test UI in `desktop/tests/` (uno o più file per punto), test Rust per i
+moduli nuovi, `flutter test`.
+
+- **Commenti sul browser.** Pulsante **Annota** nella barra (tooltip nativo `title`;
+  Ctrl+Maiusc+. con l'app a fuoco). `browser-annotate.js` congela la pagina con uno
+  screenshot (`CapturePreview`) e uno snapshot degli elementi
+  (`browser/annotate.js` via `ExecuteScript`, al massimo 1500 nodi o 800 ms). Si
+  sceglie un elemento col mouse o con le frecce (Alt+frecce ovunque, oppure le
+  sole frecce con la scena a fuoco: su = genitore, giù = primo figlio,
+  sinistra/destra = fratelli; Invio apre il commento, Esc esce; percorso HTML
+  cliccabile) oppure un punto libero, e si scrive il commento direttamente sul
+  pannello, anche a voce. **Allega** manda **un solo screenshot** con i punti
+  numerati e, per ogni commento, tag, id, classi, testo breve, etichetta, selettore
+  e riquadro dell'elemento (mai i valori dei campi), passati al modello come
+  contenuto non fidato. Limiti: pagina ferma durante l'annotazione, solo area
+  visibile, niente iframe/shadow DOM; cambiare o chiudere la scheda scarta i
+  commenti. Le foto allegate si annotano nel dialog centrale, ora a tutta finestra
+  (`image-annotations.js`, unità `cqw/cqh`, Chromium/WebView2 ≥ 105).
+- **Immagini sul telefono.** Il documento live del turno (`companion.rs`
+  `live_previews`) porta fino a 4 miniature JPEG (≤ 32 KiB) delle immagini
+  dell'utente; sopra il limite Firestore sono la prima cosa che si toglie; le
+  immagini degli strumenti non entrano nel documento live. Flutter mostra il
+  fumetto dell'utente con le miniature (`liveUserBubble` in `companion.dart`) e,
+  a messaggio salvato, le immagini dentro il passo dello storico
+  (`turn_history.dart`, `message_images.dart`); lo storico ha anche le etichette
+  dei nuovi strumenti. Non provato su un dispositivo reale.
+- **Il modello usa il browser.** `browser/agent.rs` + `agent.js`, solo per l'agente
+  principale: `list_browser_tabs`, `open_browser_tab` (approvazione per ogni apertura
+  o navigazione, solo http/https), `read_browser_tab` (testo, elementi numerati,
+  screenshot opzionale) e `interact_browser_tab` (clic, scrittura, scroll, tasti,
+  indietro/avanti/ricarica; non chiude schede). Vede **solo le schede condivise**: il
+  pulsante verde **Condiviso** nella barra è il consenso (le schede aperte dal
+  modello nascono condivise, quelle dell'utente no, quelle di login mai).
+  Massimo 20 schede; niente iframe/shadow DOM; i pop-up JS aprono una scheda non
+  condivisa; solo Windows (WebView2). Il contenuto delle pagine è dato non fidato.
+- **Avvisi come snackbar.** `snackbar.js`: ogni messaggio informativo che prima
+  restava in un punto della UI (allegato schermata, stop del modello, esiti di
+  Git…) compare in una snackbar in basso al centro, 4–9 s, sospesa con hover/focus;
+  `composerStatus()` la usa. Restano in linea gli errori legati a un campo
+  (`#login-error`, `#project-error`, feedback provider/MCP, `.msg--error`…).
+  La pagina nativa si nasconde se la snackbar la copre (`BROWSER_FLOATING`).
+- **Colori e raggi.** Sidebar e contenuto della chat riprendono i colori dello
+  screenshot di riferimento; la card della chat a destra non mostra più i raggi in
+  alto e in basso.
+- **Pannello Git come in VS Code** (`git.js`, `activity.css`, `git.rs`): barra del
+  repository (branch, +N −N, **Push**, **Aggiorna**, riga `upstream · ↑N ↓M`),
+  casella messaggio con
+  **Genera con AI**, pulsante diviso **Commit** (menu: Commit / Commit e push,
+  Ctrl/Cmd+Invio), sezioni **Staged** / **Non staged** comprimibili e nascoste se
+  vuote, righe con lettera di stato (M, A, U, D, R) e azioni al passaggio o al
+  focus (Apri file, Scarta, +/−), azioni sull'intestazione (Scarta tutti…, Stage/
+  Unstage tutti). `git::commit` accetta la revisione di stato (o la vecchia
+  `<indice>:<albero>` del telefono): niente anteprima né limite di 64 KB per il
+  commit; la rilettura dopo una revisione cambiata rifiuta il commit e conserva il
+  messaggio. Il limite di 64 KB resta per **Genera con AI** e per l'anteprima del
+  telefono. Il push ha ancora la sua conferma; «Commit…» della sidebar continua a
+  delegare al modello. Test: `git-panel.cjs`, `panel-tabs.cjs`, `cargo test git::`.
+- **Piano della chat.** Strumento `update_plan` (`plan.rs`, solo agente principale
+  con runtime desktop; subagenti esclusi): elementi con id kebab-case stabile,
+  stati `pending/in_progress/done/blocked`, `depends_on`, `remove`, `reset`; al
+  massimo 40 elementi. Il piano si ricostruisce dagli eventi di strumento nella
+  trascrizione (`plan::current`) e rientra a ogni turno come contesto, così i
+  messaggi inviati a lavoro in corso non si perdono (`GUIDANCE` in `plan.rs`).
+  UI: scheda **Piano** nel pannello e riepilogo nella sidebar (`plan.js`). Solo
+  desktop.
+- **Menu del browser.** Pulsante **Estensioni** (segnaposto onesto «non supportate»)
+  e menu «…» (`browser-menu.js`): Trova nella pagina (tutte le occorrenze, corrente
+  evidenziata, «N di M»; `browser/find.js`), Stampa, Zoom, Barra del dispositivo
+  (Reattivo/Telefono/Tablet/Portatile: solo dimensione della vista), Screenshot,
+  «Proponi di salvare le password» (attiva o disattiva solo il salvataggio),
+  Download (finestra di WebView2), Cronologia, Cancella dati di navigazione
+  (le password salvate restano), Impostazioni browser.
+  Manca l'importazione da Chrome (WebView2 non la offre).
+- **Ricerca nella barra degli indirizzi.** Testo che non è un indirizzo = ricerca su
+  Google. Mentre si scrive (`browser-suggest.js`, 150 ms) compaiono cronologia, file
+  aperti del progetto e completamenti di Google: il testo digitato (non URL, non
+  percorsi, ≤ 100 caratteri) va a `suggestqueries.google.com`; opzione
+  «Suggerimenti di Google nella barra degli indirizzi» nelle impostazioni
+  (`aurachat.browserSuggest`, attiva di default). Endpoint non ufficiale: gli errori
+  sono silenziosi.
+- **Chat collegate che si parlano** (`chat_links.rs`). Con almeno un collegamento
+  l'agente principale ha `message_chat` (non attende risposta) e `ask_chat`
+  (risposta dall'ultimo **snapshot salvato** della chat di destinazione, con una
+  richiesta senza strumenti). Al massimo 6 chiamate di collegamento per turno e 3
+  salti; un turno avviato da un messaggio non può creare chat. Il recapito è stato
+  rivisto solo leggendo il codice.
+- **Compattazione del contesto** (`llm/compaction.rs`). Prima di ogni richiesta
+  dell'agente principale, se la cronologia stimata supera ~200k token (o il 70% del
+  limite imparato, se minore), il gateway chiede al modello di riassumere la parte
+  vecchia (`compact_context`, riassunto ≤ 24k caratteri, parti da 120 KB) e la
+  cronologia **inviata** viene sostituita dal riassunto; il turno prosegue e la chat
+  salvata conserva tutti i messaggi. La UI mostra «Compattazione conversazione in
+  corso…» e poi «Conversazione compattata. Rimossi N messaggi, ~Nk token», in stile
+  Copilot CLI. Le immagini diventano «[image]»; niente `/compact` manuale. Testata
+  solo con un provider finto.
+- **Rail ridimensionabile.** I due divisori (sidebar, pannello del browser) si
+  illuminano in lavanda (`--c-rail-hover`, banda al 16% + linea da 2 px
+  `--c-glow`) con mouse, focus e trascinamento; fallback per `forced-colors`; nessun
+  alone.
+
+Dettagli per utente e limiti in `desktop/README.md`.

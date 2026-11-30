@@ -51,7 +51,7 @@ function activityItems() {
   // The same linked file can be attached, mentioned and previewed: keep one row, preferring the loaded preview.
   const uniqueSources = new Map();
   for (const source of sources) uniqueSources.set(source.id, source);
-  return { outputs: activityArtifacts(record), agents: [...activityAgentMap().values()], sources: [...uniqueSources.values()], shells: activityShells(record) };
+  return { outputs: activityArtifacts(record), agents: [...activityAgentMap().values()], sources: [...uniqueSources.values()], shells: activityShells(record), plan: planItems() };
 }
 
 // ===== Artifacts =====
@@ -559,6 +559,7 @@ function renderActivity() {
   configureMenuTrigger(more, 'tree-menu');
   heading.append(scope, more);card.append(heading);
   renderGitCard(card);
+  if (items.plan.length) card.append(planGroup(items.plan));
   const sections = ['outputs', 'sources'];
   if (items.agents.length) sections.push('agents');
   if (items.shells.length) sections.push('shells');
@@ -606,6 +607,12 @@ function renderActivity() {
     content._reference = null;
     header.hidden = true;
     renderGitPanel($('#activity-panel-content'));restoreFocus();return;
+  }
+  if (activity.section === 'plan') {
+    content._reference = null;
+    header.hidden = true;
+    const scroll = content.scrollTop;
+    renderPlanPanel(content, items.plan);content.scrollTop = scroll;restoreFocus();return;
   }
   const section = activity.section, selected = items[section].find(item => item.id === activity.selected);
   // Lists are titled by their tab; only a detail view needs its own header.

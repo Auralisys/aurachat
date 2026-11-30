@@ -190,7 +190,9 @@ Non c'è una barra Home separata. A sidebar chiusa, File e le scorciatoie `Ctrl+
 e `Ctrl+,` danno accesso a Nuova chat e Impostazioni.
 La colonna parte da 248 px. Trascinando il bordo destro
 si allarga fino a 480 px, o meno se serve spazio alla conversazione. Sul bordo,
-le frecce regolano la larghezza e Home/Fine portano al minimo/massimo. La scelta
+le frecce regolano la larghezza e Home/Fine portano al minimo/massimo; il bordo si
+evidenzia con una banda lavanda e una linea da 2 px al passaggio del mouse, con il
+focus e durante il trascinamento (come il divisore del pannello laterale). La scelta
 è salvata su questo dispositivo e si ritrova anche dopo aver richiuso la colonna.
 Fino a 850 px la sidebar parte chiusa e si apre sopra il contenuto, con chiusura tramite
 Escape, sfondo o selezione della chat. Con `prefers-reduced-motion` gli
@@ -231,8 +233,15 @@ Il recap si aggiorna dopo le scritture del modello/sub-agenti e la fine dei coma
 un controllo ogni 2 secondi rileva anche le modifiche esterne, durante i turni attivi.
 Gli aggiornamenti invariati non ricreano il modulo o chiudono il menu.
 
-Il dettaglio separa **Staged** e **Non staged**, con statistiche per ciascun gruppo
-di modifiche. Non usa checkbox: **+** aggiunge un file allo stage reale di Git,
+Il dettaglio segue il pannello Source Control di Visual Studio Code: in alto la
+barra del repository (branch, +N −N, **Push**, **Aggiorna**) e l'upstream, poi la
+casella del messaggio con **Genera con AI** (scintille) e il pulsante diviso
+**Commit** (la freccia apre **Commit** e **Commit e push**; Ctrl/Cmd+Invio nel
+messaggio fa il commit). Seguono **Staged** e **Non staged** con il numero di file:
+le sezioni si comprimono e, se vuote, non compaiono. Ogni riga mostra nome, cartella,
+righe +N −N e lettera di stato (M, A, U per i file nuovi, D, R); con mouse o tastiera
+compaiono **Apri file**, **Scarta** (solo non staged) e **+** / **−**, sull'intestazione
+**Scarta tutti…** e **Stage tutti** / **Unstage tutti**. Non usa checkbox: **+** aggiunge un file allo stage reale di Git,
 **−** lo rimuove dallo stage, **Stage tutti** e **Unstage tutti** operano sui rispettivi
 gruppi senza cancellare i file. Lo stesso file parzialmente staged appare in entrambi.
 Il clic aggiorna immediatamente il gruppo con **In corso…**, senza bloccare chat o
@@ -240,8 +249,8 @@ gli altri file: i clic successivi sono accodati e applicati in ordine. Git confe
 solo la revisione dell'indice, senza ripetere tutte le scansioni/statistiche; una
 sola riconciliazione finale ripristina conteggi e modifiche parzialmente staged.
 In caso di errore la coda si ferma, lo stato reale viene riletto e il problema
-rimane visibile. Commit/push attendono la conferma delle operazioni pendenti.
-Nel gruppo **Non staged**, il cestino su ogni file e **Scarta tutti…** aprono una
+rimane visibile. **Commit** e **Push** restano disattivati finché le operazioni pendenti non sono confermate.
+Nel gruppo **Non staged**, **Scarta** su ogni file (cestino per i file nuovi) e **Scarta tutti…** aprono una
 conferma con l'elenco esatto: i file tracciati vengono ripristinati dall'indice
 corrente, non da HEAD; i file nuovi non tracciati vengono eliminati definitivamente
 senza Cestino. Lo stage resta intatto, anche per file parzialmente staged o su un
@@ -253,12 +262,14 @@ vanno gestiti esternamente. L'operazione non è annullabile e non è una transaz
 atomica contro programmi esterni: evitare modifiche concorrenti; un errore può
 lasciare un ripristino parziale, segnalato esplicitamente e riconciliato nella UI.
 Il commit usa solo l'indice: modifiche non staged, anche negli stessi file, restano
-nel working tree. I comandi rapidi non aggiungono automaticamente tutti i file:
-senza stage aprono il dettaglio e indicano come prepararlo.
-**Genera con AI** invia solo quel diff al modello configurato nella conversazione,
-senza strumenti; il messaggio rimane modificabile e il commit richiede
-**Conferma commit**. **Push** ha una conferma separata della destinazione.
-Il menu **…** contiene **Commit e push…**: se il push fallisce il commit resta locale.
+nel working tree. **Commit** non aggiunge nulla da solo: richiede almeno un file
+staged e un messaggio non vuoto (un suggerimento spiega come prepararlo) e salva
+subito, senza anteprima né conferma e senza il limite di 64 KB.
+**Genera con AI** invia al modello configurato nella conversazione il diff staged
+(fino a 64 KB) e un breve contesto della chat, senza strumenti; il messaggio
+rimane modificabile. **Push** ha una conferma separata della destinazione.
+**Commit e push** (menu della freccia) fa prima il commit: se il push fallisce o
+viene annullato il commit resta locale.
 Non vengono eseguiti force push, pull, reset o configurazioni automatiche del remoto.
 Un upstream esistente è necessario per il push. Le credenziali usano Git già
 configurato; i prompt interattivi sono disabilitati e gli errori sono mostrati.
@@ -270,7 +281,7 @@ non l'errore Git «not a git repository». Sidebar e dettaglio selezionano
 automaticamente il repository con più righe aggiunte/rimosse, poi più file
 modificati; a parità mantengono quello corrente. Gli aggiornamenti seguono
 le modifiche negli altri repository, senza cambiare una scelta manuale o
-spostare un'anteprima/messaggio di commit in preparazione. La selezione manuale
+spostare il messaggio di commit in preparazione. La selezione manuale
 si azzera cambiando progetto o quando il repository non è più disponibile.
 La ricerca si esegue all'apertura e con
 **Aggiorna**, non a ogni polling dello stato. Si ferma quando trova un repository,
@@ -283,12 +294,13 @@ che ogni repository selezionato sia dentro un consenso locale valido. Dal menu *
 «Commit…» e «Commit e push…» chiedono al modello di includere solo il lavoro di
 questa chat e di fermarsi se non riesce a isolarlo. Nel **dettaglio Git manuale**, tutti i file già
 staged fanno parte del commit: controllare l'intero gruppo Staged, non solo le
-ultime aggiunte. Cambiamenti esterni dello stage o di HEAD invalidano l'anteprima
-senza perdere il messaggio scritto; modifiche solo al working tree non la invalidano.
+ultime aggiunte. Cambiamenti esterni dello stage o di HEAD fanno rifiutare il commit:
+il messaggio scritto resta, la lista si rilegge e si può riprovare; modifiche solo
+al working tree non lo invalidano.
 Conflitti, merge/rebase in corso e HEAD scollegato bloccano le mutazioni; stage,
-unstage, scarta, commit e push attendono che le conversazioni siano ferme. Controllare lo stage prima della
-conferma: cambiamenti di programmi esterni e hook Git restano responsabilità
-del repository. Limiti espliciti: 1000 file modificati, diff fino a 64 KB,
+unstage, scarta, commit e push attendono che le conversazioni siano ferme. Controllare il gruppo Staged
+prima del commit: cambiamenti di programmi esterni e hook Git restano responsabilità
+del repository. Limiti espliciti: 1000 file modificati, diff per Genera con AI fino a 64 KB,
 output Git/file non tracciati fino a 2 MiB; submodule da gestire esternamente.
 Questa sezione è nel desktop, anche nella disposizione compatta. Il companion
 Flutter con protocollo 5 offre lo stesso flusso di lettura, stage/unstage,
@@ -296,7 +308,7 @@ anteprima, commit e push da **Opzioni chat > Attività e cambiamenti**.
 Riusa i controlli Git nativi, vincola il progetto alla conversazione e
 l'account al richiedente; commit e push richiedono conferme esplicite distinte.
 Non espone scarto/reset remoto e non cambia repository tra commit e push.
-Verifiche dedicate: `tests/git-panel.cjs` per UI e conferme simulate; test Rust
+Verifiche dedicate: `tests/git-panel.cjs` per UI, commit diretto e conferme simulate; test Rust
 `git::tests` su repository temporanei e remoto bare locale, mai sul repository
 di lavoro; `llm::tests::commit_message_sends_only_the_selected_diff_without_tools_and_reports_errors`
 usa un provider HTTP locale simulato.
@@ -1066,8 +1078,8 @@ le impostazioni sono aperte resta da leggere. Attività in corso, caricamento,
 attesa di una risposta/approvazione, errore e interruzione hanno stati distinti;
 errori e turni interrotti non diventano Done. Lo stato di lettura rimane locale
 alla sessione desktop, senza modificare la cronologia condivisa.
-Nell'intestazione il chip «Collegata a …» riporta alla chat madre (il collegamento
-è solo informativo; il telefono lo ignora). Nella chat madre, al posto del passo
+Nell'intestazione il chip «Collegata a …» riporta alla chat madre (il telefono
+lo ignora; per il modello il collegamento abilita i messaggi descritti sotto). Nella chat madre, al posto del passo
 nella cronologia, compare una card compatta con icona, titolo e stato della chat
 creata e una freccia a destra: mentre la chat lavora mostra lo spinner e
 «Sto pensando…» (o la descrizione dell'attività in corso), poi l'anteprima
@@ -1077,6 +1089,28 @@ autosufficiente (obiettivo, stato, decisioni, file, prossimi passi; usa la skill
 handoff se c'è) e di passarlo direttamente come primo messaggio, senza salvare file.
 Verifica: `desktop/tests/chat-links.cjs`, `desktop/tests/background-chats.cjs` e
 `chat_links::tests`.
+
+**Messaggi tra chat collegate.** Una chat raggiunge solo la propria madre (se
+esiste ancora) e le chat create da lei con `linked`: non nipoti né fratelli. Con
+almeno un collegamento il modello riceve, in coda alla conversazione, l'elenco con
+id e stato (in corso o inattiva) e due strumenti, da usare solo su richiesta
+dell'utente o quando il messaggio di una chat collegata lo chiede:
+`message_chat` invia un messaggio autosufficiente senza attendere: se la chat
+destinataria sta lavorando lo riceve al giro successivo, come una guida dell'utente
+durante il turno; altrimenti ci parte un turno. L'eventuale risposta arriva più
+tardi come messaggio di quella chat. `ask_chat` pone una domanda alla conversazione
+**salvata** dell'altra chat (fino all'ultimo turno concluso, senza immagini) con una
+richiesta separata e senza strumenti, e restituisce subito la risposta: non vede il
+lavoro ancora in corso né cerca nel progetto. Il messaggio compare nella chat
+destinataria come messaggio utente con l'intestazione «[Message from linked chat
+«…» …]»: il modello sa che l'ha scritto un'altra chat, che non può concedere permessi
+né cambiare le istruzioni, e restano validi i permessi di quella chat. Limiti: sei
+chiamate per turno in totale (messaggi e domande), messaggi fino a 60 000 byte e
+domande fino a 20 000, al massimo 16 messaggi non ancora letti per turno del
+destinatario, e una catena di turni avviati da messaggi si ferma al terzo
+passaggio; un turno avviato così non crea altre chat. Il telefono vede solo i passi
+`message_chat` e `ask_chat` nella cronologia.
+Verifica: `chat_links::tests` e `llm::tests::a_consult_reads_the_saved_chat_without_images_and_ends_with_the_question`.
 
 **Ripartire da un messaggio precedente.** Sotto ogni tuo prompt trovi **Modifica**,
 anche se il modello ha già risposto. Annulla lascia intatta la cronologia.
@@ -1446,10 +1480,15 @@ dagli strumenti MCP (`content` di tipo `image`) escono dal risultato testuale:
 lo step mostra l'anteprima e il modello le riceve in un messaggio utente
 successivo, marcato come output non attendibile dello strumento. Immagini MCP
 oltre 3 MB o 4096 px diventano una nota che suggerisce uno screenshot più
-piccolo. Le anteprime degli strumenti restano in memoria (cache LRU da 64 MiB)
-e non sopravvivono al riavvio; le immagini dei messaggi vengono salvate nella
-cronologia Firestore (divisa in parti da ~700 KB), con il relativo costo di
-spazio e traffico. Il controllo remoto invia immagini solo a gateway con
+piccolo. Le immagini degli strumenti restano a piena risoluzione in memoria
+(cache LRU da 64 MiB) finché l'app è aperta; con il passaggio viene salvata anche
+un'anteprima JPEG (lato ≤ 640 px, ≤ 64 KB ciascuna, ≤ 512 KB per turno), che il
+telefono mostra a fine turno e il desktop usa dopo il riavvio. Le immagini dei
+messaggi vengono salvate nella cronologia Firestore (divisa in parti da ~700 KB),
+con il relativo costo di spazio e traffico. Mentre un turno nato sul desktop è in
+corso, il telefono vede fino a quattro miniature JPEG (lato ≤ 400 px, ≤ 32 KB)
+delle immagini dell'utente; senza annotazioni né poster dei video, che arrivano
+con il messaggio salvato. Il controllo remoto invia immagini solo a gateway con
 protocollo 8. Non sono previsti generazione di immagini né trascinamento dei file.
 
 Verifica: `desktop/tests/image-attachments.cjs` (incolla, +, rimozione, nomi
@@ -1509,7 +1548,11 @@ originale e immagini inviate al provider.
 ## Commenti sulle immagini e browser interno
 
 **Annotazioni.** Ogni immagine nella bozza ha il pulsante «Annota immagine»
-(`image-annotations.js`): si apre un editor a tutto schermo dove un clic
+(`image-annotations.js`): si apre un editor che occupa la finestra (margine di
+12 px, pannello dei commenti largo 22% tra 280 e 360 px; sotto gli 820 px il
+pannello passa sotto l'immagine) e l'immagine prende il riquadro più grande che
+le sta con le sue proporzioni, senza un tetto fisso in pixel (`annotations.css`:
+lo stage è un size container e il canvas usa `cqw`/`cqh`), dove un clic
 sull'immagine (o Invio sul canvas) aggiunge un commento numerato. I marker si
 trascinano o si spostano con le frecce (1%, Maiusc 5%) e si eliminano con Canc;
 massimo 20 commenti da 1000 caratteri. I commenti senza testo vengono scartati,
@@ -1576,18 +1619,19 @@ menzioni `@` nel compositore e nei messaggi, suggerimenti, Output, Fonti e lista
 Git usano lo stesso simbolo e colore. Markdown mantiene il libro blu, JSON le
 parentesi ambra, XML il codice verde e CSV/TSV la tabella verde; miniature delle
 immagini e icone delle azioni restano distinte. La larghezza è trascinabile o
-regolabile da tastiera, salvata in `localStorage`. Ogni link nelle risposte o
+regolabile da tastiera, salvata in `localStorage`; il divisore si illumina in
+lavanda (banda e linea da 2 px) con mouse, focus e trascinamento. Ogni link nelle risposte o
 nelle Fonti apre una nuova scheda; Ctrl/Cmd/Maiusc+clic e il pulsante dedicato
 usano il browser di sistema. Frecce, Home/End cambiano scheda dalla barra;
 Canc, clic centrale o **×** chiudono solo quella scelta.
 `browser.rs` crea una webview figlia per scheda della finestra principale
 (`get_window`, feature Tauri `unstable`) solo su
 richiesta della webview `main`: indirizzi completi, host senza schema
-(`https://`, `http://` per localhost) o ricerche DuckDuckGo. Sono ammessi solo
+(`https://`, `http://` per localhost) o ricerche Google. Sono ammessi solo
 http/https e mai gli host `*.localhost` dei protocolli dell'app; navigazioni
 bloccate emettono `browser-blocked`; i pop-up della scheda attiva diventano nuove
 schede tramite `browser-new-tab`, senza finestre native non gestite. Tutti i
-comandi `browser_open/bounds/action/close/capture` e gli eventi portano `tab_id`.
+comandi `browser_open/bounds/action/share/close/capture` e gli eventi portano `tab_id`.
 Il nativo mantiene una mappa separata degli stati e valida gli identificatori.
 La pagina remota non ha accesso all'IPC di Tauri (capability solo locale). La
 webview nativa è disegnata sopra il DOM: `browser.js` mostra solo la scheda attiva e la nasconde quando un
@@ -1599,24 +1643,189 @@ accessibile per riprovare. Le operazioni native sono serializzate per gestire
 cambi scheda e chiusure durante il caricamento. Le schede non sono ripristinate
 al riavvio e vengono chiuse al cambio account; tra riavvii si conserva solo la larghezza.
 
-**Cattura.** «Annota schermata e allega» cattura la parte visibile della pagina in
-PNG (WebView2 `CapturePreview`, solo Windows; su macOS il pulsante non compare e
-il comando risponde `browser_capture_unsupported`), apre l'editor con titolo e
-indirizzo e, al salvataggio, allega l'immagine con nome `host-data-ora.png`
-(anche senza commenti); Annulla scarta la cattura. Errori:
-`browser_invalid_url`, `browser_blocked_url`, `browser_invalid_tab`,
-`browser_invalid_bounds`, `browser_closed`, `browser_capture_failed`.
-Una cattura non viene allegata se nel frattempo cambia chat, progetto o account;
-la navigazione durante la cattura viene rifiutata dal backend.
+**Commenti sulla pagina (Annota).** Il pulsante **Annota** della barra (tooltip
+nativo «Indica gli elementi su cui fare domande o da modificare», Ctrl+Maiusc+. con
+l'app in primo piano; sotto i 520 px di barra resta la sola icona) congela la
+parte visibile della pagina: una schermata PNG (WebView2 `CapturePreview`, solo
+Windows; su macOS il pulsante non compare e il comando risponde
+`browser_capture_unsupported`) e un'istantanea dell'HTML (`browser/annotate.js`:
+fino a 1500 elementi o 800 ms, mai i valori dei campi). `browser-annotate.js` mostra
+la schermata direttamente sul pannello del browser, non in una finestra: la pagina
+nativa resta nascosta finché l'annotazione è aperta. Passando il mouse (o con le
+frecce sul riquadro) l'elemento sotto il puntatore si evidenzia con la sua etichetta
+`button#cta.btn · 160×48`; il clic apre il commento accanto all'elemento (Invio
+salva, Maiusc+Invio va a capo, il microfono detta con la stessa pipeline dei
+commenti sulle immagini); un clic dove non c'è un elemento lascia un punto libero.
+Il pulsante **Dettagli dell'elemento** nel commento mostra tag, dimensioni, testo,
+etichetta, selettore e il percorso HTML degli antenati (in un commento nuovo, un clic
+sul percorso passa a quell'elemento); Alt+frecce naviga l'albero da qualsiasi punto,
+le sole frecce dal riquadro: su il genitore, giù il primo figlio, sinistra e destra i
+fratelli. Fino a 20 commenti da 1000 caratteri, con marker numerati; Esc chiude il
+commento e poi l'annotazione (se ci sono commenti, chiede conferma). **Allega** mette
+l'immagine in bozza con nome `host-data-ora.png` (anche senza commenti); ogni
+commento porta `element` (`tag`, `selector`, `rect` in pixel della pagina e, se
+presenti, `id`, `classes`, `text`, `label`), che `llm.rs` valida e riporta al modello
+nella nota `[Annotations on image …]` come contenuto non attendibile della pagina,
+insieme all'indirizzo ripulito. Il telefono mostra solo marker e testo. Cambiare
+scheda o chiudere il pannello scarta le annotazioni; cambiando chat, progetto o
+account non si allega nulla e compare un avviso. Limiti: la pagina è un fermo
+immagine (per scorrere si esce e si rientra), solo la parte visibile, niente
+iframe o shadow DOM, i canvas e le mappe sono un unico elemento, su pagine enormi
+restano solo i primi 1500 elementi (i punti liberi funzionano sempre); schermata e
+istantanea sono due chiamate native, quindi una pagina in movimento può differire di
+poco. Le foto allegate alla chat continuano ad aprire l'editor centrale
+(`image-annotations.js`). Errori: `browser_invalid_url`, `browser_blocked_url`,
+`browser_invalid_tab`, `browser_invalid_bounds`, `browser_closed`,
+`browser_capture_failed`; la navigazione durante la cattura viene rifiutata dal
+backend.
 
 Verifica: `desktop/tests/image-annotations.cjs` (editor, salvataggio e annulla,
+dimensioni dell'editor e dell'immagine quadrata, larga e in finestra stretta,
 dettatura nei commenti con inserimento al cursore, Esc/X, errore del motore,
 chiusura durante la trascrizione e microfono del compositore invariato,
 argomenti `chat`, visualizzatore, apertura e limiti del pannello, occultamento
-sotto i menu, cattura annotata e annullata, link e indipendenza dal riepilogo),
+sotto i menu, cattura annotata sul pannello con commento dettato, allegata e annullata, link e indipendenza dal riepilogo),
+`desktop/tests/browser-annotate.cjs` (l'annotazione sul pannello: elementi sotto il mouse,
+dettagli e percorso HTML, frecce, punti liberi, limite di 20, scorciatoia, cambi di scheda,
+chat e account, larghezze da 360 a 700 px) e `desktop/tests/browser-annotate-script.cjs`
+(l'istantanea HTML su una pagina fissa in Chromium reale),
 `desktop/tests/panel-tabs.cjs` (schede, isolamento, popup, chiusure in corsa,
 bozze, contesto Git, tastiera e layout), test Rust `browser::tests` (indirizzi,
 identificatori e limiti) e test su validazione e testo delle annotazioni in `llm.rs`.
+
+**Il modello usa le schede.** L'agente principale (non i sub-agenti) ha quattro
+strumenti nativi, `browser/agent.rs`: `list_browser_tabs`, `open_browser_tab`,
+`read_browser_tab` (testo, elementi numerati e, a richiesta, una schermata) e
+`interact_browser_tab` (clic, digitazione, scorrimento, tasti, indietro, avanti,
+ricarica; niente chiusura delle schede). Ogni scheda con una pagina ha il pulsante
+**Condiviso/Condividi** (verde se condivisa; tooltip nativo «L'agente può leggere e
+usare questa scheda. Clicca per smettere di condividere.»; sotto i 520 px di barra resta la
+sola icona): il comando `browser_share` imposta `PageState.shared` e il modello
+non vede né può toccare le schede non condivise (sa solo quante sono). Le schede che
+apre il modello nascono condivise e compaiono nel pannello della chat attiva
+(evento `browser-agent-tab`); quelle aperte dall'utente restano private finché non
+le condivide. Le schede di accesso OAuth non sono mai condivisibili. Ogni
+apertura o navigazione chiede l'approvazione dell'indirizzo (solo http/https);
+lettura e interazione sulle schede condivise no: il flag Condiviso è il consenso.
+I campi password o segreti sono mascherati in lettura e non si scrivono mai; il
+contenuto delle pagine è dato non attendibile e il modello è istruito a non
+seguirne le istruzioni. Limiti: solo Windows (WebView2), niente iframe o shadow
+DOM, i pop-up JavaScript aprono una scheda privata, la schermata di una scheda
+nascosta restituisce una nota invece dell'immagine. Test:
+`desktop/tests/browser-share.cjs` (pulsante, tooltip, ripristino in caso di
+errore, schede del modello, larghezza minima), `desktop/tests/browser-agent-script.cjs`
+(lo script di pagina su una pagina fissa) e `browser::agent::tests`.
+
+**Ricerca e suggerimenti.** Testo con spazi, o una sola parola senza punto né
+percorso, nella barra degli indirizzi diventa una ricerca Google
+(`https://www.google.com/search?q=…`); `localhost:3000`, `host.tld/percorso` e gli
+indirizzi con schema restano indirizzi. Mentre si scrive, `browser-suggest.js`
+mostra un elenco (combobox ARIA: frecce con giro, Invio, Esc, clic che non toglie
+il fuoco al campo): per primo quello che hai digitato («Cerca con Google» oppure
+«Apri indirizzo»), poi fino a 5 corrispondenze dalla cronologia di questo
+computer e dai file di progetto già aperti (`aurachat.browserFiles:<account>`,
+max 40, solo quelli del progetto della chat attiva; un clic li apre come scheda
+file), poi i completamenti di Google (`browser_suggest`, 3 s di timeout, esito
+ignorato se nel frattempo il testo è cambiato). **Privacy:** i completamenti
+inviano a `suggestqueries.google.com` il testo digitato solo se è una ricerca
+breve (fino a 100 caratteri, non un indirizzo, un percorso o una stringa lunga
+senza spazi); sono attivi di default e si disattivano in Impostazioni → Browser
+(`aurachat.browserSuggest`), lasciando cronologia e file. L'endpoint non è
+ufficiale: se cambia o limita le richieste i suggerimenti spariscono in silenzio.
+L'elenco copre la pagina nativa, che resta nascosta finché è aperto (Esc lo
+chiude prima di ripristinare l'indirizzo). «Cancella cronologia» nella pagina Nuova scheda
+svuota cronologia e file ricordati. Non ci sono: scelta del motore di ricerca,
+schede aperte tra i suggerimenti, file del progetto mai aperti. Test:
+`desktop/tests/browser-suggest.cjs` e `browser::tests` (decisione ricerca/indirizzo,
+filtri dei suggerimenti).
+
+**Estensioni e menu «…».** In fondo alla barra, `browser-menu.js`: il tasto
+**Estensioni** apre un avviso onesto («non supportate»: le estensioni di WebView2
+richiedono un'opzione dell'ambiente che potrebbe rompere tutte le schede e non è
+stata verificata) e il tasto **⋮** apre il menu, sempre compatto: *Trova nella
+pagina* (barra con «N di M», Invio/Maiusc+Invio con giro, Esc; evidenzia tutte le
+corrispondenze in giallo e quella corrente in arancione con la CSS Custom Highlight
+API, `browser/find.js`; niente iframe o shadow DOM, tetto 9999, testo fino a 200
+caratteri, nessuna scorciatoia Ctrl+F), *Stampa*, *Zoom* − / % / + / ripristina
+(25–500 %, per scheda, applicato con `browser_zoom` alla pagina visibile), *Barra del
+dispositivo* (Reattivo, Telefono 390 × 844, Tablet 820 × 1180, Portatile 1280 × 800:
+la pagina prende la misura del dispositivo ridotta per stare nel pannello, con una
+didascalia sopra; niente emulazione di tocco, user agent o DPR), *Fai uno screenshot*
+(la fotocamera della barra), *Proponi di salvare le password* (solo il salvataggio
+password di WebView2, sincronizzato con Impostazioni → Browser; il riempimento
+automatico generale resta spento), *Download* (la finestra dei download di WebView2),
+*Cronologia* (le ultime 8 visite e «Cronologia completa», la pagina Nuova scheda),
+*Cancella dati di navigazione…* (conferma; cancella cronologia, cookie, cache,
+service worker e download, non le password salvate; se non c'è una pagina nativa
+aperta cancella solo la cronologia dell'app e lo dice) e *Impostazioni browser*. La
+pagina nativa è nascosta finché un menu è aperto, quindi zoom e dimensioni si vedono
+alla chiusura. Non c'è «Importa cookie e password» da Chrome: WebView2 non può
+importarli. Test: `desktop/tests/browser-menu.cjs` (stati, tastiera, zoom, ricerca,
+dimensioni, cronologia, conferma, layout a 360/390 px),
+`desktop/tests/browser-find-script.cjs` (lo script su una pagina fissa in Chromium
+reale) e `browser::tests`.
+
+## Piano della chat
+
+L'agente principale (non i sub-agenti) tiene una lista di cose da fare per la chat
+con lo strumento `update_plan` (`plan.rs`): ogni voce ha un `id` stabile, un titolo,
+uno stato (`pending`, `in_progress`, `done`, `blocked`) e `depends_on` per l'ordine.
+Ogni chiamata invia solo le differenze (`items`, `remove`, `reset`; massimo 40 voci,
+titoli di 120 caratteri) e il modello è istruito ad aggiungere ogni nuova richiesta
+dell'utente, anche quelle arrivate mentre lavora. Non c'è un nuovo campo nel salvataggio:
+il piano corrente è la lista dell'ultimo evento `update_plan` completato nella
+cronologia della chat, quindi modifica e «Rigenera» lo riportano allo stato di quel
+punto. A ogni turno viene aggiunto in fondo al contesto come testo di AuraChat, non
+dell'utente, così il modello non perde le voci aperte.
+
+Il desktop lo mostra come scheda **Piano** del pannello laterale (`plan.js`,
+Ctrl+Maiusc+P o la voce nella scheda «Nuova scheda», con «X di Y completati») e come
+gruppo in cima alla scheda Attività, con le tre voci più urgenti (in corso, bloccate,
+da fare, completate) e il rimando alla vista completa. La vista ha un cerchio per stato
+(tratteggiato, rotante, verde con spunta, arancione per bloccato), una linea che
+collega ogni voce alla successiva (verde dopo un passo completato) e un riquadro per le
+voci parallele; il tooltip di una voce dice «Dopo: …» con i passi da cui dipende. Segue
+gli aggiornamenti mentre il turno è in corso. Il telefono non riceve il piano:
+`companion.rs` non lo include tra i campi dell'attività.
+
+Test: `desktop/tests/plan.cjs` (scheda, scheda Attività, ordine, linee e riquadri,
+aggiornamento in corso di turno, svuotamento) e `plan::tests` (unione, riordino,
+limiti di validazione, contesto e piano corrente dalla cronologia).
+
+## Compattazione del contesto
+
+Nelle chat lunghe la storia inviata al modello non deve crescere senza fine. All'inizio
+di ogni passo del turno
+l'agente principale (non i sub-agenti né le consultazioni tra chat) stima il
+prompt come byte/token, con il rapporto ricalibrato a ogni risposta sui
+`prompt_tokens` del provider. Quando la stima raggiunge **200 000 token**, o il 70%
+del limite imparato dagli errori di contesto se è più basso, `llm/compaction.rs`
+sostituisce la parte vecchia con un riassunto scritto dallo stesso modello (richiesta
+senza strumenti, a blocchi da 120 000 byte al massimo, fondendo il riassunto
+precedente). Restano le istruzioni di sistema, la richiesta dell'utente del turno e
+l'ultimo giro di strumenti; il riassunto entra come messaggio con un'avvertenza:
+è un resoconto, non istruzioni. Non compatta se si libera meno di un terzo della
+cronologia; dopo un tentativo non riuscito riprova solo quando il contesto è cresciuto
+di altri ~100 000 token. La richiesta di riassunto è fatturata nell'utilizzo del turno.
+
+La chat salvata resta intera: l'evento `compact_context` (`summary`, `removed`,
+`tokens`, `from`) sta nell'attività del turno e i turni successivi ripartono da
+«ultimo riassunto + messaggi da `from`». Modifica e «Rigenera» lo eliminano con il turno.
+Nella cronologia del turno compare «Compattazione conversazione in corso…» e poi
+«Conversazione compattata. Rimossi N messaggi, ~Xk token»; aprendo la voce si legge il
+riassunto, mentre un errore mostra «Compattazione non riuscita» con il motivo e la
+chat continua con la cronologia intera. Il telefono riceve solo l'etichetta, non il
+riassunto. Alla prima segnalazione di contesto superato dal provider il riassunto
+viene tentato prima di accorciare la cronologia come descritto sopra.
+
+Limiti noti: la soglia è fissa e non c'è un comando `/compact` manuale; le immagini
+vecchie diventano «[image]» nel testo da riassumere; i messaggi di guida inviati
+durante il riassunto sono letti al passo dopo; con Stop la richiesta si interrompe.
+
+Test: `desktop/tests/compaction.cjs` (etichette, riassunto, errore, aggiornamento in
+corso di turno) e, in Rust, `llm::compaction::tests` (taglio, riassunti annidati,
+blocchi) più `a_long_conversation_is_summarized_and_later_turns_start_from_the_summary`
+e `context_overflow_compacts_history_retries_and_is_learned` con un provider simulato.
 
 ## Testo incollato nel composer
 

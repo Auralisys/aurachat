@@ -2481,27 +2481,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                       'attachments': pendingAttachments,
                                     },
                                   ),
-                                if (activeLiveTurn != null &&
-                                    (activeLiveTurn['user_content']
-                                                as String? ??
-                                            '')
-                                        .trim()
-                                        .isNotEmpty &&
-                                    !(activeRequest &&
-                                        pendingText ==
-                                            activeLiveTurn['user_content']) &&
-                                    !messages.any(
-                                      (m) =>
-                                          m['role'] == 'user' &&
-                                          m['content'] ==
-                                              activeLiveTurn['user_content'],
-                                    ))
-                                  MessageView(
-                                    message: {
-                                      'role': 'user',
-                                      'content': activeLiveTurn['user_content'],
-                                    },
-                                  ),
+                                if (liveUserBubble(
+                                      activeLiveTurn,
+                                      messages,
+                                      requested: activeRequest,
+                                      pending: pendingText,
+                                    )
+                                    case final bubble?)
+                                  MessageView(message: bubble),
                                 if (activeLiveTurn != null)
                                   ...((activeLiveTurn['segments'] as List?) ??
                                           const [])
