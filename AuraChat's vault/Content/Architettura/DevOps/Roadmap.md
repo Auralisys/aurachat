@@ -225,6 +225,10 @@ su Cohere Transcribe.
 
 Punto di ripresa sintetico; la documentazione completa si scrive alla ripresa.
 
+Riferimento visivo approvato e vincolante: anteprima interattiva
+[super-agent-anteprima.html](../../Design/Riferimenti/super-agent-anteprima/super-agent-anteprima.html),
+da aprire nel browser dalla cartella del vault (usa solo i file accanto).
+
 **Integrato e provato** nel branch `lorenzofiorini-hype-aurachat-v3-super-agents`:
 database locale `aurachat.db` (SQLite WAL) come fonte delle letture, outbox e
 sincronizzazione a delta di progetti e conversazioni, lucchetti per le
