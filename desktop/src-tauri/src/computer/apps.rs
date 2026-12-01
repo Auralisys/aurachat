@@ -29,7 +29,7 @@ pub(super) fn open(apps: &[App], id: &str) -> Result<Value, String> {
     std::process::Command::new(std::path::Path::new(&root).join("explorer.exe"))
         .arg(format!(r"shell:AppsFolder\{}", app.id)).spawn().map_err(|e|e.to_string())?;
     super::idle::effect();
-    Ok(json!({"launch_requested":app.name,"next":"list_windows, then focus_window with the new window id before type or read_text"}))
+    Ok(json!({"launch_requested":app.name,"next":"list_windows, then focus_window with the new window id; locate the intended field before typing, then verify its content with read_text"}))
 }
 
 #[cfg(not(windows))]

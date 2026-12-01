@@ -2024,12 +2024,19 @@ Su Windows l'agente principale può anche usare il computer, come per il browser
   avviabili dal menu Start. `computer_action/open_app` accetta un ID del catalogo e
   lo ricarica da solo se il turno non l'ha ancora letto. La sequenza tipica, che
   il modello trova già nella guida degli strumenti, è `list_computer_apps` →
-  `open_app` → `list_windows` → `focus_window` sulla nuova finestra → azione.
+  `open_app` → `list_windows` → `focus_window` sulla nuova finestra → scelta del
+  campo → azione → verifica. Le risposte includono anche un suggerimento `next`
+  contestuale: se manca un bersaglio testuale nell'osservazione, indicano come
+  individuarlo nell'immagine, senza modificare l'app o presumere che il titolo
+  identifichi il campo attivo.
 - `inspect_window` elenca fino a 150 controlli accessibili della finestra in primo
   piano, senza screenshot. Per passare a un'altra finestra si usa `focus_window`.
   Il modello può fare clic su un controllo, digitare nel campo indicato (`type`),
   sostituirne il valore (`set_value`, massimo 2000 caratteri Unicode) o leggerne
-  il testo (`read_text`, massimo 4096 caratteri). I campi password sono esclusi.
+  il testo (`read_text`, massimo 4096 caratteri, `control.source:"accessibility"`).
+  I campi password sono esclusi. Dopo `type`, il suggerimento ricorda che l'input
+  inviato non prova il testo risultante e invita a verificarlo. `set_value` può
+  confermare il valore letto dal controllo, ma non il salvataggio del documento.
 - Per app che non espongono i controlli, `screenshot_computer` cattura il desktop
   o la finestra in primo piano (JPEG, lato massimo 1600 px). Clic, trascinamento e
   rotella usano i pixel dell'ultima osservazione con pixel del turno (screenshot o
@@ -2055,6 +2062,10 @@ Su Windows l'agente principale può anche usare il computer, come per il browser
   aggiunge lavoro, soprattutto su finestre grandi; se il triplo supera il limite
   dell'OCR (`MaxImageDimension`) scende a 2× o 1×. L'OCR resta fallibile:
   titolo e barra di stato sono indizi, non una conferma del testo del documento.
+  Anche la trascrizione visiva può sbagliare. Le risposte OCR invitano a
+  controllare l'area del contenuto nell'immagine se la lettura è dubbia, senza
+  riscrivere automaticamente un testo che potrebbe essere già corretto. La guida
+  non aggiunge chiamate di visione automatiche né cambia i permessi.
 
 **Puoi riprendere il mouse o la tastiera in qualsiasi momento.** La fascia in
 alto distingue osservazione, azione e preparazione del passo successivo. Se

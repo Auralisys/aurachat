@@ -1625,6 +1625,24 @@ arresto delle shell avviate. Aggiunti:
   Passano le 20 verifiche selezionate dal filtro `computer` (fixture ignorate
   sicure incluse, prova con input reale esclusa). Non provato con un turno reale
   dell'agente né su Sublime in primo piano.
+- **Guida contestuale dopo il terzo report.** La sequenza era già nel prompt
+  `GUIDANCE`, ma il modello segnalava ancora poca assistenza preventiva.
+  `computer::guide_result`, applicato dopo `run_when_idle`, aggiunge `next` alle
+  risposte normali: catalogo → apertura, finestre → focus, osservazione → scelta
+  del campo, scrittura → verifica. Se non è elencato un controllo edit/document
+  con ID, propone di individuare il campo nell'immagine; non dichiara che l'app
+  sia priva di accessibilità e non la modifica. Riutilizza l'immagine già presente.
+  Dopo `type` distingue input inviato da contenuto verificato; per `set_value`
+  usa il confronto reale `matches_requested_value`, senza confonderlo con un
+  salvataggio. `read_text` via UIA marca il testo con
+  `control.source:"accessibility"`; l'OCR resta `source:"ocr"` e invita a
+  confrontare il contenuto, non soltanto titolo o barra di stato. Nessuna
+  riscrittura su un semplice disaccordo OCR, nessuna visione aggiuntiva automatica.
+  Errori, interruzioni e istruzioni `next` esistenti sono preservati; una
+  cattura fallita dopo l'input richiede verifica, non ripetizione.
+  Passano 23 verifiche con filtro `computer`, comprese le fixture sicure e tre
+  nuove regressioni su sequenza, conferma delle scritture, immagini e recupero.
+  Nessun input su app reali; l'efficacia della guida sul modello è da provare.
 - **Precedenza all'utente.** La fascia non attivante `computer-use` mostra lo
   stato anche tra chiamate consecutive. Per la sola durata della sessione desktop,
   `computer/idle.rs` distingue i pacchetti `SendInput` contrassegnati da AuraChat
