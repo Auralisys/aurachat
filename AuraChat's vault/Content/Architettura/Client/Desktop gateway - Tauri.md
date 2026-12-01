@@ -1535,3 +1535,44 @@ moduli nuovi, `flutter test`.
   alone.
 
 Dettagli per utente e limiti in `desktop/README.md`.
+
+## 1 dicembre 2026 — Computer, immagini e comandi per il modello
+
+Confronto con gli strumenti di un agente di sviluppo (shell, file, ricerca, browser,
+controllo del computer, sotto-agenti). Mancavano ad AuraChat: controllo del
+computer, ricerca dei file per glob, visione delle immagini su disco ed elenco o
+arresto delle shell avviate. Aggiunti:
+
+- **`computer.rs`** (solo Windows; altrove `computer_unsupported`).
+  `list_windows` (EnumWindows senza finestre nascoste, cloaked, tool o di
+  AuraChat), `screenshot_computer` (BitBlt dello schermo virtuale o del frame DWM
+  di una finestra, JPEG ≤ 1600 px in `IMAGES_KEY`; per una finestra fino a 150
+  controlli UIA con coordinate in pixel dello screenshot) e `computer_action`
+  (SendInput: clic, trascinamento, rotella, testo `KEYEVENTF_UNICODE` ≤ 2000
+  caratteri, accordi ≤ 20 × 4 tasti, `focus_window`). L'ultimo screenshot è
+  salvato in `SHOTS` per `(owner, conversazione)` con origine e scala: le
+  coordinate seguono la finestra se si è spostata. Le finestre del processo di
+  AuraChat (radice `GA_ROOT`) sono rifiutate per clic e tastiera.
+- **Consenso** (`permissions.rs`, `approvals.rs`). Nuova azione `computer`, con
+  ambito `chat_session` come `reference_access`: concessione in memoria nel set
+  `computer` di `ReferenceAccess`, cancellata da logout, cambio account e uscita;
+  il reviewer automatico non la concede; in Accesso completo è implicita.
+  UI desktop (`permissions.js`) e Flutter (`app.dart`) mostrano «Consenti per
+  questa chat».
+- **`project_files.rs`**: `find_project_files` (glob case-insensitive, `**`,
+  ≤ 200 risultati, salta `.git`/dipendenze/build), `view_project_image` (≤ 20 MiB,
+  anteprima nell'array immagini del risultato), `list_project_commands` e
+  `stop_project_command` (via `Execution::list_commands`/`stop_command`).
+- **`llm.rs`**: la guida del computer entra nel prompt di sistema e le definizioni
+  vengono offerte solo all'agente principale con runtime, su Windows. Le immagini
+  degli strumenti passano dal `vision_bridge` per i modelli senza visione.
+  Etichette e icone di avanzamento in `chat-progress.js`, `it.json`/`en.json` e
+  `turn_history.dart`.
+
+Verifiche: 42 test Rust mirati, `operations-flow.cjs` (card computer),
+`chat-progress.cjs`, `flutter analyze` e `turn_history_test.dart`. La prova reale
+`real_fixture_window_is_seen_clicked_and_typed` (ignorata, `AURACHAT_DESKTOP_SMOKE=1`)
+è stata eseguita una volta: controlli UIA trovati, clic, testo Unicode e pulsante
+funzionanti. Il campo conteneva però anche tre caratteri digitati da tastiera fisica
+durante la prova. Non è stata provata con un modello reale né su app eseguite come
+amministratore.

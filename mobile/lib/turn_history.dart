@@ -239,6 +239,7 @@ class _HistoryStep extends StatelessWidget {
             const [
               'execute_project_command',
               'inspect_project_command',
+              'stop_project_command',
             ].contains(action) &&
             shellId != null)
           TextButton(
@@ -365,6 +366,13 @@ const _actionLabels = {
   'edit_project_file': 'Modifica file',
   'execute_project_command': 'Esegui comando',
   'inspect_project_command': 'Controlla comando',
+  'list_project_commands': 'Elenca comandi',
+  'stop_project_command': 'Interrompi comando',
+  'find_project_files': 'Trova file',
+  'view_project_image': 'Guarda immagine',
+  'list_windows': 'Elenca finestre',
+  'screenshot_computer': 'Screenshot del computer',
+  'computer_action': 'Usa il computer',
   'create_subagent': 'Crea agente',
   'update_plan': 'Aggiorna il piano',
   'message_chat': 'Messaggio a una chat collegata',

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, process::{Command, Stdio}};
 use tauri::{Emitter, Manager};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,10 +10,16 @@ pub enum Mode { #[default] Ask, Auto, Full }
 // collides with a project, and full access stays reserved for projects.
 pub const CHAT_KEY: &str = "__chats__";
 
-// Reference grants belong to a chat in this app session, never to the saved project.
+// Reference and computer grants belong to a chat in this app session, never to the saved project.
 #[derive(Default)]
-pub struct ReferenceAccess(BTreeMap<(String, String, String), Vec<PathBuf>>);
+pub struct ReferenceAccess(BTreeMap<(String, String, String), Vec<PathBuf>>, BTreeSet<(String, String, String)>);
 impl ReferenceAccess {
+    pub fn allows_computer(&self, owner: &str, project: &str, conversation: &str) -> bool {
+        self.1.contains(&(owner.into(), project.into(), conversation.into()))
+    }
+    pub fn grant_computer(&mut self, owner: &str, project: &str, conversation: &str) {
+        self.1.insert((owner.into(), project.into(), conversation.into()));
+    }
     pub fn allows(&self, owner: &str, project: &str, conversation: &str, path: &Path) -> bool {
         self.0.get(&(owner.into(), project.into(), conversation.into()))
             .is_some_and(|paths| paths.iter().any(|root| path.starts_with(root)))
@@ -24,9 +30,12 @@ impl ReferenceAccess {
         paths.retain(|root| !root.starts_with(&path));
         paths.push(path);
     }
-    pub fn clear(&mut self) {self.0.clear();}
+    pub fn clear(&mut self) {self.0.clear();self.1.clear();}
     pub fn retain_chats(&mut self, owner: &str, data: &crate::data::ChatData) {
         self.0.retain(|(uid, project, conversation), _| uid != owner ||
+            data.projects.iter().any(|p| p.id == *project && p.conversations.iter().any(|c| c.id == *conversation)));
+        self.1.retain(|(uid, project, conversation)| uid != owner ||
+            (project == CHAT_KEY && data.conversations.iter().any(|c| c.id == *conversation)) ||
             data.projects.iter().any(|p| p.id == *project && p.conversations.iter().any(|c| c.id == *conversation)));
     }
 }
@@ -86,6 +95,32 @@ impl Execution {
         }
         Ok(())
     }
+    /// The user's consent to see and use the desktop, asked once per chat in this app session.
+    pub fn computer(&self) -> Result<(), String> {
+        self.mode()?;
+        if self.conversation.is_empty() {return Err("computer_requires_chat".into());}
+        let state = self.app.state::<crate::AppState>();
+        if state.reference_access.lock().unwrap().allows_computer(&self.owner, &self.project, &self.conversation) {return Ok(());}
+        let scope = crate::approvals::approve_scoped(self, serde_json::json!({"kind":"computer","scope":"chat_session"}), false)?;
+        self.mode()?;
+        if scope == crate::approvals::Scope::ChatSession {
+            state.reference_access.lock().unwrap().grant_computer(&self.owner, &self.project, &self.conversation);
+        }
+        Ok(())
+    }
+    pub fn list_commands(&self) -> Result<serde_json::Value, String> {
+        self.mode()?;
+        let shells = self.app.state::<std::sync::Arc<crate::managed_shells::Shells>>();
+        let shells: Vec<_> = shells.list(&self.owner, &self.conversation).into_iter().map(|shell| serde_json::json!({
+            "id":shell.id,"command":shell.command,"cwd":shell.cwd,"status":shell.status,"exit_code":shell.exit_code,"started_at":shell.started_at,"finished_at":shell.finished_at,
+        })).collect();
+        Ok(serde_json::json!({"shells":shells}))
+    }
+    pub fn stop_command(&self, id: &str) -> Result<serde_json::Value, String> {
+        self.mode()?;
+        let shells = self.app.state::<std::sync::Arc<crate::managed_shells::Shells>>();
+        serde_json::to_value(shells.stop(&self.owner, &self.conversation, id)?).map_err(|e|e.to_string())
+    }
     pub fn command(&self, cwd: &Path, program: &str, arguments: &[String]) -> Result<serde_json::Value, String> {
         let trusted_git = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from).map(|p|p.join("Git/cmd/git.exe")).filter(|p|p.is_file());
         let routine = routine_command(program, arguments) && trusted_git.is_some();
@@ -144,6 +179,19 @@ fn routine_command(program: &str, args: &[String]) -> bool {
         assert!(!grants.allows("u", "p", "c", &root));
         grants.grant("u", "p", "c", root.join("file.txt"));
         assert!(!grants.allows("u", "p", "c", &root.join("another.txt")));
+    }
+    #[test] fn computer_grants_follow_their_chat_and_end_with_the_session() {
+        let mut grants = ReferenceAccess::default();
+        grants.grant_computer("u", "p", "c");grants.grant_computer("u", CHAT_KEY, "solo");grants.grant_computer("u", CHAT_KEY, "deleted");
+        assert!(grants.allows_computer("u", "p", "c"));
+        for (owner, project, conversation) in [("other","p","c"),("u","p","other"),("u",CHAT_KEY,"c")] {assert!(!grants.allows_computer(owner, project, conversation));}
+        let data = serde_json::from_value(serde_json::json!({"projects":[{"id":"p","name":"Project","source_folders":[],"conversations":[{"id":"c","title":"Chat","created_at":1,"updated_at":1,"context_tokens":0}]}],
+            "conversations":[{"id":"solo","title":"Chat","created_at":1,"updated_at":1,"context_tokens":0}]})).unwrap();
+        grants.retain_chats("u", &data);
+        assert!(grants.allows_computer("u", "p", "c") && grants.allows_computer("u", CHAT_KEY, "solo"));
+        assert!(!grants.allows_computer("u", CHAT_KEY, "deleted"));
+        grants.clear();
+        assert!(!grants.allows_computer("u", "p", "c"));
     }
     #[test] fn modes_persist_locally_and_review_fails_closed() {
         let dir = std::env::temp_dir().join(format!("aurachat-permissions-{}",crate::data::now_millis()));std::fs::create_dir(&dir).unwrap();

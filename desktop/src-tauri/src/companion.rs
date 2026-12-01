@@ -301,7 +301,7 @@ fn update_shell_activity(list:&mut [Value],snapshot:&Value)->bool {
     for event in list {
         if !event.is_object(){continue;}
         let result=event["output"].as_str().and_then(|text|serde_json::from_str::<Value>(text).ok());
-        if event["kind"]=="tool" && matches!(event["action"].as_str(),Some("execute_project_command"|"inspect_project_command"))
+        if event["kind"]=="tool" && matches!(event["action"].as_str(),        Some("execute_project_command"|"inspect_project_command"|"stop_project_command"))
             && (event["shell_id"]==snapshot["id"] || result.as_ref().is_some_and(|value|value["id"]==snapshot["id"])) {
             event["status"]=snapshot["status"].clone();event["output"]=json!(snapshot.to_string());changed=true;
         }

@@ -39,7 +39,7 @@ impl Approvals {
     pub fn resolve(&self, owner: &str, conversation: &str, id: &str, allow: bool, scope: Scope) -> Result<(),String> {
         let mut entries = self.entries.lock().unwrap();
         let entry = entries.get_mut(id).filter(|e|e.owner == owner && e.snapshot.conversation_id == conversation && e.snapshot.status == "pending").ok_or("approval_not_found")?;
-        if scope == Scope::ChatSession && entry.snapshot.action["kind"] != "reference_access" {return Err("Chat-session consent is only valid for read-only references.".into());}
+        if scope == Scope::ChatSession && !matches!(entry.snapshot.action["kind"].as_str(), Some("reference_access" | "computer")) {return Err("Chat-session consent is only valid for read-only references and computer use.".into());}
         entry.sender.take().ok_or("approval_not_found")?.send(Decision {allow, scope}).map_err(|_|"approval_expired".to_string())
     }
     pub fn list(&self, owner: &str, conversation: &str) -> Vec<Snapshot> {
@@ -116,15 +116,15 @@ pub fn approve_scoped(execution: &crate::permissions::Execution, action: Value, 
             }
         }
     }
-    if allowed && snapshot.action["kind"] == "reference_access" {snapshot.action["scope"] = json!(scope);}
+    if allowed && matches!(snapshot.action["kind"].as_str(), Some("reference_access" | "computer")) {snapshot.action["scope"] = json!(scope);}
     snapshot.status=if allowed {"approved"} else {"denied"}.into();publish(&mut snapshot);
     if !allowed {return Err("Action denied or approval expired. Do not retry or bypass this denial.".into());}
     execution.mode()?;Ok(scope)
 }
 
 fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value) -> (bool, bool) {
-    // An automatic reviewer cannot expand the chat's file-reading scope.
-    if action["kind"] == "reference_access" {
+    // An automatic reviewer cannot expand the chat's file-reading scope or hand over the desktop.
+    if matches!(action["kind"].as_str(), Some("reference_access" | "computer")) {
         return (mode == crate::permissions::Mode::Full, false);
     }
     (!crate::permissions::requires_approval(mode, routine), mode == crate::permissions::Mode::Auto && !routine)
@@ -139,6 +139,9 @@ fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value
             for routine in [true, false] {assert_eq!(approval_policy(mode, routine, &action), (false, false));}
         }
         assert_eq!(approval_policy(Mode::Full, false, &action), (true, false));
+        let computer = json!({"kind":"computer","scope":"chat_session"});
+        for mode in [Mode::Ask, Mode::Auto] {assert_eq!(approval_policy(mode, false, &computer), (false, false));}
+        assert_eq!(approval_policy(Mode::Full, false, &computer), (true, false));
         assert_eq!(approval_policy(Mode::Auto, false, &json!({"kind":"command"})), (false, true));
         assert_eq!(approval_policy(Mode::Auto, true, &json!({"kind":"write"})), (true, false));
     }
@@ -165,9 +168,9 @@ fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value
         assert!(!approvals.reference_denied("u","other","t",&path));
         assert!(!approvals.reference_denied("u","c","next-turn",&path));
         assert!(approvals.list("other","c").is_empty());assert_eq!(approvals.take_turn("u","c","t").len(),1);assert!(approvals.list("u","c").is_empty());
-        for scope in [Scope::default(), Scope::ChatSession] {
+        for (kind, scope) in [("reference_access", Scope::default()), ("reference_access", Scope::ChatSession), ("computer", Scope::ChatSession)] {
             let (snapshot, receiver) = approvals.begin("u", Snapshot {id:"".into(),conversation_id:"c".into(),turn_id:"t".into(),agent_id:None,
-                action:json!({"kind":"reference_access","path":path}),status:"pending".into(),reviewer:"user".into(),reason:"".into(),created_at:1,revision:0,usage:Value::Null});
+                action:json!({"kind":kind,"path":path}),status:"pending".into(),reviewer:"user".into(),reason:"".into(),created_at:1,revision:0,usage:Value::Null});
             approvals.resolve("u","c",&snapshot.id,true,scope).unwrap();
             let decision=receiver.recv().unwrap();assert!(decision.allow);assert_eq!(decision.scope,scope);
         }

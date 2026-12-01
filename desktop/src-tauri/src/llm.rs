@@ -1021,6 +1021,7 @@ pub async fn chat_completion_steered(
         history.insert(0, serde_json::json!({"role":"system","content":"Use ask_user for interactive questions and decisions. For multiple questions whose text/options are already known, send ONE call with questions:[{question,choices,multi_select},...] so the UI moves between them locally and returns all answers together. Never split a known questionnaire into one tool call per question. Only genuinely dependent questions requiring earlier answers need a new call; optional step:{current,total} marks those. UI supplies custom answers, Skip, Discuss and close. Do not add them as choices. Ambiguous custom answers require clarification; skipped or unasked questions are not approved. Discuss pauses the planned action. Respect the exact answers. A compact user message summarizing the questionnaire is added automatically; do not repeat it unnecessarily."}));
         history.insert(0, serde_json::json!({"role":"system","content":crate::plan::GUIDANCE}));
         history.insert(0, serde_json::json!({"role":"system","content":crate::browser::agent::GUIDANCE}));
+        if cfg!(windows) {history.insert(0, serde_json::json!({"role":"system","content":crate::computer::GUIDANCE}));}
     }
     let file_context = project.as_ref().map(|files|files.context()).unwrap_or_else(||"This chat has no project. Local file, command and project-skill tools are unavailable, including for subagents. To work with local folders, ask the user to create or edit a project in the sidebar, select the folder and explicitly allow reading, then start a new chat from that project. Mention that a folder path in a message does not grant access. Never suggest toggling tools or delegating to obtain missing file access.".into());
     history.insert(0, serde_json::json!({"role":"system","content":file_context}));
@@ -1263,6 +1264,7 @@ impl Completion<'_> {
                 if delegate && self.runtime.as_ref().is_some_and(crate::chat_links::has_links) {tools.extend(crate::chat_links::linked_definitions());}
                 if plan.is_some() {tools.push(crate::plan::definition());}
                 if delegate && self.runtime.is_some() {tools.extend(crate::browser::agent::definitions());}
+                if delegate && self.runtime.is_some() && cfg!(windows) {tools.extend(crate::computer::definitions());}
                 if delegate { tools.push(serde_json::json!({"type":"function","function":{
                     "name":"create_subagent","description":"Create a real subagent and return its result. Send independent calls together in the same response to run them in parallel (up to four at once). Fresh calls in later rounds create new agents. Subagents cannot spawn further agents.",
                     "parameters":{"type":"object","properties":{"title":{"type":"string","description":"Short task title"},"task":{"type":"string","description":"Concrete task; include all requirements and file scope for a fresh agent"},"inherit_context":{"type":"boolean","default":true,"description":"False starts with only system/project rules and the assigned task, without the parent conversation, attachments or previous review reports."}},"required":["title","task"],"additionalProperties":false}
@@ -1491,13 +1493,18 @@ impl Completion<'_> {
                             Some(runtime) => crate::browser::agent::execute(runtime, name, &parsed).await,
                             None => serde_json::json!({"error":"Tool unavailable for this task"}),
                         }
+                    } else if delegate && crate::computer::handles(name) {
+                        match &self.runtime {
+                            Some(runtime) => crate::computer::execute(runtime, name, &parsed).await,
+                            None => serde_json::json!({"error":"Tool unavailable for this task"}),
+                        }
                     } else if matches!(name,"list_mcp_servers"|"import_mcp_server"|"configure_mcp_server"|"remove_mcp_server"|"list_mcp_tools"|"call_mcp_tool"|"fetch_web_page") && (self.runtime.is_some() || self.project.as_ref().is_some_and(|p|!p.roots.is_empty())) {
                         mcp.execute(&mcp_context,name,&parsed).await
                     } else if matches!(name,"list_project_skills"|"load_project_skill"|"read_skill_resource") && (self.runtime.is_some() || self.project.as_ref().is_some_and(|p|!p.roots.is_empty())) {
                         let context=crate::skills::Context::new(self.project.as_ref(),self.runtime.as_ref().map(|r|&r.execution));
                         let action=name.to_string();let args=parsed.clone();
                         tauri::async_runtime::spawn_blocking(move||context.execute(&action,&args)).await.map_err(|e|e.to_string())?
-                    } else if let Some(files) = self.project.as_ref().filter(|_| matches!(name,"publish_project_output"|"read_project_file"|"list_project_files"|"search_project_files"|"write_project_file"|"edit_project_file"|"execute_project_command"|"inspect_project_command")) {
+                    } else if let Some(files) = self.project.as_ref().filter(|_| matches!(name,"publish_project_output"|"read_project_file"|"list_project_files"|"search_project_files"|"find_project_files"|"view_project_image"|"write_project_file"|"edit_project_file"|"execute_project_command"|"inspect_project_command"|"list_project_commands"|"stop_project_command")) {
                         let path = parsed["path"].as_str().unwrap_or(".");(self.activity)(name,path);
                         let mut files = files.clone();
                         if let (Some(agent),Some(execution))=(agent,files.execution.as_mut()) {execution.agent_id=agent["id"].as_str().map(String::from);execution.cancellation=execution.agent_id.as_ref().and_then(|id|{use tauri::Manager;execution.app.state::<crate::agent_runs::AgentRuns>().token(id)});}
@@ -1536,7 +1543,7 @@ fn finish_tool_event(event: &mut serde_json::Value, result: &serde_json::Value) 
         }
     };
     event["status"] = serde_json::json!(status);
-    if matches!(event["action"].as_str(), Some("execute_project_command" | "inspect_project_command")) && result["id"].is_string() {
+    if matches!(event["action"].as_str(), Some("execute_project_command" | "inspect_project_command" | "stop_project_command")) && result["id"].is_string() {
         event["shell_id"] = result["id"].clone();
     }
     event["output"] = serde_json::json!(result.to_string());
@@ -1766,7 +1773,7 @@ mod tests {
 
     #[test]
     fn command_activity_preserves_process_status_and_shell_identity() {
-        for action in ["execute_project_command", "inspect_project_command"] {
+        for action in ["execute_project_command", "inspect_project_command", "stop_project_command"] {
             for status in ["running", "stopping", "completed", "failed", "cancelled"] {
                 let mut event = serde_json::json!({"action":action,"status":"running"});
                 let result = serde_json::json!({"id":"shell-test","status":status});
@@ -1862,7 +1869,7 @@ mod tests {
                         if bytes.len()>=end+4+length {break serde_json::from_slice::<serde_json::Value>(&bytes[end+4..end+4+length]).unwrap();}
                     }
                 };
-                for name in ["read_project_file", "list_project_files", "write_project_file", "edit_project_file", "execute_project_command", "publish_project_output", "list_mcp_servers", "configure_mcp_server", "remove_mcp_server", "list_mcp_tools", "call_mcp_tool"] {
+                for name in ["read_project_file", "list_project_files", "find_project_files", "view_project_image", "write_project_file", "edit_project_file", "execute_project_command", "list_project_commands", "stop_project_command", "publish_project_output", "list_mcp_servers", "configure_mcp_server", "remove_mcp_server", "list_mcp_tools", "call_mcp_tool"] {
                     assert!(body["tools"].as_array().unwrap().iter().any(|tool|tool["function"]["name"]==name));
                 }
                 if round==1 || round==2 {assert!(!body["tools"].as_array().unwrap().iter().any(|t|t["function"]["name"]=="create_subagent"));}

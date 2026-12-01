@@ -2000,3 +2000,55 @@ Remove-Item Env:ORT_LIB_PATH -ErrorAction SilentlyContinue
 
 Il secondo test collega via stdio il frontend completo a una PTY reale
 in una fixture eliminata al termine. Salva la finestra in `.artifact/terminal.png`.
+
+## Computer, immagini e comandi per il modello (1 dicembre 2026)
+
+Altri strumenti del modello, con gli stessi permessi degli strumenti di progetto
+(i riferimenti esterni in lettura chiedono **Consenti per questa chat**):
+
+- `find_project_files` trova i file per nome o glob (`*.rs`, `README*`,
+  `src/**/*.test.ts`), senza distinguere maiuscole e minuscole. `*` e `?` restano
+  in una cartella, `**` le attraversa. Restituisce al massimo 200 percorsi e salta
+  `.git`, le dipendenze e le cartelle di build.
+- `view_project_image` mostra al modello un'immagine del progetto o di un
+  riferimento esterno: PNG, JPEG, GIF, WebP o BMP, fino a 20 MiB. Con i modelli
+  senza visione (DeepSeek) passa dal modello di visione configurato, come le
+  immagini allegate.
+- `list_project_commands` elenca le shell avviate dalla chat (ID, comando, stato,
+  codice di uscita). `stop_project_command` ne ferma una con i processi figli e ne
+  restituisce l'output finale: per esempio, un server di sviluppo avviato prima.
+
+Su Windows l'agente principale può anche usare il computer, come per il browser:
+
+- `list_windows` elenca le finestre visibili nella barra delle applicazioni.
+- `screenshot_computer` cattura lo schermo intero o una finestra, in JPEG con lato
+  massimo di 1600 px. La cattura di una finestra elenca anche fino a 150 controlli
+  UI Automation (pulsanti, campi, link…) con le loro coordinate.
+- `computer_action` esegue clic, doppio clic, clic destro, spostamento,
+  trascinamento, scorrimento, testo (fino a 2000 caratteri), combinazioni di tasti
+  (`ctrl+s`, `tab tab enter`) e porta una finestra in primo piano. Dopo l'azione
+  restituisce un nuovo screenshot, salvo `screenshot:false`. Le coordinate sono i
+  pixel dell'ultimo screenshot della chat.
+
+La prima volta in una chat compare **Consentire al modello di usare il computer?**
+con **Consenti per questa chat**. Il consenso resta in memoria per quella chat fino
+al logout o all'uscita da AuraChat; non passa ad altre chat e il reviewer
+automatico non può concederlo. In **Accesso completo** non viene chiesto. Le
+finestre di AuraChat sono sempre escluse: clic sopra di esse e digitazione con
+AuraChat attiva vengono rifiutati. Gli screenshot vengono inviati al provider
+configurato, quindi chiudi prima ciò che non vuoi mostrare; il contenuto dello
+schermo è trattato come dato non affidabile. Le azioni portano la finestra in primo
+piano e usano il vero mouse e la vera tastiera: mentre il modello lavora non usarli,
+altrimenti i tuoi tasti finiscono nella finestra di destinazione. Windows rifiuta
+l'input verso app eseguite come amministratore e a schermo bloccato. Su macOS e
+Linux gli strumenti del computer non vengono offerti. Il companion mobile mostra la
+stessa richiesta di consenso e le stesse etichette di avanzamento.
+
+```powershell
+& .\desktop\tests\run-native.ps1 -TestArguments @('computer','project_files','permissions','approvals')
+# Prova reale su una finestra fixture WinForms in primo piano per qualche secondo:
+$env:AURACHAT_DESKTOP_SMOKE='1'; & .\desktop\tests\run-native.ps1 -TestArguments @('real_fixture_window','--ignored','--nocapture')
+```
+
+La prova reale trova il campo e il pulsante tramite UI Automation, fa clic, digita
+testo Unicode e preme **Salva**; non usare la tastiera mentre è in esecuzione.

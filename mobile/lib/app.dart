@@ -2652,14 +2652,25 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       Text(
-                                        approval['action']?['kind'] ==
-                                                'reference_access'
-                                            ? 'Consentire la lettura del riferimento esterno?'
-                                            : 'È richiesta la tua approvazione',
+                                        switch (approval['action']?['kind']) {
+                                          'reference_access' =>
+                                            'Consentire la lettura del riferimento esterno?',
+                                          'computer' =>
+                                            'Consentire al modello di usare il computer?',
+                                          _ => 'È richiesta la tua approvazione',
+                                        },
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
+                                      if (approval['action']?['kind'] ==
+                                          'computer')
+                                        const Text(
+                                          'Il modello potrà vedere le finestre aperte e lo schermo del computer '
+                                          'e usare mouse e tastiera nelle altre app, mai nelle finestre di AuraChat. '
+                                          'Solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
+                                          'Gli screenshot vengono inviati al modello configurato.',
+                                        ),
                                       if (approval['action']?['kind'] ==
                                           'reference_access') ...[
                                         SelectableText(
@@ -2709,14 +2720,22 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                               extra: {
                                                 'approval_id': approval['id'],
                                                 'allow': true,
-                                                if (approval['action']?['kind'] ==
-                                                    'reference_access')
+                                                if (const [
+                                                  'reference_access',
+                                                  'computer',
+                                                ].contains(
+                                                  approval['action']?['kind'],
+                                                ))
                                                   'scope': 'chat_session',
                                               },
                                             ),
                                             child: Text(
-                                              approval['action']?['kind'] ==
-                                                      'reference_access'
+                                              const [
+                                                    'reference_access',
+                                                    'computer',
+                                                  ].contains(
+                                                    approval['action']?['kind'],
+                                                  )
                                                   ? 'Consenti per questa chat'
                                                   : 'Consenti una volta',
                                             ),
@@ -2873,6 +2892,13 @@ const _actionLabels = {
   'edit_project_file': 'Modifica file',
   'execute_project_command': 'Esegui comando',
   'inspect_project_command': 'Controlla comando',
+  'list_project_commands': 'Elenca comandi',
+  'stop_project_command': 'Interrompi comando',
+  'find_project_files': 'Trova file',
+  'view_project_image': 'Guarda immagine',
+  'list_windows': 'Elenca finestre',
+  'screenshot_computer': 'Screenshot del computer',
+  'computer_action': 'Usa il computer',
 };
 
 String _stepLabel(Map event) {

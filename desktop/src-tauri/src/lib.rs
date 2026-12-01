@@ -26,6 +26,7 @@ mod questions;
 mod companion;
 mod updates;
 mod browser;
+mod computer;
 mod balance;
 
 use std::path::PathBuf;

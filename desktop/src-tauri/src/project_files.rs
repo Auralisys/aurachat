@@ -111,7 +111,9 @@ impl ProjectFiles {
         let run = || -> Result<Value,String> {
             let args:Value = serde_json::from_str(arguments).map_err(|_| "invalid tool arguments")?;
             if name == "inspect_project_command" { return self.execution.as_ref().ok_or("execution unavailable")?.inspect(args["id"].as_str().ok_or("id required")?); }
-            let path = self.resolve(&args, name == "write_project_file", matches!(name, "read_project_file" | "list_project_files" | "search_project_files"))?;
+            if name == "list_project_commands" { return self.execution.as_ref().ok_or("execution unavailable")?.list_commands(); }
+            if name == "stop_project_command" { return self.execution.as_ref().ok_or("execution unavailable")?.stop_command(args["id"].as_str().ok_or("id required")?); }
+            let path = self.resolve(&args, name == "write_project_file", matches!(name, "read_project_file" | "list_project_files" | "search_project_files" | "find_project_files" | "view_project_image"))?;
             match name {
                 "publish_project_output" => {
                     if !path.is_file() {return Err("Output must be an existing regular file.".into());}
@@ -167,7 +169,7 @@ impl ProjectFiles {
                             // Symlinks are skipped so the walk never leaves the authorized root.
                             let Ok(kind) = entry.file_type() else {continue;};
                             let name = entry.file_name().to_string_lossy().into_owned();
-                            if kind.is_dir() && ![".git","node_modules","target","build","dist",".dart_tool",".gradle","Pods",".next",".venv","__pycache__"].contains(&name.as_str()) {stack.push(entry.path());continue;}
+                            if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {stack.push(entry.path());continue;}
                             if !kind.is_file() {continue;}
                             scanned += 1;
                             if scanned > 20000 || results.len() >= 100 {truncated = true; break 'walk;}
@@ -185,6 +187,41 @@ impl ProjectFiles {
                         }
                     }
                     Ok(json!({"matches":results,"truncated":truncated}))
+                }
+                "find_project_files" => {
+                    let pattern = args["pattern"].as_str().map(|p|p.trim().replace('\\',"/")).filter(|p|!p.is_empty() && p.chars().count() <= 200).ok_or("pattern required (at most 200 characters)")?;
+                    let pattern = pattern.trim_start_matches("./");
+                    let base = Path::new(args["path"].as_str().unwrap_or("."));
+                    let (mut found, mut stack, mut scanned, mut truncated) = (Vec::new(), vec![path.clone()], 0, false);
+                    'walk: while let Some(dir) = stack.pop() {
+                        let Ok(entries) = std::fs::read_dir(&dir) else {continue;};
+                        for entry in entries.flatten() {
+                            // Same walk as search_project_files: symlinks never leave the authorized root.
+                            let Ok(kind) = entry.file_type() else {continue;};
+                            let name = entry.file_name().to_string_lossy().into_owned();
+                            if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {stack.push(entry.path());continue;}
+                            if !kind.is_file() {continue;}
+                            scanned += 1;
+                            if scanned > 20000 || found.len() >= 200 {truncated = true; break 'walk;}
+                            let relative = entry.path().strip_prefix(&path).unwrap_or(&entry.path()).to_string_lossy().replace('\\',"/");
+                            if glob(pattern, if pattern.contains('/') {&relative} else {&name}) {
+                                let shown = base.join(&relative).to_string_lossy().replace('\\',"/");
+                                found.push(shown.strip_prefix("./").unwrap_or(&shown).to_string());
+                            }
+                        }
+                    }
+                    found.sort();
+                    Ok(json!({"files":found,"truncated":truncated}))
+                }
+                "view_project_image" => {
+                    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                    if !path.is_file() {return Err("not a regular file".into());}
+                    if std::fs::metadata(&path).map_err(|e|e.to_string())?.len() > 20 << 20 {return Err("image exceeds 20 MiB".into());}
+                    let data = BASE64.encode(std::fs::read(&path).map_err(|e|e.to_string())?);
+                    let preview = crate::llm::preview_image(&data, 1600, crate::llm::MAX_IMAGE_DATA).ok_or("not a supported image (PNG, JPEG, GIF, WebP, BMP) or too large to decode")?;
+                    let mut result = json!({"path":path});
+                    result[crate::mcp::IMAGES_KEY] = json!([{"mime_type":"image/jpeg","data":preview}]);
+                    Ok(result)
                 }
                 "read_project_file" => {
                     if !path.is_file() { return Err("not a regular file".into()); }
@@ -207,6 +244,47 @@ impl ProjectFiles {
         };
         run().unwrap_or_else(|e| json!({"error":e}))
     }
+}
+
+const SKIPPED: [&str; 11] = [".git","node_modules","target","build","dist",".dart_tool",".gradle","Pods",".next",".venv","__pycache__"];
+
+/// Case-insensitive glob: `*` and `?` stay inside one folder, `**` crosses folders and `**/` may match none.
+/// Linear dynamic programming, so hostile patterns cannot backtrack exponentially.
+fn glob(pattern: &str, text: &str) -> bool {
+    enum Token { Deep, DeepFolder, Star, Any, Char(char) }
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < pattern.len() {
+        let (token, width) = match (pattern[index], pattern.get(index + 1), pattern.get(index + 2)) {
+            ('*', Some('*'), Some('/')) => (Token::DeepFolder, 3),
+            ('*', Some('*'), _) => (Token::Deep, 2),
+            ('*', _, _) => (Token::Star, 1),
+            ('?', _, _) => (Token::Any, 1),
+            (c, _, _) => (Token::Char(c), 1),
+        };
+        tokens.push(token);index += width;
+    }
+    // next[j]: the remaining tokens match text[j..].
+    let mut next = vec![false; text.len() + 1];
+    next[text.len()] = true;
+    for token in tokens.iter().rev() {
+        let mut row = vec![false; text.len() + 1];
+        let mut folder = false;
+        for j in (0..=text.len()).rev() {
+            let current = text.get(j).copied();
+            row[j] = match token {
+                Token::Deep => next[j] || (current.is_some() && row[j + 1]),
+                Token::DeepFolder => { if current == Some('/') && next[j + 1] {folder = true;} next[j] || (current.is_some() && folder) }
+                Token::Star => next[j] || (current.is_some_and(|c|c != '/') && row[j + 1]),
+                Token::Any => current.is_some_and(|c|c != '/') && next[j + 1],
+                Token::Char(c) => current == Some(*c) && next[j + 1],
+            };
+        }
+        next = row;
+    }
+    next[0]
 }
 
 fn canonical_target(target: &Path, create: bool) -> Result<PathBuf, String> {
@@ -278,6 +356,10 @@ pub fn definitions() -> Value {
         {"type":"function","function":{"name":"edit_project_file","description":"Replace one exact unique text segment in an existing project file. Read the file first and supply its file_sha256. Include enough old_text context to match exactly once; omit line-number prefixes. Use plain \\n line breaks: CRLF files are matched and preserved automatically. For several separate changes, call it once per change instead of writing scripts. External paths require Full mode.","parameters":{"type":"object","properties":{"root":root,"path":path,"old_text":{"type":"string"},"new_text":{"type":"string"},"expected_sha256":{"type":"string"}},"required":["path","old_text","new_text","expected_sha256"],"additionalProperties":false}}},
         {"type":"function","function":{"name":"execute_project_command","description":"Run a local executable with an argument array in the specified directory (absolute external directories require Full mode). No implicit shell: use powershell.exe -NoProfile -Command explicitly for scripts. Native permission checks may request approval. Processes are visible and stoppable in Shell. Returns output, exit code or a running shell ID.","parameters":{"type":"object","properties":{"root":root,"path":path,"program":{"type":"string"},"arguments":{"type":"array","items":{"type":"string"}}},"required":["path","program","arguments"],"additionalProperties":false}}},
         {"type":"function","function":{"name":"inspect_project_command","description":"Inspect the latest output and status of a previously started shell ID in this conversation.","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}},
+        {"type":"function","function":{"name":"list_project_commands","description":"List the shells started in this conversation with their ID, command, status and exit code. Use it to recover a shell ID instead of launching a command again.","parameters":{"type":"object","properties":{},"additionalProperties":false}}},
+        {"type":"function","function":{"name":"stop_project_command","description":"Stop a running shell of this conversation by ID, including its child processes (e.g. a dev server you started). Returns its final output.","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}},
+        {"type":"function","function":{"name":"find_project_files","description":"Find files by name or glob pattern under a project folder or absolute external reference folder, skipping .git, dependency and build folders. Case-insensitive; * and ? stay inside one folder, ** spans folders. A pattern without / matches file names at any depth (e.g. *.rs, README*); with / it matches the path relative to the folder (e.g. src/**/*.test.ts). Returns up to 200 paths.","parameters":{"type":"object","properties":{"root":root,"path":path,"pattern":{"type":"string"}},"required":["path","pattern"],"additionalProperties":false}}},
+        {"type":"function","function":{"name":"view_project_image","description":"Look at an image file (PNG, JPEG, GIF, WebP, BMP; up to 20 MiB) in the project or an external reference: screenshots, mockups, icons, charts. The image is attached to the tool result for you to see.","parameters":{"type":"object","properties":{"root":root,"path":path},"required":["path"],"additionalProperties":false}}},
         {"type":"function","function":{"name":"list_project_files","description":"List up to 200 immediate children of a project folder or an absolute external reference folder. In Ask/Auto an external folder prompts for read-only access in this chat session; Full needs no prompt. Never requires adding the reference folder to the project. Traverse subdirectories with further calls.","parameters":{"type":"object","properties":{"root":root,"path":path},"required":["path"],"additionalProperties":false}}},
         {"type":"function","function":{"name":"search_project_files","description":"Find files and lines containing text (case-insensitive) recursively under a project folder or absolute external reference folder, skipping .git, dependency and build folders. External references request chat-session read consent in Ask/Auto. Returns up to 100 path/line matches. Use it instead of listing folders one by one or running shell searches.","parameters":{"type":"object","properties":{"root":root,"path":path,"query":{"type":"string"}},"required":["path","query"],"additionalProperties":false}}},
         {"type":"function","function":{"name":"read_project_file","description":"Read a UTF-8 project file or absolute external reference file (up to 1 MiB) by line range, with line numbers. External references request chat-session read consent in Ask/Auto; Full needs no prompt. Read only the range you need; the returned file_sha256 is valid for edits.","parameters":{"type":"object","properties":{"root":root,"path":path,"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":400}},"required":["path"],"additionalProperties":false}}}
@@ -379,6 +461,15 @@ pub fn definitions() -> Value {
         assert!(files.load_skill(0,".agents/skills/review/SKILL.md").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test] fn globs_stay_in_folders_unless_asked_to_cross_them() {
+        for (pattern, text) in [("*.rs","lib.rs"),("src/**/*.rs","src/lib.rs"),("src/**/*.rs","src/a/b/lib.rs"),("**","a/b"),("**/x.md","x.md"),("README*","readme.md"),("?.txt","a.txt"),("a/**/b","a/b")] {
+            assert!(glob(pattern, text), "{pattern} should match {text}");
+        }
+        for (pattern, text) in [("*.rs","src/lib.rs"),("src/*.rs","src/a/lib.rs"),("?.txt","/.txt"),("a/**/b","ab"),("*.rs","lib.rsx")] {
+            assert!(!glob(pattern, text), "{pattern} should not match {text}");
+        }
+        assert!(!glob(&"*a".repeat(100), &format!("{}b", "a".repeat(199))), "hostile patterns stay linear");
+    }
     #[test] fn edits_require_unique_context_and_a_fresh_revision(){
         assert_eq!(replace_once("one\ntwo\nthree","two","updated").unwrap(),"one\nupdated\nthree");
         assert!(replace_once("same same","same","new").is_err());assert!(replace_once("text","","new").is_err());
@@ -417,6 +508,20 @@ pub fn definitions() -> Value {
         std::fs::write(temp.join("large.txt"),vec![b'x';131073]).unwrap();
         let large = files.execute("read_project_file",r#"{"root":0,"path":"large.txt"}"#);assert_eq!(large["truncated"],true);assert_eq!(large["content"].as_str().unwrap().len(),65536);
         assert_eq!(files.execute("search_project_files",r#"{"root":0,"path":".","query":"TWO"}"#)["matches"][0],json!({"path":"vault.md","line":2,"text":"two"}));
+        std::fs::create_dir_all(temp.join("src/deep/node_modules")).unwrap();
+        for file in ["src/Main.RS","src/deep/lib.rs","src/deep/node_modules/skip.rs","src/deep/notes.txt"] {std::fs::write(temp.join(file),"").unwrap();}
+        assert_eq!(files.execute("find_project_files",r#"{"root":0,"path":".","pattern":"*.rs"}"#)["files"],json!(["src/Main.RS","src/deep/lib.rs"]));
+        assert_eq!(files.execute("find_project_files",r#"{"root":0,"path":"src","pattern":"*.rs"}"#)["files"],json!(["src/Main.RS","src/deep/lib.rs"]));
+        assert_eq!(files.execute("find_project_files",r#"{"root":0,"path":".","pattern":"src/*.rs"}"#)["files"],json!(["src/Main.RS"]));
+        assert!(files.execute("find_project_files",r#"{"root":0,"path":".","pattern":""}"#).get("error").is_some());
+        let png = image::RgbImage::from_pixel(2400, 1200, image::Rgb([90, 60, 200]));
+        png.save(temp.join("src/shot.png")).unwrap();
+        let viewed = files.execute("view_project_image",r#"{"root":0,"path":"src/shot.png"}"#);
+        let preview = image::load_from_memory(&{use base64::Engine;base64::engine::general_purpose::STANDARD.decode(viewed[crate::mcp::IMAGES_KEY][0]["data"].as_str().unwrap()).unwrap()}).unwrap();
+        assert_eq!((preview.width(), preview.height()), (1600, 800));
+        assert!(files.execute("view_project_image",r#"{"root":0,"path":"vault.md"}"#)["error"].as_str().unwrap().contains("not a supported image"));
+        assert!(files.execute("list_project_commands","{}").get("error").is_some(), "Shells need a chat execution");
+        std::fs::remove_dir_all(temp.join("src")).unwrap();
         std::fs::write(temp.join("large.txt"),vec![b'x';1048577]).unwrap();assert!(files.execute("read_project_file",r#"{"root":0,"path":"large.txt"}"#).get("error").is_some());
         let outside=temp.with_extension("outside");std::fs::create_dir(&outside).unwrap();std::fs::write(outside.join("private.txt"),"outside").unwrap();
         let link=temp.join("escape");

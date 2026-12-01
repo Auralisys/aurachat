@@ -69,6 +69,13 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.waitForFunction(()=>document.querySelectorAll('.approval-card').length===0);
   assert.deepEqual(await page.evaluate(()=>__calls.find(c=>c.cmd==='resolve_approval'&&c.args.id==='reference-1').args),{conversation_id:'c',id:'reference-1',allow:true,scope:'chat_session'});
   assert.equal(await page.evaluate(()=>__calls.some(c=>['grant_project_folder','pick_project_folder','save_data'].includes(c.cmd))),false);
+  await page.evaluate(()=>__emitApproval({id:'computer-1',conversation_id:'c',turn_id:'t',status:'pending',reviewer:'user',action:{kind:'computer',scope:'chat_session'},created_at:Date.now()}));
+  await page.getByText('Consentire al modello di usare il computer?',{exact:true}).waitFor();
+  assert.match(await page.locator('.approval-card__reason').innerText(),/mai nelle finestre di AuraChat/);
+  assert.equal(await page.locator('.approval-details').count(),0);
+  await page.getByRole('button',{name:'Consenti per questa chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.approval-card').length===0);
+  assert.deepEqual(await page.evaluate(()=>__calls.find(c=>c.cmd==='resolve_approval'&&c.args.id==='computer-1').args),{conversation_id:'c',id:'computer-1',allow:true,scope:'chat_session'});
   await page.evaluate(()=>__emitApproval({id:'mcp-1',conversation_id:'c',turn_id:'t',status:'pending',reviewer:'user',action:{kind:'mcp',server:'global:fixture',tool:'lookup_record',arguments:{id:'123'}},created_at:Date.now()}));
   await page.getByText('global:fixture · lookup_record',{exact:true}).waitFor();
   await page.getByText('Mostra chiamata MCP',{exact:true}).click();

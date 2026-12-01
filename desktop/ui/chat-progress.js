@@ -2,7 +2,7 @@
 const progressMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // Tools with their own glyph; the rest fall back to their kind or name.
-const PROGRESS_ICONS = new Map(Object.entries({ask_user:'MessageCircle', create_chat:'MessageSquarePlus', message_chat:'MessageSquareShare', ask_chat:'MessageCircleQuestion', read_image:'ScanEye', update_plan:'ListChecks', compact_context:'FoldVertical', list_browser_tabs:'Globe', open_browser_tab:'Globe', read_browser_tab:'Globe', interact_browser_tab:'MousePointerClick'}));
+const PROGRESS_ICONS = new Map(Object.entries({ask_user:'MessageCircle', create_chat:'MessageSquarePlus', message_chat:'MessageSquareShare', ask_chat:'MessageCircleQuestion', read_image:'ScanEye', update_plan:'ListChecks', compact_context:'FoldVertical', list_browser_tabs:'Globe', open_browser_tab:'Globe', read_browser_tab:'Globe', interact_browser_tab:'MousePointerClick', list_windows:'AppWindow', screenshot_computer:'Monitor', computer_action:'MousePointerClick', find_project_files:'FileSearch', view_project_image:'Image', list_project_commands:'Terminal', stop_project_command:'SquareStop'}));
 
 function progressIcon(item) {
   const name = PROGRESS_ICONS.get(item?.action) || (item?.kind === 'approval' ? 'ShieldCheck' : item?.kind === 'agent' ? 'Bot' : item?.kind === 'reasoning' ? 'Brain' : /search/.test(item?.action) ? 'Search' : /write|edit/.test(item?.action) ? 'FilePenLine' : /read/.test(item?.action) ? 'FileText' : /list/.test(item?.action) ? 'FolderSearch' : 'Terminal');
@@ -90,7 +90,7 @@ function reconcileChildren(parent, nodes) {
 // Resolve command activity against the latest native shell snapshot, including events
 // arriving before the tool result. This is a display overlay; it never starts commands.
 function shellProgressItem(item) {
-  if (!['execute_project_command','inspect_project_command'].includes(item.action)) return item;
+  if (!['execute_project_command','inspect_project_command','stop_project_command'].includes(item.action)) return item;
   let output;
   try {output = JSON.parse(item.output || '{}');} catch (_) {output = {};}
   const id = item.shell_id || output.id;
