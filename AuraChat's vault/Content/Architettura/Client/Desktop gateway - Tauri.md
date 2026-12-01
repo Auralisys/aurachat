@@ -1690,3 +1690,85 @@ reale `real_fixture_window_is_seen_clicked_and_typed` (ignorata,
 Unicode, ma il campo conteneva anche tre caratteri della tastiera fisica usata durante
 la prova; l'origine non è stata dimostrata e non è stata ripetuta con la seconda
 versione.
+
+## 1 dicembre 2026 — Cronologia v3: aurachat.db e sincronizzazione a delta
+
+Prima parte di AuraChat v3 (piano «cambiamenti incompatibili», sezioni 1–2 e
+Migrazione). Codice pronto e provato su fixture; **migrazione dei dati reali non
+eseguita e regole non pubblicate** (vedi [[Firebase - trasporto e push]]).
+
+- **Database locale** (`localdb.rs`, `store.rs`). Un file per account in
+  `config_dir/accounts/{uid}/aurachat.db`, SQLite incluso nell'app (rusqlite),
+  `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout` 5 s. Tabelle comuni:
+  `projects`, `conversations`, `messages` (una riga per `seq`, con `epoch` e `dirty`),
+  `messages_fts` (FTS5 `unicode61 remove_diacritics 2`), `outbox`, `sync_state`,
+  `sync_conflicts`, `permissions`, `meta`. I moduli che possiedono altre tabelle
+  (Super agents, registro) aggiungono il proprio script in `localdb::schemas()`.
+- **Lettura solo locale.** `get_data` scarica la cronologia solo al primo avvio su
+  quel PC (`meta.sync_ready`); `get_conversation` legge `aurachat.db` e non chiama
+  più Firestore. Il ramo `needsLoad` di `app.js` resta, ma rilegge il database
+  locale. Sparito `preloadRecentConversations`.
+- **Scrittura con outbox.** Ogni modifica è una transazione locale che aggiorna la
+  riga `outbox` dell'entità (`project:{id}`, `conversation:{id}`) con `version+1`.
+  Il task di sincronizzazione (`sync.rs`, ogni 20 s, subito dopo un accodamento o
+  quando la finestra torna in primo piano con `sync_now`) invia lo stato corrente
+  dell'entità con la precondizione `updateTime`, e cancella la riga solo se
+  `version` non è cambiata nel frattempo. Gli errori ritentano con attesa crescente
+  fino a 10 minuti.
+- **Pull a delta.** Query `synced_at > cursor` su `projects` e `conversations`
+  (pagine da 300), poi i messaggi da `remote_message_count` o, se `epoch` è
+  cambiata, da `rewritten_from`. `synced_at` è l'ora del server (`REQUEST_TIME`).
+  Una chat con un turno in corso non viene sovrascritta: l'`updateTime` saltato
+  resta in `defer:conversation:{id}` e viene riletto ai pull successivi finché non
+  è applicato o superato, anche se il turno finisce senza altre scritture.
+- **Conflitti per chat.** Non esiste più un indice unico: due PC che scrivono la
+  stessa chat si scontrano solo su quella. Il perdente conserva la propria copia in
+  `sync_conflicts` e la UI mostra «cronologia unita» o «chat eliminata altrove»
+  (`sync-conflict`). Una cancellazione (`deleted_at`) vince sempre.
+- **Riscritture lunghe.** Una modifica che non sta in un commit (≤ 400 scritture,
+  ≤ 2 MiB) scrive prima un lucchetto `writing = {device, epoch, from, count, at}` sui
+  metadati, con la precondizione, insieme a ciascun gruppo di messaggi; il commit
+  finale dei metadati lo rimuove. I lettori ignorano una chat con `writing.from <
+  message_count`, scartano messaggi con `epoch` maggiore dei metadati e rileggono
+  `updateTime` dopo il download. Un lucchetto più vecchio di 15 minuti viene preso
+  in carico solo da un PC che possiede la versione su cui si basava; oltre 30 minuti
+  qualunque PC lo ripara salvando entrambe le copie come conflitti. Le due
+  regressioni segnalate in revisione (gruppi di messaggi senza precondizione e
+  cursore avanzato oltre una chat saltata) sono state riprodotte con test falliti
+  prima della correzione.
+- **Cancellazioni come marcatori.** `deleted_at` invece della cancellazione: i
+  messaggi della chat si eliminano subito, il documento con il marcatore una volta
+  al giorno quando ha più di 30 giorni. Un PC che non
+  sincronizza da più di 30 giorni rifà un pull completo e considera eliminate le
+  chat che non trova più.
+- **Marcatore e versioni vecchie.** `users/{uid}.tree = {"schema_version":3}`.
+  Un account senza cronologia riceve il marcatore al primo avvio; uno con indice v2
+  restituisce `history_migration_required` e la schermata iniziale offre
+  «Migra la cronologia». Se un altro PC ripristina la v2, il task si ferma
+  (`history-migration-required`) invece di scrivere documenti v3.
+- **Migrazione** (`migration_v3.rs`, comandi `history_migration_status`,
+  `migrate_history_v3`, `rollback_history_v3`). Rifiutata se una chat è in corso
+  (`account_busy`). Passi: backup JSON verificato di tutto `users/{uid}` in
+  `config_dir/migration-backups/`; `projects/{pid}`; patch dei metadati delle chat
+  solo nei campi `project_id, title, title_state, model, linked_from, epoch,
+  rewritten_from` (messaggi non toccati); rilettura e confronto; marcatore con
+  precondizione sul documento utente (`migration_tree_changed` se è cambiato);
+  eliminazione di `companion/state`. Il ripristino accetta solo backup scritti
+  dall'app in quella cartella, rimette il vecchio `tree` e svuota lo stato locale di
+  sincronizzazione; i messaggi scritti dopo la migrazione restano.
+- **Permessi nel database.** `action-permissions.json` viene importato una volta
+  nella tabella `permissions` con ambiti `project:{id}`, `__chats__` e
+  `agent:{id}` (`Permissions::load_account`).
+- **Schede nei messaggi** (`agent-kit.js`, `chat-progress.js`). Gli eventi
+  `{kind:"card", id, offset, card:{type, title, text, ...}}` di `__activity`
+  compaiono nel testo della risposta alla loro posizione, non tra i passi.
+  `agentCards.register(type, fn)` collega il disegno di ogni tipo; un tipo senza
+  disegno mostra titolo e testo, e viene aggiornato se il disegno arriva dopo.
+  Gli eventi `tool` e `card` sono deduplicati per tipo e id sia dal vivo sia nella
+  cronologia salvata.
+
+Verifiche del 1 dicembre 2026 su Firestore in memoria con più PC simulati: suite
+Rust non ignorata 234 passati, 0 falliti, 15 ignorati (servizi reali o input
+fisico); 13 test della revisione della sincronizzazione, di cui 4 falliti sul codice
+precedente come atteso. Non verificato: migrazione su un account reale, più PC
+reali, Firestore remoto.
