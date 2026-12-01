@@ -1,0 +1,13 @@
+{
+  "name": "aurachat-firestore-rules-tests",
+  "private": true,
+  "description": "Tests of ../firestore.rules against the local Firestore emulator (demo- project, offline).",
+  "scripts": {
+    "check": "node check-rules.js",
+    "test": "node check-rules.js && firebase emulators:exec --config firebase.json --only firestore --project demo-aurachat \"node --test rules.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}
