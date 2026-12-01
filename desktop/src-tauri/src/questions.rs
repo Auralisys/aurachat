@@ -21,6 +21,18 @@ pub struct Question {
     pub step: Option<Step>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
+    /// Short name of the step, shown in the question tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Answer the agent recommends; preselected in the form, never sent as approval by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<String>,
+    /// Why the recommendation, with its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Grilling round of the whole form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u32>,
 }
 
 fn plain_dashes(text: &str) -> String {text.replace(['\u{2014}','\u{2013}','\u{2015}'], "-")}
@@ -46,13 +58,20 @@ impl Question {
     fn normalize(&mut self) {
         self.question = plain_dashes(&repair_mojibake(&self.question));
         for choice in &mut self.choices {*choice = plain_dashes(&repair_mojibake(choice));}
+        for text in [&mut self.title, &mut self.recommended, &mut self.why].into_iter().flatten() {
+            *text = plain_dashes(&repair_mojibake(text.trim()));
+        }
+        if self.title.as_deref() == Some("") { self.title = None; }
+        if self.recommended.as_deref() == Some("") { self.recommended = None; }
+        if self.why.as_deref() == Some("") { self.why = None; }
         for question in &mut self.questions {question.normalize();}
     }
 
     fn validate(&self) -> Result<(), String> {
         if !self.questions.is_empty() {
             if self.questions.len() > 12 || !self.question.is_empty() || !self.choices.is_empty() || self.multi_select || self.step.is_some() ||
-                self.questions.iter().any(|q|!q.questions.is_empty()) {
+                self.title.is_some() || self.recommended.is_some() || self.why.is_some() ||
+                self.questions.iter().any(|q|!q.questions.is_empty() || q.round.is_some()) {
                 return Err("Provide either one question or a flat batch of up to twelve questions, not both.".into());
             }
             for question in &self.questions {question.validate()?;}
@@ -65,6 +84,16 @@ impl Question {
         if self.step.as_ref().is_some_and(|step| step.current == 0 || step.total == 0 || step.current > step.total) {
             return Err("Question step must satisfy 1 <= current <= total. Omit step for a standalone question or when the total is unknown.".into());
         }
+        if self.title.as_ref().is_some_and(|t| t.chars().count() > 40) || self.why.as_ref().is_some_and(|w| w.chars().count() > 600) {
+            return Err("A question title has at most 40 characters and why at most 600.".into());
+        }
+        if let Some(recommended) = &self.recommended {
+            let valid = if self.choices.is_empty() { recommended.chars().count() <= 500 }
+                else if self.multi_select { recommended.split(" | ").all(|part| self.choices.iter().any(|c| c == part)) }
+                else { self.choices.contains(recommended) };
+            if !valid { return Err("`recommended` must be one of the choices (several joined by \" | \" for multi_select).".into()); }
+        }
+        if self.round == Some(0) { return Err("`round` starts at 1.".into()); }
         Ok(())
     }
 }
@@ -190,11 +219,15 @@ pub async fn ask(runtime: &crate::agent_runs::Runtime, agent_id: Option<String>,
 }
 
 pub fn definition() -> Value {
-    let fields=json!({"question":{"type":"string"},"choices":{"type":"array","items":{"type":"string"},"maxItems":8},"multi_select":{"type":"boolean"}});
+    let fields=json!({"question":{"type":"string"},"choices":{"type":"array","items":{"type":"string"},"maxItems":8},"multi_select":{"type":"boolean"},
+        "title":{"type":"string","maxLength":40,"description":"Short step name shown in the tabs"},
+        "recommended":{"type":"string","description":"The answer you recommend: one of the choices (several joined by \" | \" when multi_select)"},
+        "why":{"type":"string","maxLength":600,"description":"Why you recommend it and where that comes from"}});
     let mut properties=fields.clone();
     properties["questions"]=json!({"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","properties":fields,"required":["question"],"additionalProperties":false}});
     properties["step"]=json!({"type":"object","properties":{"current":{"type":"integer","minimum":1},"total":{"type":"integer","minimum":1}},"required":["current","total"],"additionalProperties":false});
-    json!({"type":"function","function":{"name":"ask_user","description":"Ask interactive questions. For multiple questions already known, send ONE call with questions:[{question,choices,multi_select},...], up to twelve. The UI moves between questions locally, supports Back/Next, and returns one batch of question/answer pairs only on final submission (or partial answers on Discuss/close). Do not call the model between independent questions. For a genuinely dependent question whose options require the previous answer, use a separate single question and optional step:{current,total}. Use either questions or question, never both. UI supplies custom answers, Skip, Discuss and close; do not duplicate these in choices. Skips and missing answers are not approval.","parameters":{"type":"object","properties":properties,"additionalProperties":false}}})
+    properties["round"]=json!({"type":"integer","minimum":1,"description":"Grilling round this form belongs to"});
+    json!({"type":"function","function":{"name":"ask_user","description":"Ask interactive questions. For multiple questions already known, send ONE call with questions:[{question,title,choices,multi_select,recommended,why},...], up to twelve. The UI moves between questions locally, supports Back/Next, and returns one batch of question/answer pairs only on final submission (or partial answers on Discuss/close). Do not call the model between independent questions. For a genuinely dependent question whose options require the previous answer, use a separate single question and optional step:{current,total}. Use either questions or question, never both. When you can recommend an answer, set recommended and why (with the source); the user still chooses. When grilling, ask the whole frontier of questions that do not depend on missing answers in one form and set round. UI supplies custom answers, Skip, Discuss and close; do not duplicate these in choices. Skips, missing answers and recommendations are not approval.","parameters":{"type":"object","properties":properties,"additionalProperties":false}}})
 }
 
 pub fn summary(result: &Value) -> Option<String> {
@@ -213,7 +246,7 @@ pub fn summary(result: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn question(multi_select: bool) -> Question {Question {question:"Choose".into(),choices:vec!["A".into(),"B".into()],multi_select,step:None,questions:vec![]}}
+    fn question(multi_select: bool) -> Question {Question {question:"Choose".into(),choices:vec!["A".into(),"B".into()],multi_select,step:None,questions:vec![],title:None,recommended:None,why:None,round:None}}
     fn answer(selected: &[&str]) -> Answer {Answer {action:"answer".into(),selected:selected.iter().map(|s|s.to_string()).collect(),custom:String::new(),answers:vec![]}}
     #[test]
     fn validates_choices_custom_answers_and_discussion() {
@@ -225,6 +258,14 @@ mod tests {
         assert!(Answer {action:"discuss".into(),..answer(&["A"])}.validate(&question(false)).is_err());
         assert!(Question {choices:vec!["A".into(),"A".into()],..question(false)}.validate().is_err());
         assert!(Question {question:" ".into(),..question(false)}.validate().is_err());
+        assert!(Question {recommended:Some("B".into()),why:Some("Source: chat X".into()),title:Some("Scope".into()),round:Some(2),..question(false)}.validate().is_ok());
+        assert!(Question {recommended:Some("C".into()),..question(false)}.validate().is_err());
+        assert!(Question {recommended:Some("A | B".into()),..question(true)}.validate().is_ok());
+        assert!(Question {title:Some("x".repeat(41)),..question(false)}.validate().is_err());
+        let grill:Question=serde_json::from_value(json!({"round":2,"questions":[{"question":"Q","title":"Scope","choices":["A","B"],"recommended":"A","why":"From the brief"}]})).unwrap();
+        assert!(grill.validate().is_ok());
+        let nested:Question=serde_json::from_value(json!({"questions":[{"question":"Q","round":1}]})).unwrap();
+        assert!(nested.validate().is_err());
     }
     #[test]
     fn answers_are_scoped_one_shot_and_wake_the_waiter() {

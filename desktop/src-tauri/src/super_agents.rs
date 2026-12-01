@@ -83,7 +83,7 @@ pub fn ensure_running(app: &tauri::AppHandle, owner: &str, agent: &str) -> Resul
 /// Firestore, so phones show names and avatars; profiles, memory and journal stay in `aurachat.db`.
 pub fn syncs(kind: &str) -> bool { kind == "agent" }
 
-pub async fn push(_app: &tauri::AppHandle, fs: &crate::firestore::Firestore, auth: &crate::config::FirestoreAuth, uid: &str,
+pub async fn push(fs: &crate::firestore::Firestore, auth: &crate::config::FirestoreAuth, uid: &str,
     db: &crate::localdb::LocalDb, key: &str) -> Result<Option<()>, String> {
     let Some(("agent", id)) = key.split_once(':') else { return Ok(None) };
     let row = db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at

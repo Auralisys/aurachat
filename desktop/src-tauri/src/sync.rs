@@ -7,7 +7,7 @@ use crate::llm::ChatMessage;
 use crate::localdb::{enqueue, sql, LocalDb, NOTIFY};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
+use std::{collections::{BTreeMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
 use tauri::{Emitter, Manager};
 
 pub const SCHEMA_VERSION: u64 = 3;
@@ -16,6 +16,31 @@ const PAGE: usize = 300;
 const DAY_MS: i64 = 86_400_000;
 const TOMBSTONE_RETENTION_MS: i64 = 30 * DAY_MS;
 const MAX_BACKOFF_MS: i64 = 10 * 60_000;
+/// A `writing` lock older than this belongs to a device that stopped mid-rewrite.
+const LEASE_MS: i64 = 15 * 60_000;
+
+/// One sync pass over an account: its database, the Firestore client and the app hooks, kept apart
+/// so tests can run several devices against one in-memory Firestore.
+pub(crate) struct Pass<'a> {
+    pub fs: &'a Firestore,
+    pub auth: &'a FirestoreAuth,
+    pub uid: &'a str,
+    pub db: &'a LocalDb,
+    pub device: String,
+    /// Chats with a turn in progress: a pull must not overwrite them.
+    pub running: Box<dyn Fn() -> HashSet<String> + Send + Sync + 'a>,
+    pub emit: Box<dyn Fn(&str, Value) + Send + Sync + 'a>,
+}
+
+impl<'a> Pass<'a> {
+    fn of(app: &'a tauri::AppHandle, fs: &'a Firestore, auth: &'a FirestoreAuth, uid: &'a str, db: &'a LocalDb) -> Self {
+        Pass { fs, auth, uid, db, device: crate::companion::identity().0,
+            running: Box::new(move || app.state::<crate::AppState>().running_chats.lock().unwrap().clone()),
+            emit: Box::new(move |event, payload| { let _ = app.emit(event, payload); }) }
+    }
+
+    fn emit(&self, event: &str, payload: Value) { (self.emit)(event, payload) }
+}
 
 static LOOPS: Mutex<BTreeMap<String, Arc<AtomicBool>>> = Mutex::new(BTreeMap::new());
 static PULL_NOW: AtomicBool = AtomicBool::new(false);
@@ -67,7 +92,7 @@ pub async fn open(app: &tauri::AppHandle, uid: &str, auth: &FirestoreAuth) -> Re
             }
         }
         let _ = app.emit("sync-progress", json!({"phase":"download"}));
-        pull(app, &state.firestore, auth, uid, &db, true).await?;
+        pull(&Pass::of(app, &state.firestore, auth, uid, &db), true).await?;
         db.set_meta("sync_ready", "1")?;
     }
     start(app, uid);
@@ -117,13 +142,14 @@ async fn tick(app: &tauri::AppHandle, uid: &str, last_pull: &mut u64, checked_ma
         }
         *checked_marker = true;
     }
-    let pushed = push(app, &state.firestore, &auth, uid, &db).await?;
+    let pass = Pass::of(app, &state.firestore, &auth, uid, &db);
+    let pushed = push(&pass).await?;
     let now = crate::data::now_millis();
     let mut changed = false;
     if pushed > 0 || PULL_NOW.swap(false, Ordering::SeqCst) || now.saturating_sub(*last_pull) >= LOOP_SECS * 1000 - 500 {
-        changed = pull(app, &state.firestore, &auth, uid, &db, false).await?;
+        changed = pull(&pass, false).await?;
         *last_pull = now;
-        purge(&state.firestore, &auth, uid, &db).await?;
+        purge(&pass).await?;
     }
     if changed { refresh_ui(app, uid).await?; }
     let pending: i64 = db.read(|c| c.query_row("SELECT count(*) FROM outbox", [], |r| r.get(0)))?;
@@ -166,13 +192,16 @@ pub(crate) fn conversation_row(c: &Connection, id: &str) -> rusqlite::Result<Opt
 const CONVERSATION_FIELDS: [&str; 16] = ["project_id", "agent_id", "type", "linked_from", "title", "title_state", "model", "created_at",
     "updated_at", "message_count", "context_tokens", "usage", "epoch", "rewritten_from", "writer_device", "deleted_at"];
 
+/// Metadata writes list `writing` too, so every complete write removes the rewrite lock.
+fn conversation_mask() -> Vec<String> { CONVERSATION_FIELDS.iter().chain(&["writing"]).map(|f| f.to_string()).collect() }
+
 /// The `conversations/{id}` document of a local row (synced_at is added by the server).
-pub(crate) fn conversation_document(row: &ConversationRow) -> Value {
+pub(crate) fn conversation_document(row: &ConversationRow, device: &str) -> Value {
     json!({"project_id":row.project_id,"agent_id":row.agent_id,"type":row.kind,"linked_from":row.linked_from,"title":row.title,
         "title_state":row.title_state,"model":row.model,"created_at":row.created_at,"updated_at":row.updated_at,
         "message_count":row.message_count,"context_tokens":row.context_tokens,
         "usage":row.usage.as_deref().and_then(|u| serde_json::from_str::<Value>(u).ok()).unwrap_or(Value::Null),
-        "epoch":row.epoch,"rewritten_from":row.rewritten_from,"writer_device":crate::companion::identity().0,"deleted_at":row.deleted_at})
+        "epoch":row.epoch,"rewritten_from":row.rewritten_from,"writer_device":device,"deleted_at":row.deleted_at})
 }
 
 fn synced(mut write: Value, mask: &[String]) -> Value {
@@ -201,12 +230,14 @@ pub(crate) fn message_writes(auth: &FirestoreAuth, chat: &str, seq: usize, epoch
     Ok((writes, chunks.len()))
 }
 
-fn batches(writes: Vec<Value>) -> Result<Vec<Vec<Value>>, String> {
+const BATCH: usize = 400;
+
+fn batches(writes: Vec<Value>, capacity: usize) -> Result<Vec<Vec<Value>>, String> {
     let mut out: Vec<Vec<Value>> = vec![];
     let (mut current, mut bytes) = (vec![], 0usize);
     for write in writes {
         let size = serde_json::to_vec(&write).map_err(|e| e.to_string())?.len();
-        if !current.is_empty() && (current.len() >= 400 || bytes + size > 8 * 1024 * 1024) { out.push(std::mem::take(&mut current)); bytes = 0; }
+        if !current.is_empty() && (current.len() >= capacity || bytes + size > 8 * 1024 * 1024) { out.push(std::mem::take(&mut current)); bytes = 0; }
         bytes += size; current.push(write);
     }
     if !current.is_empty() { out.push(current); }
@@ -218,7 +249,8 @@ fn update_time_of(result: &Value, index: usize) -> Option<String> {
 }
 
 /// Sends every due outbox row; returns how many entities were written.
-async fn push(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb) -> Result<usize, String> {
+async fn push(p: &Pass<'_>) -> Result<usize, String> {
+    let db = p.db;
     let now = crate::data::now_millis() as i64;
     let due: Vec<(String, i64, i64)> = db.read(|c| {
         let mut s = c.prepare("SELECT key, version, attempts FROM outbox WHERE next_attempt_at<=?1 ORDER BY key LIKE 'project:%' DESC, enqueued_at LIMIT 50")?;
@@ -227,9 +259,9 @@ async fn push(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid:
     let mut pushed = 0;
     for (key, version, attempts) in due {
         let result = match key.split_once(':') {
-            Some(("project", id)) => push_project(fs, auth, uid, db, id).await,
-            Some(("conversation", id)) => push_conversation(app, fs, auth, uid, db, id).await,
-            Some((kind, _)) if crate::super_agents::syncs(kind) => crate::super_agents::push(app, fs, auth, uid, db, &key).await,
+            Some(("project", id)) => push_project(p, id).await,
+            Some(("conversation", id)) => push_conversation(p, id).await,
+            Some((kind, _)) if crate::super_agents::syncs(kind) => crate::super_agents::push(p.fs, p.auth, p.uid, db, &key).await,
             _ => Ok(None),
         };
         match result {
@@ -250,11 +282,12 @@ async fn push(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid:
     Ok(pushed)
 }
 
-async fn push_project(fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb, id: &str) -> Result<Option<()>, String> {
+async fn push_project(p: &Pass<'_>, id: &str) -> Result<Option<()>, String> {
+    let (fs, auth, uid, db) = (p.fs, p.auth, p.uid, p.db);
     let row = db.read(|c| c.query_row("SELECT name, folders_by_device, repo_origins, position, created_at, updated_at, deleted_at FROM projects WHERE id=?1",
         [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, Option<i64>>(6)?))).optional())?;
     let Some((name, folders, origins, order, created_at, updated_at, deleted_at)) = row else { return Ok(None) };
-    let device = crate::companion::identity().0;
+    let device = p.device.clone();
     let folders: BTreeMap<String, Vec<String>> = serde_json::from_str(&folders).unwrap_or_default();
     let mine = folders.get(&device).cloned().unwrap_or_default();
     let origins: Value = serde_json::from_str(&origins).unwrap_or(json!([]));
@@ -270,76 +303,106 @@ async fn push_project(fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &Loca
     Ok(Some(()))
 }
 
-async fn push_conversation(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb, id: &str) -> Result<Option<()>, String> {
+fn lease_key(id: &str) -> String { format!("push_lease:{id}") }
+
+/// Messages `(from, count)` that an unfinished multi-batch push of this computer may have written.
+fn lease(c: &Connection, id: &str) -> rusqlite::Result<Option<(i64, i64)>> {
+    let value: Option<String> = c.query_row("SELECT value FROM sync_state WHERE key=?1", [lease_key(id)], |r| r.get(0)).optional()?;
+    Ok(value.and_then(|v| { let (from, count) = v.split_once(',')?; Some((from.parse().ok()?, count.parse().ok()?)) }))
+}
+
+fn set_lease(tx: &Connection, id: &str, (from, count): (i64, i64)) -> Result<(), String> { set_state(tx, &lease_key(id), &format!("{from},{count}")) }
+
+fn clear_state(tx: &Connection, key: &str) -> Result<(), String> { sql(tx.execute("DELETE FROM sync_state WHERE key=?1", [key])).map(|_| ()) }
+
+async fn push_conversation(p: &Pass<'_>, id: &str) -> Result<Option<()>, String> {
+    for _ in 0..3 {
+        match push_conversation_once(p, id).await {
+            Err(error) if error == "conversation_conflict" => match resolve_conflict(p, id).await? {
+                Resolution::Retry => continue,
+                // The merged or remote state is stored: a merge is sent on the next pass, otherwise nothing is left.
+                Resolution::Resolved => return Err("conversation_conflict_resolved".into()),
+            },
+            other => return other,
+        }
+    }
+    Err("conversation_conflict".into())
+}
+
+/// Sends the dirty messages with the metadata. A push that fits one commit is atomic. A larger one
+/// opens every earlier batch with a `writing` lock on the metadata under the same precondition: no
+/// message is written over a version this computer has not seen, and readers wait for the last batch.
+async fn push_conversation_once(p: &Pass<'_>, id: &str) -> Result<Option<()>, String> {
+    let (fs, auth, uid, db) = (p.fs, p.auth, p.uid, p.db);
     let chat = format!("users/{uid}/conversations/{id}");
-    let (row, dirty) = db.read(|c| {
+    let (row, dirty, lease) = db.read(|c| {
         let row = conversation_row(c, id)?;
         let mut s = c.prepare("SELECT seq, body FROM messages WHERE conversation_id=?1 AND dirty=1 ORDER BY seq")?;
         let dirty = s.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((row, dirty))
+        Ok((row, dirty, lease(c, id)?))
     })?;
     let Some(row) = row else { return Ok(None) };
-    let meta_path = chat.clone();
-    let mask: Vec<String> = CONVERSATION_FIELDS.iter().map(|f| f.to_string()).collect();
+    let mut meta = synced(firestore::update_write(auth, &chat, &conversation_document(&row, &p.device), None)?, &conversation_mask());
     if row.deleted_at.is_some() {
         // An explicit deletion wins over edits made elsewhere; the messages go right away.
-        let write = synced(firestore::update_write(auth, &meta_path, &conversation_document(&row), None)?, &mask);
-        let result = fs.commit(auth, vec![write]).await?;
-        delete_remote_messages(fs, auth, &chat, 0).await?;
+        let result = fs.commit(auth, vec![meta]).await?;
+        delete_remote_messages(p, &chat, 0).await?;
         let time = update_time_of(&result, 0);
-        db.write(|tx| sql(tx.execute("UPDATE conversations SET remote_update_time=?2, remote_message_count=0 WHERE id=?1", params![id, time])).map(|_| ()))?;
+        db.write(|tx| {
+            sql(tx.execute("UPDATE conversations SET remote_update_time=?2, remote_message_count=0 WHERE id=?1", params![id, time]))?;
+            clear_state(tx, &lease_key(id))
+        })?;
         return Ok(Some(()));
     }
+    // An unfinished earlier attempt may have written past the current end: those messages go too.
+    let stale_end = row.remote_message_count.max(lease.map_or(0, |l| l.1));
     let mut writes = Vec::new();
     for (seq, body) in &dirty {
         let message: ChatMessage = serde_json::from_str(body).map_err(|e| e.to_string())?;
         let (message_writes, parts) = message_writes(auth, &chat, *seq as usize, row.epoch, &message)?;
         writes.extend(message_writes);
-        if parts > 0 && (*seq) < row.remote_message_count {
+        if parts > 0 && *seq < stale_end {
             for part in fs.list_parts(auth, &chat, *seq as usize).await?.iter().skip(parts) { writes.push(firestore::part_delete(part)?); }
         }
     }
-    for seq in row.message_count..row.remote_message_count {
+    for seq in row.message_count..stale_end {
         writes.push(json!({"delete":firestore::document_name(auth, &firestore::message_path(&chat, seq as usize))}));
         for part in fs.list_parts(auth, &chat, seq as usize).await? { writes.push(firestore::part_delete(&part)?); }
     }
-    let meta = synced(firestore::update_write(auth, &meta_path, &conversation_document(&row), None)?, &mask);
-    let mut meta = meta; meta["currentDocument"] = precondition(&row.remote_update_time);
-    let mut groups = batches(writes)?;
-    // Small turns commit atomically with their metadata; larger rewrites send messages first.
-    let last_fits = groups.last().is_none_or(|g| g.len() < 400);
-    let result = if last_fits {
-        let mut last = groups.pop().unwrap_or_default();
-        for group in groups { fs.commit(auth, group).await?; }
-        let index = last.len();
-        last.push(meta);
-        fs.commit(auth, last).await.map(|r| update_time_of(&r, index))
-    } else {
-        for group in groups { fs.commit(auth, group).await?; }
-        fs.commit(auth, vec![meta]).await.map(|r| update_time_of(&r, 0))
-    };
-    match result {
-        Ok(time) => {
-            db.write(|tx| {
-                for (seq, body) in &dirty {
-                    sql(tx.execute("UPDATE messages SET dirty=0 WHERE conversation_id=?1 AND seq=?2 AND body=?3", params![id, seq, body]))?;
-                }
-                sql(tx.execute("UPDATE conversations SET remote_update_time=?2, remote_message_count=?3, remote_epoch=?4 WHERE id=?1",
-                    params![id, time, row.message_count, row.epoch]))?;
-                Ok(())
-            })?;
-            Ok(Some(()))
+    // One slot per batch stays free for the lock or the metadata.
+    let mut groups = batches(writes, BATCH - 1)?;
+    let mut last = groups.pop().unwrap_or_default();
+    let mut base = row.remote_update_time.clone();
+    if !groups.is_empty() {
+        let from = dirty.first().map_or(row.message_count, |d| d.0).min(row.message_count);
+        let range = lease.map_or((from, row.message_count), |(f, c)| (f.min(from), c.max(row.message_count)));
+        db.write(|tx| set_lease(tx, id, range))?;
+        for group in groups {
+            let lock = json!({"writing":{"device":p.device,"epoch":row.epoch,"from":range.0,"count":range.1,"at":crate::data::now_millis() as i64}});
+            let mut guard = firestore::update_write(auth, &chat, &lock, None)?;
+            guard["updateMask"] = json!({"fieldPaths":["writing"]});
+            guard["currentDocument"] = precondition(&base);
+            let result = fs.commit(auth, std::iter::once(guard).chain(group).collect()).await?;
+            base = update_time_of(&result, 0);
         }
-        Err(error) if error == "conversation_conflict" => {
-            resolve_conflict(app, fs, auth, uid, db, id).await?;
-            // The resolved state is pushed again on the next pass, or nothing is left to send.
-            Err("conversation_conflict_resolved".into())
-        }
-        Err(error) => Err(error),
     }
+    meta["currentDocument"] = precondition(&base);
+    let index = last.len();
+    last.push(meta);
+    let time = update_time_of(&fs.commit(auth, last).await?, index);
+    db.write(|tx| {
+        for (seq, body) in &dirty {
+            sql(tx.execute("UPDATE messages SET dirty=0 WHERE conversation_id=?1 AND seq=?2 AND body=?3", params![id, seq, body]))?;
+        }
+        sql(tx.execute("UPDATE conversations SET remote_update_time=?2, remote_message_count=?3, remote_epoch=?4 WHERE id=?1",
+            params![id, time, row.message_count, row.epoch]))?;
+        clear_state(tx, &lease_key(id))
+    })?;
+    Ok(Some(()))
 }
 
-async fn delete_remote_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize) -> Result<(), String> {
+async fn delete_remote_messages(p: &Pass<'_>, chat: &str, from: usize) -> Result<(), String> {
+    let (fs, auth) = (p.fs, p.auth);
     let mut writes = Vec::new();
     for message in fs.list_messages(auth, chat).await? {
         let fields = firestore::document_fields(&message).unwrap_or_default();
@@ -350,7 +413,7 @@ async fn delete_remote_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str
         }
         writes.push(json!({"delete":message["name"].clone()}));
     }
-    for group in batches(writes)? { fs.commit(auth, group).await?; }
+    for group in batches(writes, BATCH)? { fs.commit(auth, group).await?; }
     Ok(())
 }
 
@@ -358,7 +421,7 @@ async fn delete_remote_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str
 
 fn remote_id(doc: &Value) -> Option<String> { doc["name"].as_str().and_then(|n| n.rsplit('/').next()).map(str::to_string) }
 
-async fn query_changed(fs: &Firestore, auth: &FirestoreAuth, uid: &str, collection: &str, cursor: Option<&str>) -> Result<Vec<Value>, String> {
+async fn query_changed(p: &Pass<'_>, collection: &str, cursor: Option<&str>) -> Result<Vec<Value>, String> {
     let mut documents = Vec::new();
     let mut after: Option<(String, String)> = None;
     loop {
@@ -371,7 +434,7 @@ async fn query_changed(fs: &Firestore, auth: &FirestoreAuth, uid: &str, collecti
         if let Some((time, name)) = &after {
             query["startAt"] = json!({"values":[{"timestampValue":time},{"referenceValue":name}],"before":false});
         }
-        let page = fs.run_query(auth, &format!("users/{uid}"), query).await?;
+        let page = p.fs.run_query(p.auth, &format!("users/{}", p.uid), query).await?;
         let full = page.len() >= PAGE;
         if let Some(last) = page.last() {
             let time = last["fields"]["synced_at"]["timestampValue"].as_str().ok_or("missing_synced_at")?.to_string();
@@ -396,13 +459,14 @@ fn pending(c: &Connection, key: &str) -> rusqlite::Result<bool> {
 }
 
 /// Downloads what changed since the cursors; `full` also forgets chats purged remotely.
-async fn pull(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb, initial: bool) -> Result<bool, String> {
+async fn pull(p: &Pass<'_>, initial: bool) -> Result<bool, String> {
+    let db = p.db;
     let now = crate::data::now_millis() as i64;
     let last_full: i64 = cursor(db, "last_full_pull")?.and_then(|v| v.parse().ok()).unwrap_or(0);
     let full = initial || now - last_full > TOMBSTONE_RETENTION_MS;
     let mut changed = false;
     let projects_cursor = if full { None } else { cursor(db, "cursor:projects")? };
-    let projects = query_changed(fs, auth, uid, "projects", projects_cursor.as_deref()).await?;
+    let projects = query_changed(p, "projects", projects_cursor.as_deref()).await?;
     db.write(|tx| {
         for doc in &projects {
             changed |= apply_project(tx, doc)?;
@@ -411,23 +475,38 @@ async fn pull(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid:
         Ok(())
     })?;
     let chats_cursor = if full { None } else { cursor(db, "cursor:conversations")? };
-    let conversations = query_changed(fs, auth, uid, "conversations", chats_cursor.as_deref()).await?;
-    let running = app.state::<crate::AppState>().running_chats.lock().unwrap().clone();
+    let conversations = query_changed(p, "conversations", chats_cursor.as_deref()).await?;
+    let running = (p.running)();
     let total = conversations.len();
+    let mut seen = HashSet::new();
     for (index, doc) in conversations.iter().enumerate() {
         let id = remote_id(doc).ok_or("invalid_document_name")?;
         if crate::data::valid_id(&id).is_err() { continue; }
+        seen.insert(id.clone());
         let meta = Value::Object(firestore::document_fields(doc)?);
         let update_time = firestore::version(doc)?.to_string();
         let (local, busy) = db.read(|c| Ok((conversation_row(c, &id)?, pending(c, &format!("conversation:{id}"))?)))?;
-        let skip = busy || running.contains(&id) || local.as_ref().is_some_and(|l| l.remote_update_time.as_deref() == Some(update_time.as_str()));
-        if !skip {
-            changed |= download_conversation(fs, auth, uid, db, &id, &meta, &update_time, local.as_ref()).await?;
-        }
+        changed |= receive(p, &id, &meta, &update_time, local.as_ref(), busy || running.contains(&id)).await?;
         if let Some(time) = doc["fields"]["synced_at"]["timestampValue"].as_str() {
             db.write(|tx| set_state(tx, "cursor:conversations", time))?;
         }
-        if initial && index % 20 == 19 { let _ = app.emit("sync-progress", json!({"phase":"download","done":index + 1,"total":total})); }
+        if initial && index % 20 == 19 { p.emit("sync-progress", json!({"phase":"download","done":index + 1,"total":total})); }
+    }
+    // Versions skipped earlier are behind the cursor: read them again once the chat is free.
+    let deferred: Vec<String> = db.read(|c| {
+        let mut s = c.prepare("SELECT substr(key, 20) FROM sync_state WHERE key LIKE 'defer:conversation:%'")?;
+        let rows = s.query_map([], |r| r.get::<_, String>(0))?; rows.collect()
+    })?;
+    for id in deferred.into_iter().filter(|id| !seen.contains(id) && !running.contains(id)) {
+        let (local, busy) = db.read(|c| Ok((conversation_row(c, &id)?, pending(c, &format!("conversation:{id}"))?)))?;
+        if busy { continue; }
+        let Some(doc) = p.fs.get_document(p.auth, &format!("users/{}/conversations/{id}", p.uid), None).await? else {
+            db.write(|tx| clear_state(tx, &defer_key(&id)))?;
+            continue;
+        };
+        let meta = Value::Object(firestore::document_fields(&doc)?);
+        let update_time = firestore::version(&doc)?.to_string();
+        changed |= receive(p, &id, &meta, &update_time, local.as_ref(), false).await?;
     }
     if full {
         // Chats deleted and purged elsewhere more than 30 days ago are not in the full listing.
@@ -478,7 +557,32 @@ pub(crate) fn download_from(local: Option<&ConversationRow>, remote_epoch: i64, 
     }
 }
 
-async fn download_conversation(fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb, id: &str, meta: &Value, update_time: &str, local: Option<&ConversationRow>) -> Result<bool, String> {
+fn defer_key(id: &str) -> String { format!("defer:conversation:{id}") }
+
+/// The remote history cannot be read consistently right now; a later pass tries again.
+fn deferrable(error: &str) -> bool { matches!(error, "history_incomplete" | "history_inconsistent" | "history_changed" | "conversation_locked") }
+
+/// Downloads a remote chat version, or remembers it when the chat is in use here or its history is
+/// being rewritten: the cursor moves on without losing the change.
+async fn receive(p: &Pass<'_>, id: &str, meta: &Value, update_time: &str, local: Option<&ConversationRow>, in_use: bool) -> Result<bool, String> {
+    let key = defer_key(id);
+    if local.is_some_and(|l| l.remote_update_time.as_deref() == Some(update_time)) {
+        p.db.write(|tx| clear_state(tx, &key))?;
+        return Ok(false);
+    }
+    if in_use {
+        p.db.write(|tx| set_state(tx, &key, update_time))?;
+        return Ok(false);
+    }
+    match download_conversation(p, id, meta, update_time, local).await {
+        Ok(changed) => { p.db.write(|tx| clear_state(tx, &key))?; Ok(changed) }
+        Err(error) if deferrable(&error) => { p.db.write(|tx| set_state(tx, &key, update_time))?; Ok(false) }
+        Err(error) => Err(error),
+    }
+}
+
+async fn download_conversation(p: &Pass<'_>, id: &str, meta: &Value, update_time: &str, local: Option<&ConversationRow>) -> Result<bool, String> {
+    let db = p.db;
     if meta.get("deleted_at").and_then(Value::as_i64).is_some() {
         let live = local.is_some_and(|l| l.deleted_at.is_none());
         let deleted = meta["deleted_at"].as_i64().unwrap_or(0);
@@ -489,16 +593,34 @@ async fn download_conversation(fs: &Firestore, auth: &FirestoreAuth, uid: &str, 
         })?;
         return Ok(live);
     }
+    // Only a lock: the first push of this chat has not finished.
+    if meta.get("message_count").is_none() { return Ok(false); }
     let epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     let count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
     let from = download_from(local, epoch, meta.get("rewritten_from").and_then(Value::as_i64));
-    let messages = fetch_messages(fs, auth, &format!("users/{uid}/conversations/{id}"), from, count).await?;
+    let messages = read_history(p, &format!("users/{}/conversations/{id}", p.uid), meta, update_time, from, count).await?;
     db.write(|tx| apply_remote_conversation(tx, id, meta, update_time, from, &messages))?;
     Ok(true)
 }
 
-/// Reads remote messages `from..count`, reassembling chunked ones.
-pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize, count: usize) -> Result<Vec<ChatMessage>, String> {
+/// Reads messages `from..count` of the version `update_time`. Every message write commits together
+/// with a metadata write, so an unchanged version after reading means the messages belong to it.
+async fn read_history(p: &Pass<'_>, chat: &str, meta: &Value, update_time: &str, from: usize, count: usize) -> Result<Vec<ChatMessage>, String> {
+    if let Some(lock) = meta.get("writing").filter(|w| w.is_object()) {
+        // A push in progress (or abandoned) rewrites messages before `count`; appends past it do not matter.
+        if lock.get("from").and_then(Value::as_i64).unwrap_or(0) < count as i64 { return Err("conversation_locked".into()); }
+    }
+    if from >= count { return Ok(vec![]); }
+    let epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
+    let messages = fetch_messages(p.fs, p.auth, chat, from, count, epoch).await?;
+    let check = p.fs.get_document_fields(p.auth, chat, &["epoch"]).await?.ok_or("history_changed")?;
+    if firestore::version(&check)? != update_time { return Err("history_changed".into()); }
+    Ok(messages)
+}
+
+/// Reads remote messages `from..count`, reassembling chunked ones. A message newer than `max_epoch`
+/// belongs to a rewrite that has not finished.
+pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize, count: usize, max_epoch: i64) -> Result<Vec<ChatMessage>, String> {
     if from >= count { return Ok(vec![]); }
     let query = json!({"from":[{"collectionId":"messages"}],
         "where":{"fieldFilter":{"field":{"fieldPath":"sequence"},"op":"GREATER_THAN_OR_EQUAL","value":{"integerValue":from.to_string()}}},
@@ -508,6 +630,7 @@ pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &
         let fields = firestore::document_fields(&doc)?;
         let Some(seq) = fields.get("sequence").and_then(Value::as_u64).map(|s| s as usize) else { continue };
         if seq >= count { continue; }
+        if fields.get("epoch").and_then(Value::as_i64).unwrap_or(0) > max_epoch { return Err("history_inconsistent".into()); }
         let value = if fields.get("chunked") == Some(&json!(true)) {
             let mut parts = fs.list_parts(auth, chat, seq).await?;
             parts.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -575,9 +698,9 @@ fn forget_conversation(tx: &Connection, id: &str, deleted_at: i64) -> Result<(),
     sql(tx.execute("UPDATE conversations SET deleted_at=?2, message_count=0, revision=revision+1 WHERE id=?1", params![id, deleted_at])).map(|_| ())
 }
 
-fn save_conflict(tx: &Connection, row: &ConversationRow) -> Result<(), String> {
+fn save_conflict(tx: &Connection, row: &ConversationRow, device: &str) -> Result<(), String> {
     let messages = crate::store::read_messages(tx, &row.id)?;
-    let body = json!({"conversation":conversation_document(row),"messages":messages}).to_string();
+    let body = json!({"conversation":conversation_document(row, device),"messages":messages}).to_string();
     sql(tx.execute("INSERT INTO sync_conflicts(conversation_id,created_at,body) VALUES(?1,?2,?3)", params![row.id, crate::data::now_millis() as i64, body])).map(|_| ())
 }
 
@@ -602,40 +725,73 @@ pub(crate) fn merge_appends(tx: &Connection, id: &str, meta: &Value, update_time
     enqueue(tx, &format!("conversation:{id}"))
 }
 
+pub(crate) enum Resolution { Retry, Resolved }
+
 /// A precondition failed: another device wrote this chat since the last sync.
-async fn resolve_conflict(app: &tauri::AppHandle, fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb, id: &str) -> Result<(), String> {
+async fn resolve_conflict(p: &Pass<'_>, id: &str) -> Result<Resolution, String> {
+    let (fs, auth, uid, db) = (p.fs, p.auth, p.uid, p.db);
     let chat = format!("users/{uid}/conversations/{id}");
-    let doc = fs.get_document(auth, &chat, None).await?.ok_or("conversation_not_found")?;
-    let meta = Value::Object(firestore::document_fields(&doc)?);
-    let update_time = firestore::version(&doc)?.to_string();
+    let doc = fs.get_document(auth, &chat, None).await?;
     let row = db.read(|c| conversation_row(c, id))?.ok_or("conversation_not_found")?;
+    let now = crate::data::now_millis() as i64;
+    // Missing remotely: deleted and purged elsewhere, so it is treated as deleted.
+    let (meta, update_time) = match &doc {
+        Some(doc) => (Value::Object(firestore::document_fields(doc)?), Some(firestore::version(doc)?.to_string())),
+        None => (json!({"deleted_at":now}), None),
+    };
     let remote_epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
-    let remote_count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+    let remote_count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0);
+    if let Some(lock) = meta.get("writing").filter(|w| w.is_object()) {
+        let int = |k: &str| lock.get(k).and_then(Value::as_i64).unwrap_or(0);
+        if lock.get("device").and_then(Value::as_str) == Some(p.device.as_str()) {
+            // This computer's own unfinished push: continue from the version its lock created.
+            db.write(|tx| sql(tx.execute("UPDATE conversations SET remote_update_time=?2 WHERE id=?1", params![id, update_time])).map(|_| ()))?;
+            return Ok(Resolution::Retry);
+        }
+        if now - int("at") < LEASE_MS { return Err("conversation_locked".into()); }
+        // The other device stopped mid-rewrite: its range is written again on a newer epoch.
+        db.write(|tx| {
+            let row = sql(conversation_row(tx, id))?.ok_or("conversation_not_found")?;
+            let epoch = row.epoch.max(remote_epoch).max(int("epoch")) + 1;
+            // Unless a version this computer never saw was completed meanwhile, the part before the lock is intact.
+            let restart = if (remote_epoch, remote_count) == (row.remote_epoch, row.remote_message_count) { int("from").clamp(0, row.message_count) } else { 0 };
+            sql(tx.execute("UPDATE messages SET dirty=1, epoch=?3 WHERE conversation_id=?1 AND seq>=?2", params![id, restart, epoch]))?;
+            sql(tx.execute("UPDATE conversations SET epoch=?2, rewritten_from=min(coalesce(rewritten_from, ?3), ?3), remote_update_time=?4 WHERE id=?1",
+                params![id, epoch, restart, update_time]))?;
+            let count = int("count").max(remote_count);
+            let held = sql(lease(tx, id))?;
+            set_lease(tx, id, held.map_or((restart, count), |(f, c)| (f.min(restart), c.max(count))))
+        })?;
+        return Ok(Resolution::Retry);
+    }
     let deleted = meta.get("deleted_at").and_then(Value::as_i64);
-    if deleted.is_none() && remote_epoch == row.remote_epoch && row.epoch == row.remote_epoch && remote_count >= row.remote_message_count as usize {
-        let tail = fetch_messages(fs, auth, &chat, row.remote_message_count.max(0) as usize, remote_count).await?;
-        db.write(|tx| merge_appends(tx, id, &meta, &update_time, &tail))?;
-        let _ = app.emit("data-changed", json!({"owner":uid,"conversation_id":id}));
-        return Ok(());
+    let time = update_time.as_deref().unwrap_or_default();
+    if deleted.is_none() && remote_epoch == row.remote_epoch && row.epoch == row.remote_epoch && remote_count >= row.remote_message_count {
+        let tail = read_history(p, &chat, &meta, time, row.remote_message_count.max(0) as usize, remote_count as usize).await?;
+        db.write(|tx| merge_appends(tx, id, &meta, time, &tail))?;
+        p.emit("data-changed", json!({"owner":uid,"conversation_id":id}));
+        return Ok(Resolution::Resolved);
     }
     // Rewritten on both sides or deleted elsewhere: the remote version wins and this one is kept aside.
-    let messages = if deleted.is_some() { vec![] } else { fetch_messages(fs, auth, &chat, 0, remote_count).await? };
+    let messages = if deleted.is_some() { vec![] } else { read_history(p, &chat, &meta, time, 0, remote_count as usize).await? };
     db.write(|tx| {
-        save_conflict(tx, &row)?;
+        save_conflict(tx, &row, &p.device)?;
         match deleted {
             Some(at) => { forget_conversation(tx, id, at)?; sql(tx.execute("UPDATE conversations SET remote_update_time=?2 WHERE id=?1", params![id, update_time]))?; }
-            None => apply_remote_conversation(tx, id, &meta, &update_time, 0, &messages)?,
+            None => apply_remote_conversation(tx, id, &meta, time, 0, &messages)?,
         }
         sql(tx.execute("DELETE FROM outbox WHERE key=?1", [format!("conversation:{id}")]))?;
-        Ok(())
+        clear_state(tx, &lease_key(id))?;
+        clear_state(tx, &defer_key(id))
     })?;
-    let _ = app.emit("sync-conflict", json!({"owner":uid,"conversation_id":id,"deleted":deleted.is_some()}));
-    let _ = app.emit("data-changed", json!({"owner":uid,"conversation_id":id}));
-    Ok(())
+    p.emit("sync-conflict", json!({"owner":uid,"conversation_id":id,"deleted":deleted.is_some()}));
+    p.emit("data-changed", json!({"owner":uid,"conversation_id":id}));
+    Ok(Resolution::Resolved)
 }
 
 /// Once a day: drops local tombstones older than 30 days and the remote ones this device can see.
-async fn purge(fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb) -> Result<(), String> {
+async fn purge(p: &Pass<'_>) -> Result<(), String> {
+    let (fs, auth, uid, db) = (p.fs, p.auth, p.uid, p.db);
     let now = crate::data::now_millis() as i64;
     let last: i64 = cursor(db, "last_purge")?.and_then(|v| v.parse().ok()).unwrap_or(0);
     if now - last < DAY_MS { return Ok(()); }
@@ -645,7 +801,7 @@ async fn purge(fs: &Firestore, auth: &FirestoreAuth, uid: &str, db: &LocalDb) ->
             "where":{"fieldFilter":{"field":{"fieldPath":"deleted_at"},"op":"LESS_THAN","value":{"integerValue":limit.to_string()}}},"limit":100});
         let writes: Vec<Value> = fs.run_query(auth, &format!("users/{uid}"), query).await?.iter()
             .filter_map(|doc| Some(json!({"delete":doc["name"].clone(),"currentDocument":{"updateTime":firestore::version(doc).ok()?}}))).collect();
-        for group in batches(writes)? {
+        for group in batches(writes, BATCH)? {
             match fs.commit(auth, group).await { Err(e) if e == "conversation_conflict" => {}, other => { other?; } }
         }
     }
@@ -724,9 +880,251 @@ mod tests {
         let row = ConversationRow { id: "c".into(), project_id: None, agent_id: Some("a".into()), kind: "training".into(), title: "T".into(),
             title_state: None, model: None, linked_from: None, created_at: 1, updated_at: 2, context_tokens: 0, usage: None, message_count: 3,
             epoch: 1, rewritten_from: Some(1), deleted_at: None, writer_device: None, remote_update_time: None, remote_message_count: 0, remote_epoch: 0 };
-        let doc = conversation_document(&row);
+        let doc = conversation_document(&row, "pc");
         for field in CONVERSATION_FIELDS { assert!(doc.get(field).is_some(), "{field}"); }
         assert_eq!(doc["type"], "training");
         assert_eq!(precondition(&None), json!({"exists":false}));
+    }
+
+    // ===== Several devices against one in-memory Firestore =====
+
+    use crate::firestore_fake::Fake;
+
+    const META: &str = "projects/p/databases/(default)/documents/users/u/conversations/c";
+
+    fn auth() -> FirestoreAuth {
+        FirestoreAuth { api_key: "k".into(), project_id: "p".into(), email: String::new(), password: String::new(), refresh_token: String::new(), uid: "u".into() }
+    }
+
+    fn run<F: std::future::Future>(future: F) -> F::Output { tauri::async_runtime::block_on(future) }
+
+    fn texts(prefix: &str, n: usize) -> Vec<ChatMessage> {
+        (0..n).map(|i| message(if i % 2 == 0 { "user" } else { "assistant" }, &format!("{prefix}{i}"))).collect()
+    }
+
+    fn contents(messages: &[ChatMessage]) -> Vec<String> { messages.iter().map(|m| m.content.clone()).collect() }
+
+    struct Device { store: Store, db: Arc<LocalDb>, fs: Firestore, auth: FirestoreAuth, name: String, running: Arc<Mutex<HashSet<String>>> }
+
+    impl Device {
+        fn new(fake: &Arc<Fake>, name: &str) -> Arc<Self> {
+            let store = Store::memory("u");
+            let db = store.db("u").unwrap();
+            Arc::new(Device { store, db, fs: Firestore::with_fake(fake.clone()), auth: auth(), name: name.into(), running: Arc::default() })
+        }
+
+        fn pass(&self) -> Pass<'_> {
+            let running = self.running.clone();
+            Pass { fs: &self.fs, auth: &self.auth, uid: "u", db: &self.db, device: self.name.clone(),
+                running: Box::new(move || running.lock().unwrap().clone()), emit: Box::new(|_, _| {}) }
+        }
+
+        async fn sync_push(&self) -> usize { push(&self.pass()).await.unwrap() }
+        async fn sync_pull(&self, initial: bool) -> bool { pull(&self.pass(), initial).await.unwrap() }
+
+        /// Saves `messages` as the whole history of chat `c`, as a finished turn does.
+        fn write(&self, messages: Vec<ChatMessage>) {
+            let mut tree = self.store.load_tree("u").unwrap();
+            if tree.find_conversation("c").is_none() {
+                tree.conversations.insert(0, Conversation::new("c", "Chat"));
+                tree = self.store.save_tree("u", &tree).unwrap();
+            }
+            let mut chat = self.store.load_conversation("u", "c").unwrap();
+            chat.messages = messages;
+            self.store.save_conversation("u", &chat, &tree).unwrap();
+        }
+
+        fn history(&self) -> Vec<String> {
+            self.store.load_conversation("u", "c").map(|c| contents(&c.messages)).unwrap_or_default()
+        }
+
+        fn outbox_error(&self) -> Option<Option<String>> {
+            self.db.read(|c| c.query_row("SELECT last_error FROM outbox WHERE key='conversation:c'", [], |r| r.get(0)).optional()).unwrap()
+        }
+
+        /// Ends the retry backoff, as time passing would.
+        fn due(&self) { self.db.write(|tx| sql(tx.execute("UPDATE outbox SET next_attempt_at=0", [])).map(|_| ())).unwrap() }
+
+        /// Leaves an edit unsent, as after a network error.
+        fn backoff(&self) { self.db.write(|tx| sql(tx.execute("UPDATE outbox SET next_attempt_at=?1", [i64::MAX])).map(|_| ())).unwrap() }
+
+        fn conflicts(&self) -> Vec<Vec<String>> {
+            let bodies: Vec<String> = self.db.read(|c| { let mut s = c.prepare("SELECT body FROM sync_conflicts ORDER BY id")?; let r = s.query_map([], |r| r.get(0))?; r.collect() }).unwrap();
+            bodies.iter().map(|b| {
+                let body: Value = serde_json::from_str(b).unwrap();
+                body["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
+            }).collect()
+        }
+
+        fn deferred(&self) -> i64 {
+            self.db.read(|c| c.query_row("SELECT count(*) FROM sync_state WHERE key LIKE 'defer:%'", [], |r| r.get(0))).unwrap()
+        }
+    }
+
+    /// The remote chat as a phone would read it: epoch, the first `message_count` messages, the lock.
+    fn remote(fake: &Fake) -> (i64, Vec<String>, bool) {
+        let meta = firestore::document_fields(&fake.document(META).expect("remote chat")).unwrap();
+        let count = meta["message_count"].as_i64().unwrap();
+        let messages = (0..count).map(|seq| {
+            let doc = fake.document(&format!("{META}/messages/m{seq:012}")).unwrap_or_else(|| panic!("m{seq} missing"));
+            firestore::document_fields(&doc).unwrap()["content"].as_str().unwrap().to_string()
+        }).collect();
+        (meta["epoch"].as_i64().unwrap(), messages, meta.contains_key("writing"))
+    }
+
+    async fn settle(devices: &[&Arc<Device>]) {
+        for _ in 0..4 {
+            for device in devices { device.due(); device.sync_push().await; }
+            for device in devices { device.sync_pull(false).await; }
+        }
+    }
+
+    /// Both devices synced on 450 messages; A then rewrites all of them (two batches), B appends one.
+    fn rewrite_and_append() -> (Arc<Fake>, Arc<Device>, Arc<Device>, Vec<String>, Vec<String>) {
+        let fake = Arc::new(Fake::default());
+        let (a, b) = (Device::new(&fake, "A"), Device::new(&fake, "B"));
+        let original = texts("o", 450);
+        a.write(original.clone());
+        run(async { assert_eq!(a.sync_push().await, 1); b.sync_pull(true).await; });
+        assert_eq!(b.history(), contents(&original));
+        let rewritten = texts("a", 450);
+        a.write(rewritten.clone());
+        let mut appended = original.clone();
+        appended.push(message("user", "b-append"));
+        b.write(appended.clone());
+        (fake, a, b, contents(&rewritten), contents(&appended))
+    }
+
+    /// Runs `action` inside A's second commit, i.e. between its first and its last batch.
+    fn at_second_commit(fake: &Fake, action: impl Fn() -> crate::firestore_fake::HookFuture + Send + 'static) {
+        let mut calls = 0;
+        fake.set_hook(Box::new(move |_, _| { calls += 1; if calls == 2 { action() } else { Box::pin(async { Ok(()) }) } }));
+    }
+
+    #[test]
+    fn an_append_pushed_during_a_multibatch_rewrite_never_mixes_histories() {
+        let (fake, a, b, rewritten, appended) = rewrite_and_append();
+        let other = b.clone();
+        at_second_commit(&fake, move || { let other = other.clone(); Box::pin(async move { other.sync_push().await; Ok(()) }) });
+        run(a.sync_push());
+        fake.clear_hook();
+        let b_waited = b.outbox_error();
+        run(settle(&[&a, &b]));
+        let (_, remote_history, locked) = remote(&fake);
+        assert!(remote_history == rewritten || remote_history == appended, "remote history mixes both versions");
+        assert!(!locked);
+        assert_eq!(a.history(), remote_history);
+        assert_eq!(b.history(), remote_history);
+        // A held the chat: B waited, then took A's rewrite and kept its own version aside.
+        assert_eq!(b_waited, Some(Some("conversation_locked".into())));
+        assert_eq!(remote_history, rewritten);
+        assert_eq!(b.conflicts(), [appended]);
+    }
+
+    #[test]
+    fn a_rewrite_based_on_a_stale_version_writes_no_message() {
+        let (fake, a, b, rewritten, appended) = rewrite_and_append();
+        run(b.sync_push());
+        run(a.sync_push());
+        let (_, remote_history, _) = remote(&fake);
+        assert_eq!(remote_history, appended, "A's first batch overwrote B's version");
+        run(settle(&[&a, &b]));
+        assert_eq!(a.history(), appended);
+        assert_eq!(a.conflicts(), [rewritten]);
+        assert_eq!(b.history(), appended);
+    }
+
+    #[test]
+    fn an_interrupted_rewrite_is_never_read_half_done_and_resumes() {
+        let (fake, a, _b, rewritten, _) = rewrite_and_append();
+        at_second_commit(&fake, || Box::pin(async { Err("network".to_string()) }));
+        run(a.sync_push());
+        fake.clear_hook();
+        assert_eq!(a.outbox_error(), Some(Some("network".into())));
+        let d = Device::new(&fake, "D");
+        run(d.sync_pull(true));
+        let original = contents(&texts("o", 450));
+        let seen = d.history();
+        assert!(seen.is_empty() || seen == original || seen == rewritten, "a new device read a half-written rewrite");
+        // A comes back, recognises its own lock and finishes; D then gets the whole rewrite.
+        a.due();
+        run(a.sync_push());
+        assert_eq!(a.outbox_error(), None);
+        let (epoch, remote_history, locked) = remote(&fake);
+        assert_eq!((epoch, locked), (1, false));
+        assert_eq!(remote_history, rewritten);
+        run(d.sync_pull(false));
+        assert_eq!(d.history(), rewritten);
+        assert_eq!(d.deferred(), 0);
+    }
+
+    #[test]
+    fn a_fresh_lock_makes_writers_wait_and_a_stale_one_is_taken_over() {
+        let (fake, a, b, rewritten, appended) = rewrite_and_append();
+        at_second_commit(&fake, || Box::pin(async { Err("network".to_string()) }));
+        run(a.sync_push());
+        fake.clear_hook();
+        run(b.sync_push());
+        assert_eq!(b.outbox_error(), Some(Some("conversation_locked".into())), "B wrote into A's unfinished rewrite");
+        // A never comes back: once the lock is older than the lease, B rewrites the chat on a new epoch.
+        let old = crate::data::now_millis() as i64 - LEASE_MS - 60_000;
+        fake.apply(vec![json!({"update":{"name":META,"fields":{"writing":{"mapValue":{"fields":{"at":{"integerValue":old.to_string()}}}}}},
+            "updateMask":{"fieldPaths":["writing.at"]}})]).unwrap();
+        b.due();
+        run(b.sync_push());
+        assert_eq!(b.outbox_error(), None);
+        let (epoch, remote_history, locked) = remote(&fake);
+        assert_eq!((epoch, locked), (2, false));
+        assert_eq!(remote_history, appended);
+        // A returns later: the remote wins and A's rewrite is kept aside.
+        run(settle(&[&a, &b]));
+        assert_eq!(a.history(), appended);
+        assert_eq!(a.conflicts(), [rewritten]);
+        assert_eq!(remote(&fake).1, appended);
+    }
+
+    #[test]
+    fn a_change_skipped_while_the_chat_runs_arrives_after_the_turn() {
+        let fake = Arc::new(Fake::default());
+        let (a, b) = (Device::new(&fake, "A"), Device::new(&fake, "B"));
+        let mut history = texts("o", 2);
+        a.write(history.clone());
+        run(async { a.sync_push().await; b.sync_pull(true).await; });
+        b.running.lock().unwrap().insert("c".into());
+        history.push(message("user", "a-append"));
+        a.write(history.clone());
+        run(a.sync_push());
+        run(b.sync_pull(false));
+        assert_eq!(b.history().len(), 2, "a running chat is not overwritten");
+        // The turn ends without writing anything: the next delta pull must still bring A's message.
+        b.running.lock().unwrap().clear();
+        run(b.sync_pull(false));
+        assert_eq!(b.history(), contents(&history), "the skipped change was lost");
+        assert_eq!(b.deferred(), 0);
+    }
+
+    #[test]
+    fn a_change_skipped_while_an_edit_is_unsent_is_merged_with_it() {
+        let fake = Arc::new(Fake::default());
+        let (a, b) = (Device::new(&fake, "A"), Device::new(&fake, "B"));
+        let base = texts("o", 2);
+        a.write(base.clone());
+        run(async { a.sync_push().await; b.sync_pull(true).await; });
+        let mut mine = base.clone();
+        mine.push(message("user", "b-append"));
+        b.write(mine);
+        b.backoff();
+        let mut theirs = base.clone();
+        theirs.push(message("user", "a-append"));
+        a.write(theirs);
+        run(a.sync_push());
+        run(b.sync_pull(false));
+        assert_eq!(b.history().last().map(String::as_str), Some("b-append"), "an unsent edit is not overwritten");
+        run(settle(&[&a, &b]));
+        let expected = ["o0", "o1", "a-append", "b-append"].map(String::from).to_vec();
+        assert_eq!(b.history(), expected);
+        assert_eq!(a.history(), expected);
+        assert_eq!(remote(&fake).1, expected);
+        assert_eq!(b.deferred(), 0);
     }
 }

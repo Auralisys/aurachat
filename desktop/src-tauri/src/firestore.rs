@@ -39,6 +39,8 @@ pub struct Firestore {
     http: reqwest::Client,
     token: Mutex<Option<TokenCache>>,
     isolation: Mutex<Option<(String, bool, i64)>>,
+    #[cfg(test)]
+    fake: Option<std::sync::Arc<crate::firestore_fake::Fake>>,
 }
 
 struct TokenCache {
@@ -146,8 +148,14 @@ impl Firestore {
             http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().expect("HTTP client"),
             token: Mutex::new(None),
             isolation: Mutex::new(None),
+            #[cfg(test)]
+            fake: None,
         }
     }
+
+    /// A client whose documents, queries and commits go to an in-memory database shared by tests.
+    #[cfg(test)]
+    pub(crate) fn with_fake(fake: std::sync::Arc<crate::firestore_fake::Fake>) -> Self { Self { fake: Some(fake), ..Self::new() } }
 
     fn cached_id(&self) -> Option<String> {
         if let Some(t) = self.token.lock().unwrap().as_ref() {
@@ -301,6 +309,8 @@ impl Firestore {
     }
 
     pub(crate) async fn get_document_fields(&self,auth:&FirestoreAuth,path:&str,fields:&[&str]) -> Result<Option<Value>,String> {
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return Ok(fake.get(&document_name(auth,path),fields));}
         let token = self.id_token(auth).await?;
         let request = self.http.get(doc_url(&auth.project_id,path)).bearer_auth(token)
             .query(&fields.iter().map(|field|("mask.fieldPaths",*field)).collect::<Vec<_>>());
@@ -326,10 +336,14 @@ impl Firestore {
     }
 
     pub(crate) async fn list_messages(&self,auth:&FirestoreAuth,path:&str) -> Result<Vec<Value>,String> {
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return Ok(fake.list(&format!("{}/messages",document_name(auth,path))));}
         self.list_documents(auth,&format!("{}/messages",doc_url(&auth.project_id,path)),&[]).await
     }
 
     pub(crate) async fn list_parts(&self,auth:&FirestoreAuth,path:&str,index:usize) -> Result<Vec<Value>,String> {
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return Ok(fake.list(&format!("{}/parts",document_name(auth,&message_path(path,index)))));}
         self.list_documents(auth,&format!("{}/parts",doc_url(&auth.project_id,&message_path(path,index))),&[]).await
     }
 
@@ -364,6 +378,8 @@ impl Firestore {
     /// Runs a structured query under `parent` (a document path, or "" for the database root)
     /// and returns the matching documents.
     pub(crate) async fn run_query(&self,auth:&FirestoreAuth,parent:&str,query:Value) -> Result<Vec<Value>,String> {
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return fake.query(&document_name(auth,parent),&query);}
         let token=self.id_token(auth).await?;
         let url=format!("{}:runQuery",doc_url(&auth.project_id,parent).trim_end_matches('/'));
         let response=self.http.post(url).bearer_auth(token).json(&json!({"structuredQuery":query})).send().await.map_err(|e|e.to_string())?;
@@ -392,6 +408,8 @@ impl Firestore {
         if writes.len()>450 {return Err("history_operation_too_large".into());}
         let body=json!({"writes":writes});
         if serde_json::to_vec(&body).map_err(|e|e.to_string())?.len()>9*1024*1024{return Err("history_operation_too_large".into());}
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return fake.commit(body["writes"].as_array().cloned().unwrap_or_default()).await;}
         let token=self.id_token(auth).await?;
         let response=self.http.post(format!("{}:commit",doc_url(&auth.project_id,"" ).trim_end_matches('/')))
             .bearer_auth(token).json(&body).send().await.map_err(|e|e.to_string())?;

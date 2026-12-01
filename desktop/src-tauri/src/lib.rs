@@ -2,6 +2,8 @@ mod config;
 mod folder_access;
 mod data;
 mod firestore;
+#[cfg(test)]
+mod firestore_fake;
 mod llm;
 mod window_state;
 mod mcp;
