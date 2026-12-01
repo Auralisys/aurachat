@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, process::{Command, Stdio}};
 use tauri::{Emitter, Manager};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode { #[default] Ask, Auto, Full }
 
@@ -40,41 +40,90 @@ impl ReferenceAccess {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Saved modes of each signed-in account, keyed by scope: `project:{id}`, `chats` or `agent:{id}`.
+/// The source is the `permissions` table of the account's `aurachat.db`; this is its in-memory copy.
+#[derive(Default)]
 pub struct Permissions(BTreeMap<String, BTreeMap<String, Mode>>);
 impl Permissions {
-    pub fn load(dir: &Path) -> Result<Self, String> {
+    /// The pre-v3 `action-permissions.json`, read once per account for the migration and kept for rollback.
+    pub fn legacy(dir: &Path) -> Result<BTreeMap<String, BTreeMap<String, Mode>>, String> {
         match std::fs::read(dir.join("action-permissions.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
             Err(e) => Err(e.to_string()),
         }
     }
-    pub fn get(&self, uid: &str, project: &str) -> Mode {
-        match self.0.get(uid).and_then(|p|p.get(project)).copied().unwrap_or_default() {
-            Mode::Full if project == CHAT_KEY => Mode::Auto,
+    pub fn scope(project: &str) -> String {
+        if project == CHAT_KEY { "chats".into() } else { format!("project:{project}") }
+    }
+    pub fn agent_scope(agent: &str) -> String { format!("agent:{agent}") }
+    /// Loads the account's modes, importing the legacy file the first time the database is opened.
+    pub fn load_account(&mut self, uid: &str, db: &crate::localdb::LocalDb, config_dir: &Path) -> Result<(), String> {
+        if db.meta("permissions_imported")?.is_none() {
+            let legacy = Self::legacy(config_dir)?.remove(uid).unwrap_or_default();
+            db.write(|tx| {
+                for (project, mode) in legacy {
+                    let mode = if project == CHAT_KEY && mode == Mode::Full { Mode::Auto } else { mode };
+                    tx.execute("INSERT OR IGNORE INTO permissions(scope,mode,updated_at) VALUES(?1,?2,?3)",
+                        rusqlite::params![Self::scope(&project), mode_name(mode), crate::data::now_millis() as i64]).map_err(|e| e.to_string())?;
+                }
+                tx.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('permissions_imported','1')", []).map_err(|e| e.to_string())?;
+                Ok(())
+            })?;
+        }
+        let rows: Vec<(String, String)> = db.read(|c| {
+            let mut statement = c.prepare("SELECT scope, mode FROM permissions")?;
+            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })?;
+        self.0.insert(uid.into(), rows.into_iter().filter_map(|(scope, mode)| Some((scope, serde_json::from_value(serde_json::json!(mode)).ok()?))).collect());
+        Ok(())
+    }
+    pub fn loaded(&self, uid: &str) -> bool { self.0.contains_key(uid) }
+    pub fn forget(&mut self, uid: &str) { self.0.remove(uid); }
+    pub fn get(&self, uid: &str, project: &str) -> Mode { self.get_scope(uid, &Self::scope(project)) }
+    pub fn get_scope(&self, uid: &str, scope: &str) -> Mode {
+        match self.0.get(uid).and_then(|p|p.get(scope)).copied().unwrap_or_default() {
+            Mode::Full if scope == "chats" => Mode::Auto,
             mode => mode,
         }
     }
-    pub fn set(&mut self, dir: &Path, uid: &str, project: &str, mode: Mode) -> Result<(), String> {
-        if project == CHAT_KEY && mode == Mode::Full { return Err("full_access_requires_project".into()); }
-        let mut next = Self(self.0.clone());
-        next.0.entry(uid.into()).or_default().insert(project.into(), mode);
-        let temporary = dir.join("action-permissions.tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(&next).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-        std::fs::rename(temporary, dir.join("action-permissions.json")).map_err(|e|e.to_string())?;
-        *self = next; Ok(())
+    pub fn set(&mut self, db: &crate::localdb::LocalDb, uid: &str, project: &str, mode: Mode) -> Result<(), String> {
+        self.set_scope(db, uid, &Self::scope(project), mode)
+    }
+    /// Only the user changes a mode; agents' messages never reach this path.
+    pub fn set_scope(&mut self, db: &crate::localdb::LocalDb, uid: &str, scope: &str, mode: Mode) -> Result<(), String> {
+        if scope == "chats" && mode == Mode::Full { return Err("full_access_requires_project".into()); }
+        db.write(|tx| tx.execute("INSERT INTO permissions(scope,mode,updated_at) VALUES(?1,?2,?3) ON CONFLICT(scope) DO UPDATE SET mode=excluded.mode, updated_at=excluded.updated_at",
+            rusqlite::params![scope, mode_name(mode), crate::data::now_millis() as i64]).map(|_| ()).map_err(|e| e.to_string()))?;
+        self.0.entry(uid.into()).or_default().insert(scope.into(), mode);
+        Ok(())
+    }
+    pub fn remove_scope(&mut self, db: &crate::localdb::LocalDb, uid: &str, scope: &str) -> Result<(), String> {
+        db.write(|tx| tx.execute("DELETE FROM permissions WHERE scope=?1", [scope]).map(|_| ()).map_err(|e| e.to_string()))?;
+        if let Some(modes) = self.0.get_mut(uid) { modes.remove(scope); }
+        Ok(())
     }
 }
 
+fn mode_name(mode: Mode) -> &'static str { match mode { Mode::Ask => "ask", Mode::Auto => "auto", Mode::Full => "full" } }
+
 #[derive(Clone)]
-pub struct Execution { pub app: tauri::AppHandle, pub owner: String, pub project: String, pub conversation: String, pub turn_id:String, pub intent:String, pub agent_id:Option<String>, pub cancellation:Option<std::sync::Arc<crate::agent_runs::Cancellation>> }
+pub struct Execution { pub app: tauri::AppHandle, pub owner: String, pub project: String, pub conversation: String, pub turn_id:String, pub intent:String, pub agent_id:Option<String>, pub cancellation:Option<std::sync::Arc<crate::agent_runs::Cancellation>>,
+    /// Super agent working in this chat: the stricter of its own `agent:{id}` mode and the chat's scope
+    /// applies, never the boss's: the hierarchy does not transfer permissions.
+    pub super_agent:Option<String> }
 impl Execution {
     pub fn mode(&self) -> Result<Mode, String> {
         let state = self.app.state::<crate::AppState>();
         if state.firestore.uid().as_deref() != Some(&self.owner) { return Err("session_changed".into()); }
         if self.cancellation.as_ref().is_some_and(|c|c.is_cancelled()) {return Err("agent_cancelled".into());}
         if self.agent_id.as_ref().is_some_and(|id|self.app.state::<crate::agent_runs::AgentRuns>().cancelled(id)) { return Err("agent_cancelled".into()); }
+        if let Some(agent) = &self.super_agent {
+            crate::super_agents::ensure_running(&self.app, &self.owner, agent)?;
+            let permissions = state.permissions.lock().unwrap();
+            return Ok(permissions.get_scope(&self.owner, &Permissions::agent_scope(agent)).min(permissions.get(&self.owner, &self.project)));
+        }
         let mode = state.permissions.lock().unwrap().get(&self.owner, &self.project); Ok(mode)
     }
     pub fn approve(&self, action:serde_json::Value, routine:bool)->Result<(),String> {
@@ -195,18 +244,25 @@ fn routine_command(program: &str, args: &[String]) -> bool {
     }
     #[test] fn modes_persist_locally_and_review_fails_closed() {
         let dir = std::env::temp_dir().join(format!("aurachat-permissions-{}",crate::data::now_millis()));std::fs::create_dir(&dir).unwrap();
-        let mut permissions = Permissions::load(&dir).unwrap();assert_eq!(permissions.get("u","p"),Mode::Ask);
-        permissions.set(&dir,"u","p",Mode::Auto).unwrap();let saved=Permissions::load(&dir).unwrap();
-        assert_eq!(saved.get("u","p"),Mode::Auto);assert_eq!(saved.get("other","p"),Mode::Ask);assert_eq!(saved.get("u","other"),Mode::Ask);
+        std::fs::write(dir.join("action-permissions.json"),r#"{"u":{"__chats__":"full","p":"auto"},"other":{"p":"full"}}"#).unwrap();
+        let db = crate::localdb::LocalDb::memory().unwrap();
+        let mut permissions = Permissions::default();assert_eq!(permissions.get("u","p"),Mode::Ask);
+        permissions.load_account("u",&db,&dir).unwrap();
+        assert_eq!(permissions.get("u","p"),Mode::Auto);assert_eq!(permissions.get("u",CHAT_KEY),Mode::Auto);assert_eq!(permissions.get("other","p"),Mode::Ask);
+        // The import runs once: later edits of the legacy file are ignored, and the file stays for rollback.
+        std::fs::write(dir.join("action-permissions.json"),r#"{"u":{"p":"full"}}"#).unwrap();
+        permissions.set(&db,"u","q",Mode::Full).unwrap();
+        let mut reloaded = Permissions::default();reloaded.load_account("u",&db,&dir).unwrap();
+        assert_eq!(reloaded.get("u","p"),Mode::Auto);assert_eq!(reloaded.get("u","q"),Mode::Full);assert_eq!(reloaded.get("u","other"),Mode::Ask);
         assert!(requires_approval(Mode::Ask,true));assert!(!requires_approval(Mode::Auto,true));assert!(requires_approval(Mode::Auto,false));assert!(!requires_approval(Mode::Full,false));
-        assert_eq!(permissions.get("u",CHAT_KEY),Mode::Ask);
-        assert!(permissions.set(&dir,"u",CHAT_KEY,Mode::Full).is_err());
-        permissions.set(&dir,"u",CHAT_KEY,Mode::Auto).unwrap();assert_eq!(Permissions::load(&dir).unwrap().get("u",CHAT_KEY),Mode::Auto);
-        std::fs::write(dir.join("action-permissions.json"),r#"{"u":{"__chats__":"full"}}"#).unwrap();assert_eq!(Permissions::load(&dir).unwrap().get("u",CHAT_KEY),Mode::Auto);
+        assert!(permissions.set(&db,"u",CHAT_KEY,Mode::Full).is_err());
+        permissions.set_scope(&db,"u",&Permissions::agent_scope("a"),Mode::Full).unwrap();
+        assert_eq!(permissions.get_scope("u","agent:a"),Mode::Full);
+        permissions.remove_scope(&db,"u","agent:a").unwrap();assert_eq!(permissions.get_scope("u","agent:a"),Mode::Ask);
         assert!(routine_command("git", &["status".into(),"--short".into()]));
         for args in [vec!["push".into()],vec!["-c".into(),"core.fsmonitor=evil".into(),"status".into()],vec!["commit".into()]] {assert!(!routine_command("git",&args));}
         assert!(!routine_command("powershell", &["git status".into()]));
-        std::fs::write(dir.join("action-permissions.json"),"invalid").unwrap();assert!(Permissions::load(&dir).is_err());
+        std::fs::write(dir.join("action-permissions.json"),"invalid").unwrap();assert!(Permissions::legacy(&dir).is_err());
         std::fs::remove_file(dir.join("action-permissions.json")).unwrap();std::fs::remove_dir(dir).unwrap();
     }
 }

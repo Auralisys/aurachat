@@ -34,6 +34,10 @@ mcp-http = { package = "reqwest", version = "0.13", default-features = false, fe
 tokio = { version = "1", features = ["process", "time", "sync", "net", "io-util"] }
 async-trait = "0.1"
 portable-pty = "0.9"
+# Local source of truth (aurachat.db) and read-only external session registry (registro.db); bundled SQLite includes FTS5.
+rusqlite = { version = "0.37", features = ["bundled"] }
+# Incremental watching of Codex/Claude/Copilot session folders for the registry.
+notify = "8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

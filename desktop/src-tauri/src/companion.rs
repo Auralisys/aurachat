@@ -74,13 +74,10 @@ const PUSH_WATCH_MS: u64 = 30 * 60_000;
 const HOT_MS: u64 = 10 * 60_000;
 const POLL_HOT_SECS: u64 = 2;
 const POLL_COLD_SECS: u64 = 8;
-// The chat index is republished only when it changes, or after this interval.
-const TREE_REFRESH_MS: u64 = 10 * 60_000;
 // A computer viewing a remote running chat re-signals interest at this cadence.
 const VIEWER_WATCH_MS: u64 = 4 * 60_000;
 
 static HOT_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static PUBLISHED_TREE: Mutex<Option<(String, u64)>> = Mutex::new(None);
 
 fn mark_hot(now: u64) { HOT_UNTIL.fetch_max(now + HOT_MS, std::sync::atomic::Ordering::Relaxed); }
 fn is_hot(now: u64) -> bool { HOT_UNTIL.load(std::sync::atomic::Ordering::Relaxed) > now }
@@ -736,7 +733,7 @@ async fn heartbeat_once(app:&tauri::AppHandle)->Result<(),String>{
     let state=app.state::<AppState>();
     let user=crate::load_user_cached(&state,&auth,&uid).await?;
     let models:Vec<Value>=user.models.iter().map(|(id,m)|json!({"id":id,"name":m.model})).collect();
-    if !state.data_loaded.load(std::sync::atomic::Ordering::SeqCst){crate::get_data(app.state::<AppState>()).await?;}
+    if !state.data_loaded.load(std::sync::atomic::Ordering::SeqCst){crate::get_data(app.clone(),app.state::<AppState>()).await?;}
     let project_ids:Vec<String>=state.data.lock().unwrap().projects.iter().map(|p|p.id.clone()).collect();
     let project_permissions:serde_json::Map<String,Value>={
         let permissions=state.permissions.lock().unwrap();
@@ -761,15 +758,6 @@ async fn heartbeat_once(app:&tauri::AppHandle)->Result<(),String>{
     let speech=state.speech.status();
     state.firestore.relay_upsert(&auth,&format!("users/{uid}/devices/{id}"),
         &json!({"name":name,"platform":std::env::consts::OS,"identity_version":2,"last_seen":data::now_millis(),"protocol":RELAY_PROTOCOL,"remote_enabled":isolated,"models":models,"active_model":user.active_model,"speech":{"ready":speech.ready,"busy":speech.busy,"loading":speech.loading},"project_permissions":project_permissions,"project_skills":skills,"global_skills":global_skills})).await?;
-    let tree=json!({"tree":state.data.lock().unwrap().storage_tree()?});
-    let digest=format!("{uid}/{:x}",Sha256::digest(tree.to_string().as_bytes()));
-    let now=data::now_millis();
-    let unchanged=PUBLISHED_TREE.lock().unwrap().as_ref()
-        .is_some_and(|(published,at)|*published==digest && now.saturating_sub(*at)<TREE_REFRESH_MS);
-    if !unchanged {
-        state.firestore.relay_upsert(&auth,&format!("users/{uid}/companion/state"),&tree).await?;
-        *PUBLISHED_TREE.lock().unwrap()=Some((digest,now));
-    }
     let outbox=state.config_dir.join("notification-outbox").join(&uid);
     if let Ok(entries)=std::fs::read_dir(outbox) {
         for entry in entries.flatten().filter(|e|e.path().extension().is_some_and(|ext|ext=="json")).take(10) {
@@ -931,10 +919,8 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
             let _save=state.history_save_lock.lock().await;
             if state.running_chats.lock().unwrap().contains(id) {return Err("chat_in_progress".into());}
             let local=state.data.lock().unwrap().clone();
-            let mut tree=state.firestore.refresh_tree_preserving_history(uid,auth,&local).await?;
-            change_chat(&mut tree,id,request)?;
-            state.firestore.save_tree(uid,auth,&tree).await?;
-            *state.data.lock().unwrap()=state.firestore.cached_tree(uid).unwrap_or(tree);
+            let tree=state.store.edit_tree(uid,|tree|change_chat(tree,id,request))?;
+            *state.data.lock().unwrap()=state.store.refreshed(uid,&local).unwrap_or(tree);
             let _=app.emit("companion-updated",json!({"conversation_id":id}));
             return Ok(Value::Null);
         },
@@ -980,22 +966,26 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
         let _save=state.history_save_lock.lock().await;
         if state.running_chats.lock().unwrap().contains(id){return Err("chat_in_progress".into());}
         let local=state.data.lock().unwrap().clone();
-        let mut tree=state.firestore.refresh_tree_preserving_history(uid,auth,&local).await?;
-        if tree.find_conversation(id).is_none(){
+        if state.store.load_tree(uid)?.find_conversation(id).is_none(){
             if request["new_conversation"]!=true{return Err("conversation_not_found".into());}
-            let now=data::now_millis();
             let model=request["model"].as_str().map(str::to_string);
             if let Some(model)=&model {if !crate::load_user_cached(&state,auth,uid).await?.models.contains_key(model){return Err("model_not_found".into());}}
-            let conversation=Conversation{id:id.into(),title:crate::truncate_title(content),title_state:None,model,linked_from:None,messages:vec![],created_at:now,updated_at:now,context_tokens:0,messages_loaded:true,revision:None,usage:Default::default()};
-            if let Some(project)=request["project_id"].as_str().filter(|p|!p.is_empty()) {
-                tree.projects.iter_mut().find(|p|p.id==project).ok_or("project_not_found")?.conversations.push(conversation);
-            }else{tree.conversations.push(conversation);}
-            state.firestore.save_tree(uid,auth,&tree).await?;
-        } else {
-            // A different PC may have added messages since this gateway last loaded the chat.
-            state.firestore.load_conversation(uid,auth,id).await?;
+            let mut conversation=Conversation::new(id,&crate::truncate_title(content));
+            conversation.model=model;
+            let project=request["project_id"].as_str().filter(|p|!p.is_empty()).map(str::to_string);
+            state.store.edit_tree(uid,|tree|{
+                match &project {
+                    Some(project)=>tree.projects.iter_mut().find(|p|&p.id==project).ok_or("project_not_found")?.conversations.push(conversation),
+                    None=>tree.conversations.push(conversation),
+                }
+                Ok(())
+            })?;
         }
-        *state.data.lock().unwrap()=state.firestore.cached_tree(uid).unwrap_or(tree);
+        // The phone's message may follow messages synced from another PC: always use the stored history.
+        let conversation=state.store.load_conversation(uid,id)?;
+        let mut tree=state.store.refreshed(uid,&local)?;
+        if let Some(cached)=tree.find_conversation_mut(id) {*cached=conversation;}
+        *state.data.lock().unwrap()=tree;
         state.data_loaded.store(true,std::sync::atomic::Ordering::SeqCst);
     }
     let (user_message,keep_count)={

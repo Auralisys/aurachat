@@ -45,7 +45,6 @@ const state = {
   preparing: false,
   loadingConversation: false,
   conversationLoadFailed: false,
-  preloaded: new Map(),
   conversationLoadEpoch: 0,
   changingModel: false,
   navigation: [],
@@ -878,8 +877,8 @@ async function openConversation(id, refresh = true, section = null) {
     group = group.parentElement.closest('.chat-children');
   }
   if (scope === 'projects' && found?.project) revealProject(found.project.id);
-  const freshPreload = state.preloaded.get(id) != null && Date.now() - state.preloaded.get(id) < 60000;
-  const needsLoad=found && !run?.pending && (run?.awaitingHistory || found.conversation.messages_loaded===false || (refresh && found.conversation.revision != null && !freshPreload));
+  // `get_conversation` reads `aurachat.db` only: reopening re-reads it locally, never Firestore.
+  const needsLoad=found && !run?.pending && (run?.awaitingHistory || found.conversation.messages_loaded===false || (refresh && found.conversation.revision != null));
   state.loadingConversation=!!needsLoad;
   restoreConversationHistory(id,found?.conversation);
   restoreChatDraft(id);
@@ -912,42 +911,6 @@ async function openConversation(id, refresh = true, section = null) {
     }
   }
   if (epoch === state.conversationLoadEpoch && !state.pendingConversations.has(id)) refreshRemoteTurn();
-}
-
-function preloadRecentConversations(excludeId) {
-  const byProject = new Map();
-  const standalone = [];
-  for (const conv of allConversations().slice().sort((a, b) => b.updated_at - a.updated_at)) {
-    if (conv.id === excludeId) continue;
-    const project = state.data.projects.find(p => p.conversations.some(c => c.id === conv.id));
-    if (project) {
-      const list = byProject.get(project.id) || [];
-      if (list.length < 5) { list.push(conv.id); byProject.set(project.id, list); }
-    } else if (standalone.length < 5) {
-      standalone.push(conv.id);
-    }
-  }
-  const ids = [];
-  const seen = new Set([excludeId]);
-  for (const list of byProject.values()) for (const id of list) if (!seen.has(id)) { seen.add(id); ids.push(id); }
-  for (const id of standalone) if (!seen.has(id)) { seen.add(id); ids.push(id); }
-  (async () => {
-    for (const id of ids) {
-      try { await preloadConversation(id); } catch (_) { /* background preload failure is non-fatal */ }
-    }
-  })();
-}
-
-async function preloadConversation(id) {
-  const found = findConversation(id);
-  if (!found || found.conversation.messages_loaded === true) return;
-  const conversation = await invoke('get_conversation', { conversation_id: id });
-  const target = findConversation(id);
-  if (!target) return;
-  Object.assign(target.conversation, conversation);
-  const baseline = state.persistedData && conversationInData(state.persistedData, id);
-  if (baseline) Object.assign(baseline, structuredClone(conversation));
-  state.preloaded.set(id, Date.now());
 }
 
 function rememberNavigation(id) {
@@ -2410,6 +2373,7 @@ async function init() {
     windowSaveTimer = setTimeout(saveWindowState, 1000);
   });
   await setupChatProgress();
+  await setupSync();
   await setupPermissions();
   await setupQuestions();
   setupShell();
@@ -2498,6 +2462,7 @@ async function init() {
     } finally { button.disabled = false; }
   });
   $('#retry-session').addEventListener('click', restoreSession);
+  $('#migrate-history').addEventListener('click', migrateHistory);
   await restoreSession();
 }
 
@@ -2544,12 +2509,14 @@ async function restoreSession() {
     if (errText(e) === 'session_expired' || errText(e) === 'login_required' || errText(e).startsWith('auth signIn 400:')) {
       showLogin(e);
     } else {
+      const migration = errText(e) === 'history_migration_required';
       showView('onboarding');
       $('#login-form').hidden = true;
       $('#onboarding-form-slot').hidden = true;
       $('#restore-error').hidden = false;
-      welcomeHeading('auth.restore_failed', 'auth.retry_note');
-      $('#restore-error-text').textContent = localizeError(e);
+      $('#migrate-history').hidden = !migration;
+      welcomeHeading(migration ? 'history.migration_title' : 'auth.restore_failed', migration ? 'history.migration_note' : 'auth.retry_note');
+      $('#restore-error-text').textContent = migration ? t('history.migration_detail') : localizeError(e);
     }
   } finally {
     if (!windowExpanded) {
@@ -2575,7 +2542,64 @@ async function enterChat() {
     openConversation(all[0].id);
   }
   showView('chat');
-  preloadRecentConversations(state.activeConversationId);
+}
+
+// ===== Sincronizzazione v3 =====
+let dataChangedTimer = null;
+async function applyRemoteChanges(changedId) {
+  if (state.preparing || [...state.runs.values()].some(run => run.pending && !run.external)) return;
+  const owner = state.config.firebase_email;
+  await dataSave;
+  const data = await invoke('get_data');
+  if (owner !== state.config.firebase_email) return;
+  applyChatData(data);
+  const activeId = state.activeConversationId;
+  if (activeId && !findConversation(activeId)) clearChat();
+  else if (activeId && (!changedId || changedId === activeId) && !state.runs.get(activeId)?.pending) {
+    const conversation = await invoke('get_conversation', {conversation_id: activeId});
+    const target = findConversation(activeId);
+    if (target && state.activeConversationId === activeId) {
+      Object.assign(target.conversation, conversation);
+      const baseline = state.persistedData && conversationInData(state.persistedData, activeId);
+      if (baseline) Object.assign(baseline, structuredClone(conversation));
+      restoreConversationHistory(activeId, conversation);renderMessages();updateContextInfo();
+    }
+  }
+  renderSidebar();updateComposerControls();
+}
+
+async function setupSync() {
+  await appWindow.listen('data-changed', ({payload}) => {
+    clearTimeout(dataChangedTimer);
+    dataChangedTimer = setTimeout(() => applyRemoteChanges(payload?.conversation_id).catch(error => showError(localizeError(error))), 150);
+  });
+  await appWindow.listen('sync-conflict', ({payload}) => {
+    if (payload?.conversation_id === state.activeConversationId) composerStatus(t(payload.deleted ? 'history.conflict_deleted' : 'history.conflict_merged'));
+  });
+  await appWindow.listen('sync-status', ({payload}) => {
+    document.body.dataset.sync = payload?.error ? 'error' : 'ok';
+    $('#account-button').title = payload?.error ? `${state.config.firebase_email} ? ${t('history.sync_error')}` : state.config.firebase_email;
+  });
+  await appWindow.listen('sync-progress', ({payload}) => {
+    const label = $('#boot-splash span');
+    if (label && payload?.total) label.textContent = t('history.downloading').replace('{done}', payload.done).replace('{total}', payload.total);
+  });
+  await appWindow.listen('history-migration-required', () => showError(t('errors.history_migration_required')));
+  const wake = () => { if (state.config.firebase_auth_set && document.visibilityState === 'visible') invoke('sync_now').catch(() => {}); };
+  window.addEventListener('focus', wake);
+  document.addEventListener('visibilitychange', wake);
+}
+
+async function migrateHistory() {
+  const button = $('#migrate-history');
+  button.disabled = true;
+  $('#restore-error-text').textContent = t('history.migrating');
+  try {
+    await invoke('migrate_history_v3');
+    await restoreSession();
+  } catch (e) {
+    $('#restore-error-text').textContent = localizeError(e);
+  } finally { button.disabled = false; }
 }
 
 init().catch(e => { showView('onboarding'); console.error('UI initialization failed'); }).finally(() => { $('#boot-splash').hidden = true; });
