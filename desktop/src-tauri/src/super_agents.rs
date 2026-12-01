@@ -1,16 +1,38 @@
 //! Super agents: persistent local agents with identity, versioned profile, memory, org chart and
 //! inter-agent messages. Every UI command and model tool goes through the services of this module,
 //! which validate identity, relations, mandates and permissions before writing `aurachat.db`.
+//! The services live in the `super_agents/` submodules; Tauri commands are in `commands`, model
+//! tools in `tools`, turn hooks in `runtime` and the timer scheduler in `timers`.
 use rusqlite::OptionalExtension;
 use tauri::Manager;
+
+mod validate;
+mod org;
+mod agents;
+mod profile;
+mod memory;
+mod mandates;
+mod messages;
+mod packages;
+pub mod runtime;
+pub mod tools;
+pub mod timers;
+pub mod commands;
+#[cfg(test)]
+mod tests;
+
+pub use runtime::post_to_direct_chat;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS agents(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   avatar_text TEXT NOT NULL DEFAULT '', avatar_color TEXT NOT NULL DEFAULT '#8B5CF6',
+  intro TEXT NOT NULL DEFAULT '',
   model TEXT, reports_to TEXT, report_cadence TEXT NOT NULL DEFAULT 'on_task',
   active_profile_version_id TEXT, budget TEXT NOT NULL DEFAULT '{}',
-  state TEXT NOT NULL DEFAULT 'active', position INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'active', activity TEXT NOT NULL DEFAULT '{"kind":"idle"}',
+  position INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0,
+  direct_chat_id TEXT, training_chat_id TEXT,
   last_used_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   deleted_at INTEGER, remote_update_time TEXT);
 CREATE INDEX IF NOT EXISTS agents_boss ON agents(reports_to);
@@ -18,6 +40,7 @@ CREATE TABLE IF NOT EXISTS agent_profile_versions(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
   rules TEXT NOT NULL DEFAULT '[]', compiled TEXT NOT NULL DEFAULT '', author TEXT NOT NULL,
   source_refs TEXT NOT NULL DEFAULT '[]', mandate_id TEXT, diff TEXT NOT NULL DEFAULT '[]',
+  base_version INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, applied_at INTEGER, UNIQUE(agent_id, version));
 CREATE TABLE IF NOT EXISTS agent_examples(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, prompt TEXT NOT NULL, expected TEXT NOT NULL,
@@ -38,7 +61,9 @@ CREATE INDEX IF NOT EXISTS agent_messages_to ON agent_messages(to_agent, read_at
 CREATE TABLE IF NOT EXISTS agent_tasks(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, from_agent TEXT, title TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'queued', project_id TEXT, conversation_id TEXT, note TEXT,
+  message_id TEXT, kind TEXT NOT NULL DEFAULT 'message',
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_tasks_agent ON agent_tasks(agent_id, state, created_at);
 CREATE TABLE IF NOT EXISTS agent_timers(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, kind TEXT NOT NULL, spec TEXT NOT NULL,
   next_run_at INTEGER NOT NULL, payload TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL);
@@ -57,6 +82,10 @@ CREATE TABLE IF NOT EXISTS agent_usage(
   agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
   PRIMARY KEY(agent_id, day));
 CREATE TABLE IF NOT EXISTS agent_idempotency(key TEXT PRIMARY KEY, result TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_packages(
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, changes TEXT NOT NULL DEFAULT '[]',
+  state TEXT NOT NULL DEFAULT 'proposed', errors TEXT NOT NULL DEFAULT '[]', request_ref TEXT,
+  author TEXT NOT NULL DEFAULT 'aurachat', created_at INTEGER NOT NULL, decided_at INTEGER);
 CREATE TABLE IF NOT EXISTS grill_nodes(
   id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, parent_id TEXT, question TEXT NOT NULL, title TEXT,
   recommended TEXT, why TEXT, answer TEXT, state TEXT NOT NULL DEFAULT 'open', round INTEGER NOT NULL DEFAULT 1,
@@ -64,11 +93,55 @@ CREATE TABLE IF NOT EXISTS grill_nodes(
 CREATE INDEX IF NOT EXISTS grill_nodes_chat ON grill_nodes(chat_id, round);
 "#;
 
-/// Fails when the agent cannot act: deleted, unknown, paused or stopped. Checked by the backend
-/// before every privileged action, whatever the model was told.
-pub fn ensure_running(app: &tauri::AppHandle, owner: &str, agent: &str) -> Result<(), String> {
-    let state = app.state::<crate::AppState>();
-    let db = state.store.db(owner)?;
+/// Deepest level of the org chart: an agent directly under the user has depth 1.
+pub const MAX_DEPTH: usize = 4;
+/// Delivered hops of one chain of inter-agent messages; the next one becomes a question to the user.
+pub const MAX_HOPS: i64 = 3;
+
+/// Store and account every service works on; tests use `Store::memory`.
+pub(crate) struct Ctx<'a> { pub store: &'a crate::store::Store, pub uid: &'a str }
+
+impl<'a> Ctx<'a> {
+    pub fn new(store: &'a crate::store::Store, uid: &'a str) -> Self { Self { store, uid } }
+    pub fn db(&self) -> Result<std::sync::Arc<crate::localdb::LocalDb>, String> { self.store.db(self.uid) }
+}
+
+/// Who asks for a write: the user through the UI, or a model turn (a Super agent, or AuraChat itself in
+/// the team chat). Only `User` decides; a model write needs an applied proposal or a valid mandate.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Actor { User, Model { agent: Option<String>, conversation: String } }
+
+impl Actor {
+    pub fn label(&self) -> String {
+        match self { Actor::User => "user".into(), Actor::Model { agent: Some(id), .. } => format!("agent:{id}"), Actor::Model { agent: None, .. } => "aurachat".into() }
+    }
+    pub fn agent(&self) -> Option<&str> { match self { Actor::Model { agent: Some(id), .. } => Some(id), _ => None } }
+}
+
+pub(crate) fn now() -> i64 { crate::data::now_millis() as i64 }
+
+/// Opaque random id shaped like a v4 UUID, with a short prefix (`a_` for agents).
+pub(crate) fn new_id(prefix: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::hash::{BuildHasher, Hasher};
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut seed = std::collections::hash_map::RandomState::new().build_hasher();
+    seed.write_u64(COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let digest = Sha256::new().chain_update(nanos.to_le_bytes()).chain_update(seed.finish().to_le_bytes())
+        .chain_update(std::process::id().to_le_bytes()).finalize();
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&digest[..16]);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{prefix}{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+pub(crate) fn parse_json(text: &str) -> serde_json::Value { serde_json::from_str(text).unwrap_or(serde_json::Value::Null) }
+
+/// Ok for an active agent, otherwise `agent_paused`, `agent_stopped` or `agent_not_found`.
+pub(crate) fn running_state(db: &crate::localdb::LocalDb, agent: &str) -> Result<(), String> {
     let status: Option<(String, Option<i64>)> = db.read(|c| c.query_row(
         "SELECT state, deleted_at FROM agents WHERE id=?1", [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
     match status {
@@ -79,21 +152,43 @@ pub fn ensure_running(app: &tauri::AppHandle, owner: &str, agent: &str) -> Resul
     }
 }
 
+/// Fails when the agent cannot act: deleted, unknown, paused or stopped. Checked by the backend
+/// before every privileged action, whatever the model was told.
+pub fn ensure_running(app: &tauri::AppHandle, owner: &str, agent: &str) -> Result<(), String> {
+    let state = app.state::<crate::AppState>();
+    let db = state.store.db(owner)?;
+    running_state(&db, agent)
+}
+
 /// Outbox kinds owned by this module. Only identity documents (`users/{uid}/agents/{id}`) go to
 /// Firestore, so phones show names and avatars; profiles, memory and journal stay in `aurachat.db`.
 pub fn syncs(kind: &str) -> bool { kind == "agent" }
 
+/// Identity document of an agent as phones see it (never profile, memory or journal content), and
+/// whether the agent was deleted.
+pub(crate) fn identity_doc(db: &crate::localdb::LocalDb, id: &str) -> Result<Option<(serde_json::Value, bool)>, String> {
+    db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at, activity
+        FROM agents WHERE id=?1", [id], |r| {
+        let activity = parse_json(&r.get::<_, String>(11)?);
+        Ok((serde_json::json!({"name":r.get::<_, String>(0)?,"role":r.get::<_, String>(1)?,
+        "avatar_text":r.get::<_, String>(2)?,"avatar_color":r.get::<_, String>(3)?,"reports_to":r.get::<_, Option<String>>(4)?,
+        "state":r.get::<_, String>(5)?,"position":r.get::<_, i64>(6)?,"last_used_at":r.get::<_, i64>(7)?,"created_at":r.get::<_, i64>(8)?,
+        "updated_at":r.get::<_, i64>(9)?,"activity":runtime::activity_summary(&activity)}), r.get::<_, Option<i64>>(10)?.is_some()))
+    }).optional())
+}
+
 pub async fn push(fs: &crate::firestore::Firestore, auth: &crate::config::FirestoreAuth, uid: &str,
     db: &crate::localdb::LocalDb, key: &str) -> Result<Option<()>, String> {
     let Some(("agent", id)) = key.split_once(':') else { return Ok(None) };
-    let row = db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at
-        FROM agents WHERE id=?1", [id], |r| Ok(serde_json::json!({"name":r.get::<_, String>(0)?,"role":r.get::<_, String>(1)?,
-        "avatar_text":r.get::<_, String>(2)?,"avatar_color":r.get::<_, String>(3)?,"reports_to":r.get::<_, Option<String>>(4)?,
-        "state":r.get::<_, String>(5)?,"position":r.get::<_, i64>(6)?,"last_used_at":r.get::<_, i64>(7)?,"created_at":r.get::<_, i64>(8)?,
-        "updated_at":r.get::<_, i64>(9)?,"deleted_at":r.get::<_, Option<i64>>(10)?}))).optional())?;
-    let Some(value) = row else { return Ok(None) };
+    let Some((value, deleted)) = identity_doc(db, id)? else { return Ok(None) };
+    let path = format!("users/{uid}/agents/{id}");
+    if deleted {
+        // Phones lose a deleted agent; the local row stays as the delete record.
+        fs.commit(auth, vec![serde_json::json!({"delete":crate::firestore::document_name(auth, &path)})]).await?;
+        return Ok(Some(()));
+    }
     let mask: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
-    let mut write = crate::firestore::update_write(auth, &format!("users/{uid}/agents/{id}"), &value, None)?;
+    let mut write = crate::firestore::update_write(auth, &path, &value, None)?;
     write["updateMask"] = serde_json::json!({"fieldPaths":mask});
     write["updateTransforms"] = serde_json::json!([{"fieldPath":"synced_at","setToServerValue":"REQUEST_TIME"}]);
     let result = fs.commit(auth, vec![write]).await?;
