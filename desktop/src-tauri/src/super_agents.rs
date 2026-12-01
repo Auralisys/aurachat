@@ -58,10 +58,11 @@ CREATE TABLE IF NOT EXISTS agent_usage(
   PRIMARY KEY(agent_id, day));
 CREATE TABLE IF NOT EXISTS agent_idempotency(key TEXT PRIMARY KEY, result TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS grill_nodes(
-  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, parent_id TEXT, question TEXT NOT NULL, title TEXT,
-  recommended TEXT, why TEXT, answer TEXT, state TEXT NOT NULL DEFAULT 'open', round INTEGER NOT NULL DEFAULT 1,
-  source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, agent_id TEXT, parent_id TEXT, question TEXT NOT NULL, title TEXT,
+  options TEXT NOT NULL DEFAULT '[]', recommended TEXT, why TEXT, answer TEXT, state TEXT NOT NULL DEFAULT 'open',
+  round INTEGER NOT NULL DEFAULT 1, source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS grill_nodes_chat ON grill_nodes(chat_id, round);
+CREATE INDEX IF NOT EXISTS grill_nodes_agent ON grill_nodes(agent_id);
 "#;
 
 /// Fails when the agent cannot act: deleted, unknown, paused or stopped. Checked by the backend

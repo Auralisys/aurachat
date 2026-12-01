@@ -197,7 +197,7 @@ impl Drop for Pending {
     }
 }
 
-pub async fn ask(runtime: &crate::agent_runs::Runtime, agent_id: Option<String>, arguments: &str) -> Result<Value, String> {
+pub async fn ask(runtime: &crate::agent_runs::Runtime, agent_id: Option<String>, arguments: &str, source: Option<&str>) -> Result<Value, String> {
     let question: Question = serde_json::from_str(arguments).map_err(|_|"invalid question arguments")?;
     let registry = runtime.app.state::<Questions>();
     let (snapshot, response) = registry.begin(&runtime.owner, &runtime.conversation, agent_id, question)?;
@@ -208,6 +208,7 @@ pub async fn ask(runtime: &crate::agent_runs::Runtime, agent_id: Option<String>,
         if let Some(answer) = response.answer.take() {Poll::Ready(answer)}
         else {response.waker = Some(cx.waker().clone());Poll::Pending}
     }).await;
+    crate::grill::record(runtime, snapshot.agent_id.is_some(), &snapshot.question, &answer, source); // v3:grill
     let questions = if snapshot.question.questions.is_empty() {vec![snapshot.question.clone()]} else {snapshot.question.questions.clone()};
     let answers = if snapshot.question.questions.is_empty() {vec![answer.clone()]} else {answer.answers.clone()};
     let responses: Vec<_> = questions.iter().zip(&answers).map(|(question,answer)|json!({"question":question.question,"answer":answer})).collect();

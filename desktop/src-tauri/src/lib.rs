@@ -36,6 +36,7 @@ mod sync;
 mod migration_v3;
 mod super_agents;
 mod registry;
+mod grill;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1795,6 +1796,8 @@ pub fn run() {
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
+            // v3:grill
+            ,grill::grill_nodes, grill::grill_node_update
         ])
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di AuraChat")
