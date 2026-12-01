@@ -219,7 +219,7 @@ const assert = require('node:assert/strict');
     await waitCall('browser_downloads');
     assert.deepEqual((await last('browser_downloads')).args, {tab_id:first});
 
-    // Screenshot reuses the toolbar camera.
+    // Screenshot remains separate from the live annotation picker.
     await page.evaluate(() => {window.captureBrowser = () => {window.__captured = (window.__captured || 0) + 1;};});
     await openMenu();
     await item('capture').click();

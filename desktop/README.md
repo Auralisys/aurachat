@@ -1631,67 +1631,55 @@ richiesta della webview `main`: indirizzi completi, host senza schema
 http/https e mai gli host `*.localhost` dei protocolli dell'app; navigazioni
 bloccate emettono `browser-blocked`; i pop-up della scheda attiva diventano nuove
 schede tramite `browser-new-tab`, senza finestre native non gestite. Tutti i
-comandi `browser_open/bounds/action/share/close/capture` e gli eventi portano `tab_id`.
+comandi `browser_open/bounds/action/share/close/capture/picker` e gli eventi portano `tab_id`.
 Il nativo mantiene una mappa separata degli stati e valida gli identificatori.
 La pagina remota non ha accesso all'IPC di Tauri (capability solo locale). La
 webview nativa è disegnata sopra il DOM: `browser.js` mostra solo la scheda attiva e la nasconde quando un
-dialog, menu o overlay la copre, quando la vista chat non è visibile e durante
-l'annotazione, e ne aggiorna i limiti con `ResizeObserver`. Nascondere il pannello
+dialog o menu la copre o quando la vista chat non è visibile, e ne aggiorna i limiti
+con `ResizeObserver`. Durante l'annotazione resta visibile. Nascondere il pannello
 o passare a Git conserva pagine, cronologia e moduli; chiudere una scheda distrugge
 solo quella pagina, dopo conferma nativa. Un errore di chiusura mantiene la scheda
 accessibile per riprovare. Le operazioni native sono serializzate per gestire
 cambi scheda e chiusure durante il caricamento. Le schede non sono ripristinate
 al riavvio e vengono chiuse al cambio account; tra riavvii si conserva solo la larghezza.
 
-**Commenti sulla pagina (Annota).** Il pulsante **Annota** della barra (tooltip
-nativo «Indica gli elementi su cui fare domande o da modificare», Ctrl+Maiusc+. con
-l'app in primo piano; sotto i 520 px di barra resta la sola icona) congela la
-parte visibile della pagina: una schermata PNG (WebView2 `CapturePreview`, solo
-Windows; su macOS il pulsante non compare e il comando risponde
-`browser_capture_unsupported`) e un'istantanea dell'HTML (`browser/annotate.js`:
-fino a 1500 elementi o 800 ms, mai i valori dei campi). `browser-annotate.js` mostra
-la schermata direttamente sul pannello del browser, non in una finestra: la pagina
-nativa resta nascosta finché l'annotazione è aperta. Passando il mouse (o con le
-frecce sul riquadro) l'elemento sotto il puntatore si evidenzia con la sua etichetta
-`button#cta.btn · 160×48`; il clic apre il commento accanto all'elemento (Invio
-salva, Maiusc+Invio va a capo, il microfono detta con la stessa pipeline dei
-commenti sulle immagini); un clic dove non c'è un elemento lascia un punto libero.
-Il pulsante **Dettagli dell'elemento** nel commento mostra tag, dimensioni, testo,
-etichetta, selettore e il percorso HTML degli antenati (in un commento nuovo, un clic
-sul percorso passa a quell'elemento); Alt+frecce naviga l'albero da qualsiasi punto,
-le sole frecce dal riquadro: su il genitore, giù il primo figlio, sinistra e destra i
-fratelli. Fino a 20 commenti da 1000 caratteri, con marker numerati; Esc chiude il
-commento e poi l'annotazione (se ci sono commenti, chiede conferma). **Allega** mette
-l'immagine in bozza con nome `host-data-ora.png` (anche senza commenti); ogni
-commento porta `element` (`tag`, `selector`, `rect` in pixel della pagina e, se
-presenti, `id`, `classes`, `text`, `label`), che `llm.rs` valida e riporta al modello
-nella nota `[Annotations on image …]` come contenuto non attendibile della pagina,
-insieme all'indirizzo ripulito. Il telefono mostra solo marker e testo. Cambiare
-scheda o chiudere il pannello scarta le annotazioni; cambiando chat, progetto o
-account non si allega nulla e compare un avviso. Limiti: la pagina è un fermo
-immagine (per scorrere si esce e si rientra), solo la parte visibile, niente
-iframe o shadow DOM, i canvas e le mappe sono un unico elemento, su pagine enormi
-restano solo i primi 1500 elementi (i punti liberi funzionano sempre); schermata e
-istantanea sono due chiamate native, quindi una pagina in movimento può differire di
-poco. Le foto allegate alla chat continuano ad aprire l'editor centrale
-(`image-annotations.js`). Errori: `browser_invalid_url`, `browser_blocked_url`,
-`browser_invalid_tab`, `browser_invalid_bounds`, `browser_closed`,
-`browser_capture_failed`; la navigazione durante la cattura viene rifiutata dal
-backend.
+**Commenti sulla pagina (Windows).** **Annota** (Ctrl+Maiusc+. con AuraChat a fuoco)
+attiva un selettore sul sito aperto, senza catturare né congelare la pagina. Passa
+il mouse per vedere elemento e dimensioni; fai clic per scrivere o dettare accanto
+all'elemento. **Dettagli** mostra il percorso HTML cliccabile, il selettore, testo,
+etichetta, colori e font. Con Alt+frecce puoi selezionare genitore, figlio o fratelli.
+La spunta o Invio salva il commento nella bozza, Maiusc+Invio va a capo. Esc annulla
+prima la dettatura, poi il commento aperto, infine esce: niente conferma, e le note
+già salvate restano nella chat di origine.
 
-Verifica: `desktop/tests/image-annotations.cjs` (editor, salvataggio e annulla,
-dimensioni dell'editor e dell'immagine quadrata, larga e in finestra stretta,
-dettatura nei commenti con inserimento al cursore, Esc/X, errore del motore,
-chiusura durante la trascrizione e microfono del compositore invariato,
-argomenti `chat`, visualizzatore, apertura e limiti del pannello, occultamento
-sotto i menu, cattura annotata sul pannello con commento dettato, allegata e annullata, link e indipendenza dal riepilogo),
-`desktop/tests/browser-annotate.cjs` (l'annotazione sul pannello: elementi sotto il mouse,
-dettagli e percorso HTML, frecce, punti liberi, limite di 20, scorciatoia, cambi di scheda,
-chat e account, larghezze da 360 a 700 px) e `desktop/tests/browser-annotate-script.cjs`
-(l'istantanea HTML su una pagina fissa in Chromium reale),
-`desktop/tests/panel-tabs.cjs` (schede, isolamento, popup, chiusure in corsa,
-bozze, contesto Git, tastiera e layout), test Rust `browser::tests` (indirizzi,
-identificatori e limiti) e test su validazione e testo delle annotazioni in `llm.rs`.
+La toolbar flottante in basso si può spostare. Permette di tornare a usare la
+pagina, mostrare o nascondere i punti numerati, cancellare le note della sessione
+o **inviare il messaggio**. La card «N annotazioni» nel compositore raccoglie le
+note: passaci sopra o aprila per vedere miniature, elementi e testo, modificare una
+nota o rimuoverla. Nulla viene inviato quando si seleziona un elemento o si salva
+un commento. Per allegare soltanto la schermata usa **⋮ → Fai uno screenshot**.
+Le foto allegate si annotano ancora nell'editor centrale.
+
+`browser/annotate.js` lavora sul DOM della pagina attiva; non riceve il testo dei
+commenti, la trascrizione o l'IPC. Editor, toolbar e tooltip appartengono alla UI
+locale: `browser/picker.rs` ritaglia le loro aree nella finestra figlia WebView2.
+Solo al salvataggio `CapturePreview` acquisisce la parte visibile senza i controlli.
+Commenti sulla stessa vista condividono l'immagine; se i pixel cambiano (ad esempio
+dopo lo scroll), una nuova immagine mantiene corrette le coordinate dei vecchi punti.
+Se durante la cattura cambiano la pagina o il riquadro dell'elemento, il commento
+non viene associato alla vista sbagliata. Restano i limiti degli allegati e di 20
+commenti da 1000 caratteri per sessione. L'allegato include URL senza credenziali,
+query né frammento, punto e riquadro normalizzati, tag, ruolo, selettore e metadati
+validati in `llm.rs` come dati della pagina non attendibili. Non si leggono i valori
+dei campi; l'immagine contiene ciò che è visibile. Non si ispezionano i documenti
+interni a iframe o shadow DOM; le schede OAuth sono escluse.
+
+Verifica senza account o chat reali: `desktop/tests/browser-annotate.cjs` prova il
+selettore su una pagina Edge dinamica, scroll, tastiera, bozza e invio;
+`image-annotations.cjs` copre anche dettatura e foto, `panel-tabs.cjs` e
+`browser-menu.cjs` schede e menu. Il test Rust Windows `live_webview_controls`
+(`--ignored`) usa WebView2 in incognito, controlla il ritaglio della finestra e
+i pixel della cattura nativa. I test in `llm.rs` coprono il messaggio per il modello.
 
 **Il modello usa le schede.** L'agente principale (non i sub-agenti) ha quattro
 strumenti nativi, `browser/agent.rs`: `list_browser_tabs`, `open_browser_tab`,
@@ -1751,7 +1739,7 @@ caratteri, nessuna scorciatoia Ctrl+F), *Stampa*, *Zoom* − / % / + / ripristin
 dispositivo* (Reattivo, Telefono 390 × 844, Tablet 820 × 1180, Portatile 1280 × 800:
 la pagina prende la misura del dispositivo ridotta per stare nel pannello, con una
 didascalia sopra; niente emulazione di tocco, user agent o DPR), *Fai uno screenshot*
-(la fotocamera della barra), *Proponi di salvare le password* (solo il salvataggio
+(allega l'immagine senza attivare **Annota**), *Proponi di salvare le password* (solo il salvataggio
 password di WebView2, sincronizzato con Impostazioni → Browser; il riempimento
 automatico generale resta spento), *Download* (la finestra dei download di WebView2),
 *Cronologia* (le ultime 8 visite e «Cronologia completa», la pagina Nuova scheda),

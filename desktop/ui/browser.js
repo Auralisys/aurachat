@@ -2,7 +2,7 @@
 // Native pages stay alive when hidden, but never paint over a dialog or menu.
 const browserPage = {open:false, expanded:false, tabs:[], active:null, frame:0, owner:null};
 const BROWSER_WIDTH = {min:360, keep:420, key:'aurachat.browserWidth'};
-const BROWSER_FLOATING = '.overlay:not([hidden]), .tree-menu:not([hidden]), .project-preview:not([hidden]), .model-menu:not([hidden]), .app-menu__panel:not([hidden]), .account-menu:not([hidden]), .boot-splash:not([hidden]), .snackbar:not([hidden]), .browser-suggestions:not([hidden]), .browser-menu:not([hidden]), .browser-annotate:not([hidden]), .context-info[open] > div';
+const BROWSER_FLOATING = '.overlay:not([hidden]), .tree-menu:not([hidden]), .project-preview:not([hidden]), .model-menu:not([hidden]), .app-menu__panel:not([hidden]), .account-menu:not([hidden]), .boot-splash:not([hidden]), .snackbar:not([hidden]), .browser-suggestions:not([hidden]), .browser-menu:not([hidden]), .context-info[open] > div';
 let browserQueue = Promise.resolve();
 
 function browserIsOpen() { return browserPage.open; }
@@ -63,12 +63,18 @@ function syncBrowser() {
           tab.appliedZoom = frame.zoom;
           try {await invoke('browser_zoom', {tab_id:tab.id, factor:frame.zoom});} catch (error) {browserError(error, tab);}
         }
-        const key = shown ? JSON.stringify(frame.bounds) : 'hidden';
+        const holes = shown && browserAnnotate?.tab === tab ? annotateHoles(frame.bounds) : [];
+        const key = shown ? JSON.stringify([frame.bounds, holes]) : 'hidden';
         if (tab.shown === key) continue;
         try {
-          await invoke('browser_bounds', {tab_id:tab.id, bounds:frame.bounds, visible:shown});
+          await invoke('browser_bounds', {tab_id:tab.id, bounds:frame.bounds, visible:shown, ...(shown && (tab.clipped || holes.length) ? {holes} : {})});
+          if (shown) tab.clipped = holes.length > 0;
           tab.shown = key;
-        } catch (error) {tab.shown = null;browserError(error, tab);}
+        } catch (error) {
+          tab.shown = null;
+          if (browserAnnotate?.tab === tab) closeBrowserAnnotate();
+          browserError(error, tab);
+        }
       }
     }).catch(error => browserError(error, activePanelTab()));
   });
@@ -148,7 +154,8 @@ function renderBrowser() {
   ['#browser-back', '#browser-forward', '#browser-reload', '#browser-external'].forEach(id => {$(id).disabled = !browser || !tab.page;});
   const capture = $('#browser-capture');
   capture.hidden = !!tab?.file || !!(tab?.page && !tab.capture);
-  capture.disabled = !browser || !tab.page || tab.busy || tab.oauth;
+  capture.disabled = !browser || !tab.page || tab.busy || tab.loading || tab.oauth;
+  capture.setAttribute('aria-pressed', String(!!browserAnnotate && browserAnnotate.tab === tab));
   const share = $('#browser-share');
   share.hidden = !(browser && tab.page && !tab.file && !tab.oauth);
   share.classList.toggle('is-shared', !!tab?.shared);
@@ -480,20 +487,19 @@ function browserCaptureName(page) {
 
 async function captureBrowser() {
   const tab = activePanelTab();
-  if (!tab?.page || tab.busy) return;
-  const conversationId = state.activeConversationId, projectId = state.pendingProjectId;
-  tab.busy = true;renderBrowser();setBrowserStatus(t('browser.capturing'), tab);
+  if (!tab?.page || tab.busy || tab.oauth) return;
+  const conversationId = state.activeConversationId, projectId = state.pendingProjectId, owner = browserPage.owner;
+  const current = () => panelHasTab(tab) && tab === activePanelTab() && !tab.closing && owner === browserPage.owner &&
+    conversationId === state.activeConversationId && projectId === state.pendingProjectId;
+  if (browserAnnotate) closeBrowserAnnotate();
+  tab.busy = true;renderBrowser();
   try {
     const shot = await queueBrowser(() => invoke('browser_capture', {tab_id:tab.id}));
-    if (!panelHasTab(tab) || conversationId !== state.activeConversationId || projectId !== state.pendingProjectId) throw new Error(t('browser.capture_context_changed'));
+    if (!current()) throw new Error(t('browser.capture_context_changed'));
     const file = await prepareImage({data:shot.data, mime_type:shot.mime_type, name:browserCaptureName(shot)});
-    setBrowserStatus('', tab);
-    const annotation = await openBrowserAnnotate(file, shot, {tab, conversationId, projectId});
-    if (annotation === undefined) return;
-    if (!panelHasTab(tab) || conversationId !== state.activeConversationId || projectId !== state.pendingProjectId) throw new Error(t('browser.capture_context_changed'));
-    if (annotation) file.annotation = annotation;
-    await addImageAttachments([{prepared:true, file}]);
-    setBrowserStatus(t('browser.attached'), tab);
+    if (!current()) throw new Error(t('browser.capture_context_changed'));
+    await addImageAttachments([{prepared:true, file}], conversationId);
+    if (state.attachments.includes(file)) setBrowserStatus(t('browser.attached'), tab);
   } catch (error) {browserError(error, tab);}
   finally {
     tab.busy = false;renderBrowser();
@@ -594,7 +600,7 @@ async function setupBrowser() {
     if (tab?.file) reloadFileTab(tab);
     else browserAction(tab?.loading ? 'stop' : 'reload');
   };
-  $('#browser-capture').onclick = captureBrowser;
+  $('#browser-capture').onclick = toggleBrowserAnnotate;
   $('#browser-share').onclick = async () => {
     const tab = activePanelTab();
     if (!tab?.page || tab.oauth || tab.file) return;

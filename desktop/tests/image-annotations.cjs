@@ -40,12 +40,16 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
       if(['get_data','refresh_data'].includes(cmd))return structuredClone(window.__data);
       if(cmd==='list_shells')return [];if(cmd==='get_conversation')return {...structuredClone(conversation(args.conversation_id)),messages_loaded:true};if(cmd==='save_data'){window.__data=structuredClone(args.data);return structuredClone(window.__data);}
       if(cmd==='browser_open'){const url=args.url.includes('://')?args.url:`https://${args.url}/`;return {url,capture:true};}
+      if(cmd==='browser_picker'){
+        if(args.action==='start'||args.action==='clear')window.__picked=false;
+        const event=window.__pickEvent;window.__pickEvent=null;
+        return {event,serial:1,point:[.5,.46],target:window.__picked?{tag:'button',role:'button',selector:'#cta',rect:[.375,.4,.25,.12]}:null};
+      }
       if(cmd==='browser_capture'&&window.__delayCapture)await new Promise(resolve=>window.__releaseCapture=resolve);
       if(cmd==='browser_capture'){
         const canvas=document.createElement('canvas');canvas.width=800;canvas.height=500;
         const paint=canvas.getContext('2d');paint.fillStyle='#fff';paint.fillRect(0,0,800,500);paint.fillStyle='#8b3fe0';paint.fillRect(300,200,200,60);
-        const node=(parent,tag,rect,extra)=>({parent,tag,id:'',classes:[],text:'',label:'',selector:tag,rect,...extra});
-        return {data:canvas.toDataURL('image/png').slice(22),mime_type:'image/png',url:'https://user:pw@example.com/pagina?token=segreto#x',title:'Esempio',snapshot:{width:800,height:500,nodes:[node(-1,'main',[0,0,800,500]),node(0,'button',[300,200,200,60],{id:'cta',classes:['btn'],text:'Prova',label:'Prova',selector:'#cta'})]}};
+        return {data:canvas.toDataURL('image/png').slice(22),mime_type:'image/png',url:'https://example.com/?token=segreto#x',title:'Esempio'};
       }
       if(cmd==='chat'){
         const id=args.conversation_id;
@@ -298,8 +302,8 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   await page.evaluate(()=>window.__events['browser-state']({payload:{tab_id:activePanelTab().id,url:'https://example.com/',title:'Example',loading:true}}));
   assert.equal(await page.locator('#browser-progress').isVisible(),true);
   assert.equal(await page.locator('#browser-reload').getAttribute('aria-label'),'Interrompi caricamento');
-  await page.evaluate(()=>window.__events['browser-state']({payload:{tab_id:activePanelTab().id,url:'https://example.com/',title:'Example',loading:false}}));
-  assert.equal(await page.locator('#browser-address').inputValue(),'https://example.com/');
+  await page.evaluate(()=>window.__events['browser-state']({payload:{tab_id:activePanelTab().id,url:'https://example.com/?token=segreto#x',title:'Example',loading:false}}));
+  assert.equal(await page.locator('#browser-address').inputValue(),'https://example.com/?token=segreto#x');
   assert.equal((await lastBounds()).visible,true);
 
   // Un menu sopra il pannello nasconde la pagina nativa; chiuso il menu torna visibile.
@@ -308,18 +312,17 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   await page.evaluate(()=>{document.querySelector('#tree-menu').hidden=true;});
   assert.equal((await lastBounds()).visible,true);
 
-  // Cattura: l'annotazione sta sopra la pagina del browser (nascosta), con dettatura nel commento; poi si allega con URL ripulito.
+  // La dettatura resta nell'editor fidato mentre la pagina continua a essere mostrata.
   const overlay=page.locator('#browser-annotate'),pill=page.locator('#browser-annotate-pill'),note=page.locator('#browser-annotate-text');
   const openCapture=async()=>{
     await page.click('#browser-capture');await overlay.waitFor();
-    await page.waitForFunction(()=>{const image=document.querySelector('#browser-annotate-image');return image.complete&&image.naturalWidth===800;});
+    await page.waitForFunction(()=>browserAnnotate?.ready);
   };
   await openCapture();
   assert.equal(await page.locator('#browser-annotate-title').textContent(),'Annota la pagina');
   assert.equal(await page.locator('dialog.annotator[open]').count(),0,'The overlay replaces the photo dialog for page captures');
-  assert.equal((await lastBounds()).visible,false);
-  const shot=await page.locator('#browser-annotate-frame').boundingBox();
-  await page.mouse.click(shot.x+shot.width*0.5,shot.y+shot.height*0.46);await pill.waitFor();
+  assert.equal((await lastBounds()).visible,true);
+  await page.evaluate(()=>{window.__picked=true;window.__pickEvent={kind:'pick'};});await pill.waitFor();
   await page.keyboard.type('ab cd');
   await note.evaluate(el=>el.setSelectionRange(2,2));
   await page.locator('#browser-annotate-mic').click();await page.waitForFunction(()=>voice.field?.recording?.count>4000);
@@ -340,20 +343,20 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   await page.waitForFunction(()=>!voice.field);await mediaBack();
   assert.equal(await pill.isVisible(),true);assert.equal(await overlay.isVisible(),true);
   await note.fill('Questo pulsante');await page.keyboard.press('Enter');await pill.waitFor({state:'hidden'});
-  await page.click('#browser-annotate-attach');await overlay.waitFor({state:'hidden'});
+  await page.click('#browser-annotate-close');await overlay.waitFor({state:'hidden'});
   await page.waitForFunction(()=>state.attachments.some(file=>file.annotation?.source==='browser'));
   const capture=await page.evaluate(()=>state.attachments.find(file=>file.annotation?.source==='browser'));
   assert.match(capture.name,/^example\.com-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.png$/);
-  assert.equal(capture.annotation.url,'https://example.com/pagina');assert.equal(capture.annotation.title,'Esempio');
+  assert.equal(capture.annotation.url,'https://example.com/');assert.equal(capture.annotation.title,'Esempio');
   assert.equal(typeof capture.annotation.captured_at,'number');
   assert.equal(capture.annotation.comments[0].text,'Questo pulsante');assert.equal(capture.annotation.comments[0].element.selector,'#cta');
-  assert.equal(await page.locator('#snackbar-text').textContent(),'Schermata allegata al messaggio.');
+  assert.equal(await page.locator('.browser-note-chip__open').textContent(),'1 annotazione');
   assert.equal((await lastBounds()).visible,true);
 
   // Una cattura annullata non viene allegata.
   const before=await page.evaluate(()=>state.attachments.length);
   await openCapture();
-  await page.click('#browser-annotate-cancel');await overlay.waitFor({state:'hidden'});
+  await page.locator('#browser-annotate-mode').press('Escape');await overlay.waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>state.attachments.length),before);
 
   // I link delle risposte si aprono nel browser interno; Ctrl+clic usa il browser di sistema.
@@ -387,10 +390,10 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   // An account change while capture is pending must never attach the old page.
   const attachmentsBeforeLogout=await page.evaluate(()=>state.attachments.length);
   await page.evaluate(()=>window.__delayCapture=true);
-  await page.click('#browser-capture');
+  await page.evaluate(()=>{window.__captureRun=captureBrowser();});
   await page.waitForFunction(()=>window.__releaseCapture);
   await page.evaluate(()=>{state.config.firebase_auth_set=false;renderActivity();window.__releaseCapture();});
-  await page.evaluate(async()=>{await browserQueue;await new Promise(requestAnimationFrame);});
+  await page.evaluate(()=>window.__captureRun);
   assert.equal(await page.evaluate(()=>state.attachments.length),attachmentsBeforeLogout);
   assert.equal(await page.locator('#browser-annotate').isHidden(),true);
   assert.deepEqual(errors,[]);

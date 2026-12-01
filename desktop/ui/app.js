@@ -1679,10 +1679,11 @@ async function send() {
     return;
   }
   if (state.preparing || state.loadingConversation || activeConversation()?.conversation.messages_loaded === false || state.changingModel || voiceBusy(state.activeConversationId)) return;
-  if (imageJobs.get(state.activeConversationId)) {composerStatus(t('chat.preparing_image'));return;}
+  if (imageJobs.get(state.activeConversationId) || browserAnnotate?.saving) {composerStatus(t('chat.preparing_image'));return;}
   const input = $('#composer-input'), draft = composerMessage(), text = draft.content;
   const attachments = structuredClone(state.attachments), editIndex = state.editingMessageIndex;
   if (!text && !attachments.length) return;
+  if (browserAnnotate) closeBrowserAnnotate();
   if (!state.activeConversationId) await ensureConversation(true);
   const id = state.activeConversationId;
   if (!id) return;
@@ -1724,7 +1725,9 @@ function renderDraft() {
   renderActivity();
   const list = $('#composer-attachments');list.replaceChildren();
   const pending = imageJobs.get(state.activeConversationId) || 0;
-  const images = state.attachments.filter(file => isImageAttachment(file) || isVideoAttachment(file));
+  const notes = browserNotes();
+  if (notes.length) list.append(browserNoteChip(notes));
+  const images = state.attachments.filter(file => (isImageAttachment(file) || isVideoAttachment(file)) && !isBrowserNote(file));
   images.sort((a,b) => Number(isVideoAttachment(b)) - Number(isVideoAttachment(a)));
   const remove = file => () => {
     const generated = new Set(file.video?.generated_ids || []);
@@ -1745,11 +1748,12 @@ function renderDraft() {
   }
   list.hidden=!state.attachments.length && !pending;
   // Linked files are not copied into the chat: only their path reaches the model.
-  $('#attachment-note').hidden=!state.attachments.some(file=>!isLinkedAttachment(file));
+  $('#attachment-note').hidden=!state.attachments.some(file=>!isLinkedAttachment(file) && !isBrowserNote(file));
   $('#attachment-note').dataset.i18n = state.attachments.some(isVideoAttachment) ? 'chat.video_attachment_note' : 'chat.attachment_note';
   $('#attachment-note').textContent = t($('#attachment-note').dataset.i18n);
   $('#linked-note').hidden=!state.attachments.some(isLinkedAttachment);
   $('#editing-message').hidden=state.editingMessageIndex===null;updateComposerControls();
+  if (browserAnnotate) updateAnnotateTools(browserAnnotate);
 }
 
 async function annotateDraftImage(file, opener) {

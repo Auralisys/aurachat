@@ -10,6 +10,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl};
 
 pub(crate) mod agent;
+pub(crate) mod picker;
 
 const MAIN: &str = "main";
 const SEARCH: &str = "https://www.google.com/search";
@@ -21,8 +22,6 @@ const MAX_SUGGESTIONS: usize = 8;
 const FIND: &str = include_str!("browser/find.js");
 const MAX_FIND: usize = 200;
 const MAX_FOUND: u32 = 9999;
-const ANNOTATE: &str = include_str!("browser/annotate.js");
-const MAX_NODES: usize = 1500;
 
 #[derive(Default)]
 pub struct Browser {
@@ -71,57 +70,6 @@ pub struct Capture {
     mime_type: &'static str,
     url: String,
     title: String,
-    snapshot: Snapshot,
-}
-
-/// The elements on screen when a page is captured, so a comment can point at one. The page wrote it:
-/// it is parsed into this shape and limited by `bounded` before the UI sees it.
-#[derive(Default, Serialize, Deserialize)]
-pub struct Snapshot {
-    width: f64,
-    height: f64,
-    nodes: Vec<Node>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Node {
-    /// Index of the nearest enclosing node in the list, or -1.
-    parent: i64,
-    tag: String,
-    id: String,
-    classes: Vec<String>,
-    text: String,
-    label: String,
-    /// Left, top, width and height in CSS pixels of the captured viewport.
-    rect: [f64; 4],
-    selector: String,
-}
-
-fn clip(text: &mut String, max: usize) {
-    if let Some((end, _)) = text.char_indices().nth(max) {
-        text.truncate(end);
-    }
-}
-
-impl Snapshot {
-    fn bounded(mut self) -> Self {
-        if !(self.width.is_finite() && self.height.is_finite() && self.width >= 1.0 && self.height >= 1.0) {
-            return Self::default();
-        }
-        self.nodes.truncate(MAX_NODES);
-        for (index, node) in self.nodes.iter_mut().enumerate() {
-            if node.parent < -1 || node.parent >= index as i64 { node.parent = -1; }
-            clip(&mut node.tag, 32);
-            clip(&mut node.id, 64);
-            clip(&mut node.text, 80);
-            clip(&mut node.label, 80);
-            clip(&mut node.selector, 200);
-            node.classes.truncate(6);
-            node.classes.iter_mut().for_each(|class| clip(class, 40));
-            node.rect.iter_mut().filter(|value| !value.is_finite()).for_each(|value| *value = 0.0);
-        }
-        self
-    }
 }
 
 /// Only plain web pages: the app's custom protocols live on `*.localhost`.
@@ -464,12 +412,13 @@ pub async fn browser_open(app: AppHandle, webview: Webview, tab_id: String, url:
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn browser_bounds(app: AppHandle, webview: Webview, tab_id: String, bounds: Bounds, visible: bool) -> Result<(), String> {
+pub async fn browser_bounds(app: AppHandle, webview: Webview, tab_id: String, bounds: Bounds, visible: bool, holes: Option<Vec<[f64; 5]>>) -> Result<(), String> {
     only_main(&webview)?;
     let Some(page) = app.get_webview(&tab_label(&tab_id)?) else { return Ok(()) };
     let shown = if visible {
         self::page(&app, &tab_id)?;
         place(&page, &bounds)?;
+        if let Some(holes) = holes { picker::clip_controls(&page, holes).await?; }
         let ids: Vec<_> = app.state::<Browser>().pages.lock().unwrap().keys().cloned().collect();
         for id in ids.into_iter().filter(|id| id != &tab_id) {
             if let Some(other) = app.get_webview(&tab_label(&id)?) {
@@ -557,9 +506,6 @@ pub async fn browser_capture(app: AppHandle, webview: Webview, tab_id: String) -
     let state = app.state::<Browser>().pages.lock().unwrap().get(&tab_id).cloned().ok_or("browser_closed")?;
     if state.sensitive { return Err("browser_auth_capture_forbidden".into()); }
     let url = page.url().map_err(|error| error.to_string())?.to_string();
-    // A page that blocks the script still captures: comments then have free positions only.
-    let snapshot = run_script(&page, format!("({ANNOTATE}\n)()")).await.ok()
-        .and_then(|value| serde_json::from_value::<Snapshot>(value).ok()).map(Snapshot::bounded).unwrap_or_default();
     let bytes = capture_png(&page).await?;
     if crate::llm::image_mime(&bytes) != Some("image/png") {
         return Err("browser_capture_failed".into());
@@ -567,7 +513,7 @@ pub async fn browser_capture(app: AppHandle, webview: Webview, tab_id: String) -
     if page.url().map_err(|error| error.to_string())?.as_str() != url {
         return Err("browser_capture_failed".into());
     }
-    Ok(Capture { data: BASE64.encode(bytes), mime_type: "image/png", url, title: state.title, snapshot })
+    Ok(Capture { data: BASE64.encode(bytes), mime_type: "image/png", url, title: state.title })
 }
 
 /// A page the user is looking at; sign-in pages stay private from every tool.
@@ -934,51 +880,4 @@ mod tests {
         assert!(script.starts_with("((term, index) =>"), "{script}");
     }
 
-    fn node(parent: i64) -> serde_json::Value {
-        serde_json::json!({"parent": parent, "tag": "p", "id": "", "classes": [], "text": "", "label": "", "rect": [1.0, 2.0, 3.0, 4.0], "selector": "p"})
-    }
-
-    #[test]
-    fn page_snapshots_are_limited_before_the_ui_sees_them() {
-        let long = "é".repeat(500);
-        let mut hostile = node(7);
-        hostile["tag"] = long.clone().into();
-        hostile["id"] = long.clone().into();
-        hostile["text"] = long.clone().into();
-        hostile["label"] = long.clone().into();
-        hostile["selector"] = long.clone().into();
-        hostile["classes"] = serde_json::json!([long, "b", "c", "d", "e", "f", "g", "h"]);
-        let mut nodes = vec![node(-1), node(0), hostile, node(-5)];
-        nodes.extend((0..MAX_NODES).map(|_| node(0)));
-        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({"width": 800, "height": 600, "nodes": nodes})).unwrap();
-        let snapshot = snapshot.bounded();
-        assert_eq!(snapshot.nodes.len(), MAX_NODES);
-        let parents: Vec<i64> = snapshot.nodes[..4].iter().map(|node| node.parent).collect();
-        assert_eq!(parents, [-1, 0, -1, -1], "A parent must come earlier in the list");
-        let hostile = &snapshot.nodes[2];
-        assert_eq!([hostile.tag.chars().count(), hostile.id.chars().count(), hostile.text.chars().count(), hostile.label.chars().count(), hostile.selector.chars().count()], [32, 64, 80, 80, 200]);
-        assert_eq!(hostile.classes.len(), 6);
-        assert_eq!(hostile.classes[0].chars().count(), 40);
-        assert_eq!(snapshot.nodes[0].rect, [1.0, 2.0, 3.0, 4.0]);
-
-        let mut infinite = Snapshot { width: 800.0, height: 600.0, nodes: Vec::new() };
-        infinite.nodes.push(serde_json::from_value(node(-1)).unwrap());
-        infinite.nodes[0].rect = [f64::NAN, f64::INFINITY, 3.0, f64::NEG_INFINITY];
-        assert_eq!(infinite.bounded().nodes[0].rect, [0.0, 0.0, 3.0, 0.0]);
-        for (width, height) in [(0.0, 600.0), (800.0, f64::NAN), (f64::INFINITY, 1.0), (-1.0, 1.0)] {
-            assert!(Snapshot { width, height, nodes: vec![serde_json::from_value(node(-1)).unwrap()] }.bounded().nodes.is_empty(), "{width}x{height}");
-        }
-    }
-
-    #[test]
-    fn page_snapshots_with_the_wrong_shape_are_refused() {
-        for value in [
-            serde_json::json!(null),
-            serde_json::json!({"width": 800, "height": 600, "nodes": "x"}),
-            serde_json::json!({"width": 800, "height": 600, "nodes": [{"parent": "0"}]}),
-            serde_json::json!({"width": 800, "height": 600, "nodes": [{"parent": -1, "tag": "p", "id": "", "classes": [], "text": "", "label": "", "rect": [1, 2, 3], "selector": "p"}]}),
-        ] {
-            assert!(serde_json::from_value::<Snapshot>(value.clone()).is_err(), "{value}");
-        }
-    }
 }

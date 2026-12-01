@@ -1718,7 +1718,7 @@ pub fn run() {
             choose_chat_files,
             read_chat_video,
             open_external_url, reveal_local_path
-            ,browser::browser_open, browser::browser_bounds, browser::browser_action, browser::browser_share, browser::browser_close, browser::browser_capture, browser::browser_suggest
+            ,browser::browser_open, browser::browser_bounds, browser::browser_action, browser::browser_share, browser::browser_close, browser::browser_capture, browser::browser_suggest, browser::picker::browser_picker
             ,browser::browser_zoom, browser::browser_find, browser::browser_print, browser::browser_downloads, browser::browser_clear_data
             ,list_shells, stop_shell
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio

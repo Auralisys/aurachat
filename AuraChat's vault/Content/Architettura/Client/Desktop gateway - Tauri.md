@@ -1414,6 +1414,32 @@ Test: `tests/permissions.cjs`, `question-dictation.cjs`, `sidebar-startup.cjs` e
 `cargo test permissions`. Il motore di trascrizione è ora Whisper Large v3 su
 GPU via Vulkan (vedi «Voce locale»).
 
+## 1 dicembre 2026 — Commenti sul browser live
+
+**Annota** non sostituisce più il sito con uno screenshot. Si può scorrere la pagina,
+selezionare un elemento HTML anche dopo un aggiornamento del DOM e scrivere o dettare
+accanto al punto scelto. I dettagli mostrano selettore, percorso HTML navigabile, colori
+e font. I punti numerati seguono gli elementi; passarci sopra mostra la nota. La toolbar
+flottante in basso alterna selezione e navigazione, mostra/nasconde i punti, cancella le
+note della sessione o invia il messaggio. Esc interrompe la dettatura, annulla il commento
+aperto o esce dal selettore, senza dialog di conferma. La spunta salva **nella bozza**:
+la card «N annotazioni» permette di rileggere, modificare o rimuovere le note prima
+dell'invio. Uscire non perde le note già salvate e non le sposta in un'altra chat.
+
+Su Windows, `browser/annotate.js` si occupa solo del DOM e dei punti. Editor, microfono,
+tooltip e toolbar restano nella webview principale; `browser/picker.rs` ritaglia le loro
+aree nella finestra figlia WebView2. `CapturePreview` acquisisce la vista **al salvataggio**,
+senza controlli sovrapposti. Viste identiche condividono l'allegato; dopo uno scroll o un
+cambiamento visivo, una nuova immagine conserva il riferimento corretto di ciascun punto.
+Il modello riceve coordinate, selettore e ruolo solo all'invio. Niente valori dei campi
+nei metadati, niente query nell'URL allegato, niente annotazioni nelle schede OAuth.
+Iframe e shadow DOM non sono ispezionati al loro interno. **⋮ → Fai uno screenshot** è
+separato; per le foto della chat resta l'editor centrale.
+
+Verifica isolata: quattro suite UI con Edge (selettore live, foto/dettatura, menu, schede)
+e test Rust, incluso `live_webview_controls` su una WebView2 in incognito che controlla
+la regione nativa e il colore dei pixel della pagina sotto il ritaglio. Nessuna chat reale.
+
 ## Elenco del 30 novembre 2026
 
 Richiesta in blocco (quattordici punti) su browser interno, Git, piano della chat,
@@ -1422,20 +1448,9 @@ cambia solo per le immagini e per le etichette dei nuovi strumenti nello storico
 dei passi. Test UI in `desktop/tests/` (uno o più file per punto), test Rust per i
 moduli nuovi, `flutter test`.
 
-- **Commenti sul browser.** Pulsante **Annota** nella barra (tooltip nativo `title`;
-  Ctrl+Maiusc+. con l'app a fuoco). `browser-annotate.js` congela la pagina con uno
-  screenshot (`CapturePreview`) e uno snapshot degli elementi
-  (`browser/annotate.js` via `ExecuteScript`, al massimo 1500 nodi o 800 ms). Si
-  sceglie un elemento col mouse o con le frecce (Alt+frecce ovunque, oppure le
-  sole frecce con la scena a fuoco: su = genitore, giù = primo figlio,
-  sinistra/destra = fratelli; Invio apre il commento, Esc esce; percorso HTML
-  cliccabile) oppure un punto libero, e si scrive il commento direttamente sul
-  pannello, anche a voce. **Allega** manda **un solo screenshot** con i punti
-  numerati e, per ogni commento, tag, id, classi, testo breve, etichetta, selettore
-  e riquadro dell'elemento (mai i valori dei campi), passati al modello come
-  contenuto non fidato. Limiti: pagina ferma durante l'annotazione, solo area
-  visibile, niente iframe/shadow DOM; cambiare o chiudere la scheda scarta i
-  commenti. Le foto allegate si annotano nel dialog centrale, ora a tutta finestra
+- **Commenti sul browser.** La prima versione di **Annota** usava uno screenshot con
+  snapshot HTML e conferma **Allega**. Il selettore live del 1° dicembre, descritto
+  sopra, sostituisce quel flusso. Le foto allegate si annotano nel dialog centrale
   (`image-annotations.js`, unità `cqw/cqh`, Chromium/WebView2 ≥ 105).
 - **Immagini sul telefono.** Il documento live del turno (`companion.rs`
   `live_previews`) porta fino a 4 miniature JPEG (≤ 32 KiB) delle immagini

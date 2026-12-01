@@ -204,19 +204,12 @@
           </form>
           <div id="browser-view" class="browser-view">
             <div id="browser-device-caption" class="browser-device-caption" aria-live="polite" hidden></div>
-            <section id="browser-annotate" class="browser-annotate" role="dialog" aria-modal="false" aria-labelledby="browser-annotate-title" hidden>
+            <section id="browser-annotate" class="browser-annotate" aria-labelledby="browser-annotate-title" hidden>
               <h2 id="browser-annotate-title" class="sr-only" data-i18n="browser.annotate_title"></h2>
               <p id="browser-annotate-help" class="sr-only" data-i18n="browser.annotate_help"></p>
               <div id="browser-annotate-live" class="sr-only" aria-live="polite"></div>
-              <div id="browser-annotate-stage" class="browser-annotate__stage" tabindex="0" aria-describedby="browser-annotate-help">
-                <div id="browser-annotate-frame" class="browser-annotate__frame">
-                  <img id="browser-annotate-image" class="browser-annotate__image" alt="" draggable="false">
-                  <div id="browser-annotate-box" class="browser-annotate__box" hidden><span id="browser-annotate-tag" class="browser-annotate__tag"></span></div>
-                  <div id="browser-annotate-markers" class="browser-annotate__markers">
-                    <span id="browser-annotate-ghost" class="browser-annotate__ghost" hidden><svg data-lucide="MessageSquare" aria-hidden="true"></svg></span>
-                  </div>
-                </div>
-                <form id="browser-annotate-pill" class="browser-annotate__pill" hidden>
+              <span id="browser-annotate-tip" class="browser-annotate__tip" role="tooltip" hidden></span>
+                <form id="browser-annotate-pill" class="browser-annotate__pill" aria-describedby="browser-annotate-help" hidden>
                   <div class="browser-annotate__row">
                     <button id="browser-annotate-info" type="button" class="icon-button" aria-expanded="false" aria-controls="browser-annotate-details" data-i18n-aria-label="browser.annotate_details" data-i18n-title="browser.annotate_details"><svg data-lucide="SlidersHorizontal" aria-hidden="true"></svg></button>
                     <textarea id="browser-annotate-text" rows="1" maxlength="1000" data-i18n-aria-label="browser.annotate_placeholder" data-i18n-placeholder="browser.annotate_placeholder"></textarea>
@@ -226,12 +219,15 @@
                   </div>
                   <div id="browser-annotate-details" class="browser-annotate__details" hidden></div>
                 </form>
+              <div id="browser-annotate-tools" class="browser-annotate__tools" role="toolbar" aria-labelledby="browser-annotate-title">
+                <span id="browser-annotate-grip" class="browser-annotate__grip" aria-hidden="true"><svg data-lucide="GripVertical"></svg></span>
+                <span id="browser-annotate-count" role="status"></span>
+                <button id="browser-annotate-mode" type="button" class="icon-button" aria-pressed="true" data-i18n-aria-label="browser.pick" data-i18n-title="browser.pick"><svg data-lucide="Scan"></svg></button>
+                <button id="browser-annotate-pins" type="button" class="icon-button" aria-pressed="true" data-i18n-aria-label="browser.show_pins" data-i18n-title="browser.show_pins"><svg data-lucide="Eye"></svg></button>
+                <button id="browser-annotate-trash" type="button" class="icon-button" data-i18n-aria-label="browser.remove_notes" data-i18n-title="browser.remove_notes"><svg data-lucide="Trash2"></svg></button>
+                <button id="browser-annotate-send" type="button" class="browser-annotate__send" data-i18n="titlebar.send"></button>
+                <button id="browser-annotate-close" type="button" class="icon-button" data-i18n-aria-label="browser.exit_picker" data-i18n-title="browser.exit_picker"><svg data-lucide="X"></svg></button>
               </div>
-              <footer class="browser-annotate__foot">
-                <span id="browser-annotate-count" class="browser-annotate__count" role="status"></span>
-                <button id="browser-annotate-cancel" type="button" class="btn" data-i18n="annotations.cancel"></button>
-                <button id="browser-annotate-attach" type="button" class="btn btn--primary" data-i18n="browser.annotate_attach"></button>
-              </footer>
             </section>
             <div id="file-previews" hidden></div>
             <div id="browser-empty" class="browser-empty">
@@ -405,7 +401,6 @@
     <dialog id="terminal-close-confirm" class="permission-confirm" aria-labelledby="terminal-close-title" aria-describedby="terminal-close-note"><form method="dialog"><h2 id="terminal-close-title" data-i18n="terminal.close_title"></h2><p id="terminal-close-note"></p><label class="confirm-skip"><input id="terminal-close-skip" type="checkbox"><span data-i18n="terminal.close_skip"></span></label><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="close" class="git-discard-confirm-action" data-i18n="terminal.close_confirm"></button></div></form></dialog>
     <dialog id="git-discard-confirm" class="permission-confirm" aria-labelledby="git-discard-title" aria-describedby="git-discard-note"><form method="dialog"><h2 id="git-discard-title" data-i18n="git.discard_title"></h2><p id="git-discard-note" data-i18n="git.discard_note"></p><ul id="git-discard-files"></ul><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="discard" class="git-discard-confirm-action" data-i18n="git.discard_confirm"></button></div></form></dialog>
     <dialog id="browser-clear-confirm" class="permission-confirm" aria-labelledby="browser-clear-title" aria-describedby="browser-clear-note"><form method="dialog"><h2 id="browser-clear-title" data-i18n="browser.clear_title"></h2><p id="browser-clear-note" data-i18n="browser.clear_note"></p><div><button value="cancel" data-i18n="project.cancel" autofocus></button><button value="clear" class="git-discard-confirm-action" data-i18n="browser.clear_confirm"></button></div></form></dialog>
-    <dialog id="browser-annotate-discard" class="permission-confirm" aria-labelledby="browser-annotate-discard-title" aria-describedby="browser-annotate-discard-note"><form method="dialog"><h2 id="browser-annotate-discard-title" data-i18n="browser.annotate_discard_title"></h2><p id="browser-annotate-discard-note" data-i18n="browser.annotate_discard_note"></p><div><button value="cancel" data-i18n="annotations.cancel" autofocus></button><button value="discard" class="git-discard-confirm-action" data-i18n="browser.annotate_discard_confirm"></button></div></form></dialog>
     <dialog id="update-dialog" class="update-dialog" aria-labelledby="update-title" aria-describedby="update-message" tabindex="-1">
       <img src="assets/logo-auralisys.svg" alt="" />
       <h2 id="update-title"></h2>
