@@ -148,4 +148,48 @@ function agentSwatch(color) {
   return AGENT_SWATCHES.find(([, value]) => value === hex) || null;
 }
 
-if (typeof module !== 'undefined') module.exports = {agentGraphemes, agentMonogram, agentDefaultMonogram, parseAgentColor, agentGradient, agentPresence, agentStatus, agentSwatch, AGENT_SWATCHES};
+/**
+ * Cards inside the chat flow (dossier, profile proposal, team package, report, agent thread...).
+ * A card is an activity event `{kind:'card', id, card:{type, ...}}` saved in the assistant message:
+ * it holds references and a snapshot, and its renderer reads the live state from the backend.
+ * Renderers receive `(event, existing)` and return the element to show (reusing `existing` when
+ * possible); unknown types get a plain readable fallback so older apps never lose the text.
+ */
+const agentCards = {
+  renderers: new Map(),
+  register(type, render) {
+    this.renderers.set(type, render);
+    // Renderers may load after the first paint: upgrade fallbacks already in the chat.
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll('.chat-card--fallback').forEach(node => {
+      if (node.dataset.cardType !== type || !node._cardEvent) return;
+      const next = this.render(node._cardEvent);
+      if (node.dataset.partKey) next.dataset.partKey = node.dataset.partKey;
+      node.replaceWith(next);
+    });
+  },
+  render(event, existing = null) {
+    const type = event?.card?.type;
+    const render = this.renderers.get(type);
+    const reusable = existing && !existing.classList.contains('chat-card--fallback') && existing.dataset.cardType === type ? existing : null;
+    if (render) {
+      try {
+        const node = render(event, reusable);
+        if (node) { node.classList.add('chat-card'); node.dataset.cardType = type; node._cardEvent = event; return node; }
+      } catch (error) { console.error('Card render failed', type, error); }
+    }
+    const node = existing?.classList.contains('chat-card--fallback') && existing.dataset.cardType === String(type || 'unknown') ? existing : document.createElement('div');
+    node.replaceChildren();
+    node._cardEvent = event;
+    node.className = 'chat-card chat-card--fallback';
+    node.dataset.cardType = String(type || 'unknown');
+    const title = document.createElement('b');
+    title.textContent = event?.card?.title || '';
+    const text = document.createElement('p');
+    text.textContent = event?.card?.text || event?.card?.summary || '';
+    node.append(title, text);
+    return node;
+  },
+};
+
+if (typeof module !== 'undefined') module.exports = {agentGraphemes, agentMonogram, agentDefaultMonogram, parseAgentColor, agentGradient, agentPresence, agentStatus, agentSwatch, AGENT_SWATCHES, agentCards};

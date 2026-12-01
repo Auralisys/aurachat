@@ -812,7 +812,7 @@ async fn chat_inner(
         } else if action == "__activity" {
             if let Ok(mut event) = serde_json::from_str::<serde_json::Value>(text) {
                 event["offset"] = content_offset.load(std::sync::atomic::Ordering::Relaxed).into();
-                if let Some(previous) = events.iter_mut().find(|e| e["kind"] == "tool" && e["id"] == event["id"]) { *previous = event; }
+                if let Some(previous) = events.iter_mut().find(|e| (e["kind"] == "tool" || e["kind"] == "card") && e["kind"] == event["kind"] && e["id"] == event["id"]) { *previous = event; }
                 else { events.push(event); }
             }
         }
