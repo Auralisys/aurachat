@@ -1577,6 +1577,54 @@ arresto delle shell avviate. Aggiunti:
   modello; la fascia di AuraChat non è esclusa dalla cattura e può comparire tra le
   righe se sovrappone la finestra; se il clic non cade su un campo il testo va in
   quello già a fuoco nella stessa finestra, quindi si verifica con `read_text`.
+- **Frizioni del secondo test su Sublime Text.** L'agente aveva ricevuto più volte
+  «Another turn is using the desktop», «Use list_computer_apps first» dopo
+  `open_app`, una lettura OCR «cla» al posto di «ciao» e nessuna immagine con
+  `read_text` e `screenshot:true`. Cause e correzioni:
+  - `llm.rs` rilascia la sessione desktop prima di ogni strumento diverso dal
+    computer; `destroy()` della fascia è asincrono e la label `computer-use`
+    restava registrata finché l'event loop non elaborava l'evento Destroyed.
+    `Banner::show` ora serializza le aperture con un mutex statico e attende che
+    la label sparisca. `wait_for_desktop` usa `try_lock` e un solo timeout
+    monotono di 30 s, iniziato prima di acquisire il mutex: ogni tentativo
+    controlla la cancellazione del turno, anche con due turni in coda. Tra i
+    tentativi attende al massimo 50 ms e mai oltre il budget residuo. Se scade
+    restituisce «Another chat is using the desktop…»; **Ferma** del turno in
+    attesa restituisce `agent_cancelled`, anche quando la fascia è già libera.
+    Il mutex acquisito resta protetto fino al caricamento della nuova fascia.
+    Gira sempre fuori dal thread principale, senza bloccare l'event loop.
+  - La sessione ricreata aveva il catalogo delle app vuoto: `open_app` lo carica
+    se manca. `GUIDANCE`, le descrizioni degli strumenti e il campo `next` di
+    `open_app` indicano la sequenza `list_computer_apps` → `open_app` →
+    `list_windows` → `focus_window` → azione, invece di farla scoprire dagli
+    errori; il messaggio senza osservazione invita a usare `focus_window`.
+  - `read_text` senza `element` ignorava `screenshot:true`: `Look::Text(bool)`
+    codifica ora anche il JPEG quando richiesto.
+  - `native::ocr` ingrandisce la cattura 3× con CatmullRom prima di
+    `Windows.Media.Ocr` (2× o 1× se supera `OcrEngine::MaxImageDimension`) e
+    riporta i centri delle righe ai pixel originali. Esperimento esplorativo
+    precedente su 180 casi (12 testi
+    × 3 temi × 5 font, ClearType): 1× 107 corretti, 2× CatmullRom 138, 3×
+    Triangle 162, 3× CatmullRom 169, 4× Triangle 161. In release il
+    ridimensionamento 3× costa circa 165 ms su 1600×1000 e 219 ms su 1920×1080;
+    il solo percorso OCR su una finestra grande è stimato intorno a un secondo,
+    esclusi cattura e accessibilità. Queste misure non sono una garanzia sulla
+    latenza o sull'accuratezza delle app reali. Restano errori occasionali, per
+    esempio su Segoe 11 chiaro su fondo scuro.
+  - Le frizioni restanti (`type` che scrive nel campo a fuoco, editor di Sublime
+    senza controllo UIA) restano coperte da `type` con `x`/`y` e da `read_text`.
+  Test di regressione scritti prima delle correzioni e falliti come atteso: la
+  fixture OCR con Consolas 10 «1    ciao» su fondo #303841 leggeva «c Iao»;
+  `indicator_stops_its_turn_without_focusing_an_app`, che riapre la fascia subito
+  dopo averla chiusa, falliva con «Another turn is using the desktop». Dopo le
+  correzioni passano entrambi. Tre nuove regressioni hanno inoltre riprodotto
+  il blocco non annullabile sul mutex, il riavvio del timeout dopo l'acquisizione
+  e l'apertura nonostante una cancellazione già ricevuta. Con `try_lock` passano
+  tutte: due turni attendono insieme mentre il mutex è occupato, uno viene
+  annullato e l'altro scade senza aspettare il rilascio del proprietario.
+  Passano le 20 verifiche selezionate dal filtro `computer` (fixture ignorate
+  sicure incluse, prova con input reale esclusa). Non provato con un turno reale
+  dell'agente né su Sublime in primo piano.
 - **Precedenza all'utente.** La fascia non attivante `computer-use` mostra lo
   stato anche tra chiamate consecutive. Per la sola durata della sessione desktop,
   `computer/idle.rs` distingue i pacchetti `SendInput` contrassegnati da AuraChat

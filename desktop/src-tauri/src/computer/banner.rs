@@ -2,9 +2,32 @@ use tauri::WebviewWindow;
 #[cfg(windows)]
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use std::sync::Arc;
+#[cfg(windows)]
+use std::{sync::{Mutex, MutexGuard, TryLockError}, time::{Duration, Instant}};
 use crate::agent_runs::Cancellation;
 
 pub(super) struct Banner(WebviewWindow);
+
+#[cfg(windows)]
+fn wait_for_desktop<'a>(opening: &'a Mutex<()>, stop: &Cancellation, timeout: Duration, mut is_open: impl FnMut() -> bool) -> Result<MutexGuard<'a, ()>, String> {
+    let since = Instant::now();
+    loop {
+        if stop.is_cancelled() {return Err("agent_cancelled".into());}
+        let remaining = timeout.saturating_sub(since.elapsed());
+        if remaining.is_zero() {
+            return Err("Another chat is using the desktop (its indicator is at the top of the screen). Try again when it has finished.".into());
+        }
+        let guard = match opening.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(guard) = guard {
+            if !is_open() {return Ok(guard);}
+        }
+        std::thread::sleep(Duration::from_millis(50).min(remaining));
+    }
+}
 
 impl Banner {
     #[cfg(not(windows))]
@@ -13,9 +36,9 @@ impl Banner {
     #[cfg(windows)]
     pub fn show(app: &tauri::AppHandle, stop:Arc<Cancellation>, phase: &str) -> Result<Self, String> {
         const LABEL: &str = "computer-use";
-        if app.get_webview_window(LABEL).is_some() {
-            return Err("Another turn is using the desktop. Wait until it releases control.".into());
-        }
+        static OPENING: Mutex<()> = Mutex::new(());
+        // The previous indicator closes asynchronously and another chat may hold the desktop: wait instead of failing.
+        let _opening = wait_for_desktop(&OPENING, &stop, Duration::from_secs(30), || app.get_webview_window(LABEL).is_some())?;
         let monitor = app.primary_monitor().map_err(|e| e.to_string())?.ok_or("No desktop monitor available")?;
         let area = monitor.work_area();
         let scale = monitor.scale_factor();
@@ -61,6 +84,76 @@ impl Drop for Banner {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_wait_cancels_and_times_out_two_queued_turns() {
+        let opening = Mutex::new(());
+        let owner = opening.lock().unwrap();
+        let cancelled = Cancellation::default();
+        let expiring = Cancellation::default();
+        let start = std::sync::Barrier::new(3);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            for (id, stop) in [(0, &cancelled), (1, &expiring)] {
+                let (opening, start, tx) = (&opening, &start, tx.clone());
+                scope.spawn(move || {
+                    start.wait();
+                    let result = wait_for_desktop(opening, stop, Duration::from_millis(300), || false).map(drop);
+                    tx.send((id, result)).unwrap();
+                });
+            }
+            start.wait();
+            std::thread::sleep(Duration::from_millis(50));
+            cancelled.cancel();
+            let first = rx.recv_timeout(Duration::from_millis(200));
+            let second = rx.recv_timeout(Duration::from_secs(1));
+            // Release before asserting so even a blocking-lock regression can finish its workers.
+            drop(owner);
+            assert_eq!(first.unwrap(), (0, Err("agent_cancelled".into())));
+            let (id, result) = second.unwrap();
+            assert_eq!(id, 1);
+            assert!(result.unwrap_err().starts_with("Another chat is using the desktop"));
+        });
+        assert!(opening.try_lock().is_ok());
+    }
+
+    #[test]
+    fn desktop_wait_shares_one_deadline_for_lock_and_window() {
+        let opening = Mutex::new(());
+        let owner = opening.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let stop = Cancellation::default();
+                let since = Instant::now();
+                tx.send(()).unwrap();
+                let result = wait_for_desktop(&opening, &stop, Duration::from_millis(600), || true).map(drop);
+                (result, since.elapsed())
+            });
+            rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+            drop(owner);
+            let (result, elapsed) = worker.join().unwrap();
+            assert!(result.unwrap_err().starts_with("Another chat is using the desktop"));
+            assert!(elapsed >= Duration::from_millis(600), "{elapsed:?}");
+            assert!(elapsed < Duration::from_millis(850), "The lock wait reset the deadline: {elapsed:?}");
+        });
+        let stop = Cancellation::default();
+        let guard = wait_for_desktop(&opening, &stop, Duration::from_secs(1), || false).unwrap();
+        assert!(matches!(opening.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+        drop(guard);
+        assert!(opening.try_lock().is_ok());
+    }
+
+    #[test]
+    fn desktop_wait_rejects_cancellation_even_when_available() {
+        let opening = Mutex::new(());
+        let stop = Cancellation::default();
+        stop.cancel();
+        assert_eq!(wait_for_desktop(&opening, &stop, Duration::from_secs(1), || false).unwrap_err(), "agent_cancelled");
+        assert!(opening.try_lock().is_ok());
+    }
+
     #[test]
     #[ignore = "Briefly shows only the indicator in a dedicated WebView2 test app; no desktop input"]
     fn indicator_stops_its_turn_without_focusing_an_app() {
@@ -88,6 +181,8 @@ mod tests {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                     drop(banner);
+                    // The next computer tool of the same turn reopens it while the old one is still closing.
+                    drop(Banner::show(&handle,Arc::new(Cancellation::default()),"read")?);
                     Ok(())
                 })();
                 let _=tx.send(result);handle.exit(0);

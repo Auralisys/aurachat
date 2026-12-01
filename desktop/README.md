@@ -2021,7 +2021,10 @@ Altri strumenti del modello, con gli stessi permessi degli strumenti di progetto
 Su Windows l'agente principale può anche usare il computer, come per il browser:
 
 - `list_windows` elenca le finestre aperte; `list_computer_apps` cerca le app
-  avviabili dal menu Start. `computer_action/open_app` accetta un ID del catalogo.
+  avviabili dal menu Start. `computer_action/open_app` accetta un ID del catalogo e
+  lo ricarica da solo se il turno non l'ha ancora letto. La sequenza tipica, che
+  il modello trova già nella guida degli strumenti, è `list_computer_apps` →
+  `open_app` → `list_windows` → `focus_window` sulla nuova finestra → azione.
 - `inspect_window` elenca fino a 150 controlli accessibili della finestra in primo
   piano, senza screenshot. Per passare a un'altra finestra si usa `focus_window`.
   Il modello può fare clic su un controllo, digitare nel campo indicato (`type`),
@@ -2043,7 +2046,15 @@ Su Windows l'agente principale può anche usare il computer, come per il browser
   invece di scrivere nel campo che aveva già il focus; se il clic non cade su un
   campo il testo va in quello già a fuoco, per cui si verifica con un nuovo
   `read_text`. L'OCR usa la lingua del profilo di Windows (ripiego `en-US`); se
-  fallisce l'errore è `computer_ocr_failed` e resta `screenshot_computer`.
+  fallisce l'errore è `computer_ocr_failed` e resta `screenshot_computer`. Con
+  `screenshot:true` il risultato include anche l'immagine della finestra.
+- Prima dell'OCR la cattura viene ingrandita 3× (CatmullRom): a grandezza reale
+  l'OCR di Windows legge male il testo piccolo con ClearType («c Iao» invece di
+  «ciao»). La fixture con Consolas 10 su fondo scuro verifica la lettura di
+  «ciao» e le coordinate, che restano in pixel della finestra. L'ingrandimento
+  aggiunge lavoro, soprattutto su finestre grandi; se il triplo supera il limite
+  dell'OCR (`MaxImageDimension`) scende a 2× o 1×. L'OCR resta fallibile:
+  titolo e barra di stato sono indizi, non una conferma del testo del documento.
 
 **Puoi riprendere il mouse o la tastiera in qualsiasi momento.** La fascia in
 alto distingue osservazione, azione e preparazione del passo successivo. Se
@@ -2053,6 +2064,14 @@ consecutivi di inattività AuraChat ricontrolla la finestra e il bersaglio prima
 di riprendere. Se parte di un'azione è già stata inviata, chiede al modello di
 verificarne l'esito, senza reinviarla automaticamente. **Ferma** annulla il turno
 anche durante il conto alla rovescia: in quel caso non riparte.
+
+Il computer è usato da un solo turno alla volta. Se un'altra chat ha la fascia
+aperta, o la fascia del passo precedente si sta ancora chiudendo, lo strumento
+aspetta che si liberi invece di fallire subito. Dopo 30 secondi restituisce
+«Another chat is using the desktop…». Il limite include sia la coda per aprire
+la fascia sia l'attesa della chiusura precedente: non riparte a ogni passaggio.
+**Ferma** del turno in attesa lo annulla anche se altri turni sono in coda;
+un turno annullato non apre una nuova fascia.
 
 La prima volta in una chat compare **Consentire al modello di usare il computer?**
 con **Consenti per questa chat**. Il consenso resta in memoria per quella chat fino
