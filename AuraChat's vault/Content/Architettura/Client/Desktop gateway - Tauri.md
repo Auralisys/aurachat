@@ -1558,6 +1558,25 @@ arresto delle shell avviate. Aggiunti:
   ValuePattern non richiede la clipboard. I controlli password sono esclusi.
   `list_computer_apps` cerca in `Get-StartApps`; `open_app` accetta solo un ID
   del catalogo. Il risultato normale è strutturato, l'immagine è su richiesta.
+- **Testo senza controlli (OCR).** Alcune app, come l'editor di Sublime Text, non
+  espongono il testo tramite UIA: nel test dell'agente il contenuto si deduceva da
+  titolo, barra di stato e screenshot. `read_text` senza `element` esegue ora
+  `Windows.Media.Ocr` (lingua del profilo utente, ripiego `en-US`) sui pixel
+  catturati della finestra in primo piano, in `native::ocr` (BGRA in una
+  `SoftwareBitmap`, COM inizializzato come per UIA). Non invia immagini: il
+  risultato ha `source:"ocr"` e `lines` con `{text, x, y}`, dove x e y sono il
+  centro della riga, unione dei riquadri delle sue parole, negli stessi pixel dello
+  screenshot, al massimo 200 righe o 8000 caratteri (`truncated:true`). Screenshot
+  e firme delle zone vengono aggiornati come per `screenshot_computer`, quindi un
+  clic successivo su quelle coordinate vale. `type` con `x`/`y` (senza `element`)
+  valida il testo, clicca il punto, attende 150 ms, controlla che finestra e
+  processo siano ancora quelli osservati, rilegge il campo a fuoco e digita;
+  il rilevamento di un cambio di focus (`computer_focus_changed`) era già coperto
+  e non è cambiato. Un errore di Windows diventa `computer_ocr_failed`.
+  Limiti noti: sempre la finestra intera, nessuna regione o lingua scelta dal
+  modello; la fascia di AuraChat non è esclusa dalla cattura e può comparire tra le
+  righe se sovrappone la finestra; se il clic non cade su un campo il testo va in
+  quello già a fuoco nella stessa finestra, quindi si verifica con `read_text`.
 - **Precedenza all'utente.** La fascia non attivante `computer-use` mostra lo
   stato anche tra chiamate consecutive. Per la sola durata della sessione desktop,
   `computer/idle.rs` distingue i pacchetti `SendInput` contrassegnati da AuraChat

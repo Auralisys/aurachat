@@ -2029,9 +2029,21 @@ Su Windows l'agente principale può anche usare il computer, come per il browser
   il testo (`read_text`, massimo 4096 caratteri). I campi password sono esclusi.
 - Per app che non espongono i controlli, `screenshot_computer` cattura il desktop
   o la finestra in primo piano (JPEG, lato massimo 1600 px). Clic, trascinamento e
-  rotella usano i pixel dell'ultima osservazione del turno: se la geometria o
-  la zona da cliccare sono cambiate serve una nuova osservazione. Il risultato
-  di un'azione non include un'immagine a meno di richiedere `screenshot:true`.
+  rotella usano i pixel dell'ultima osservazione con pixel del turno (screenshot o
+  `read_text` con OCR): se la geometria o la zona da cliccare sono cambiate serve
+  una nuova osservazione. Il risultato di un'azione non include un'immagine a meno
+  di richiedere `screenshot:true`.
+- Se il campo che serve non compare tra i controlli (un editor come Sublime Text
+  mostra solo menu e pulsanti), `read_text` **senza `element`** legge con l'OCR di
+  Windows il testo visibile della finestra in primo piano, senza inviare immagini.
+  Il risultato ha `source:"ocr"` e `lines`, al massimo 200 righe o 8000 caratteri
+  (`truncated:true` se tagliato): ogni riga ha `text` e il suo centro `x`,`y` negli
+  stessi pixel di `screenshot_computer`, quindi un clic o un `type` con `x`,`y`
+  valgono subito dopo. `type` con `x`,`y` fa prima clic su quel punto e poi digita,
+  invece di scrivere nel campo che aveva già il focus; se il clic non cade su un
+  campo il testo va in quello già a fuoco, per cui si verifica con un nuovo
+  `read_text`. L'OCR usa la lingua del profilo di Windows (ripiego `en-US`); se
+  fallisce l'errore è `computer_ocr_failed` e resta `screenshot_computer`.
 
 **Puoi riprendere il mouse o la tastiera in qualsiasi momento.** La fascia in
 alto distingue osservazione, azione e preparazione del passo successivo. Se
@@ -2061,6 +2073,8 @@ stessa richiesta di consenso e le stesse etichette di avanzamento.
 # Fixture isolate per controlli Unicode/password e pulsante Ferma; nessun input su altre app:
 & .\desktop\tests\run-native.ps1 -TestArguments @('background_fixture_verifies_unicode','--ignored')
 & .\desktop\tests\run-native.ps1 -TestArguments @('indicator_stops_its_turn','--ignored')
+# OCR su un'immagine disegnata da PowerShell; nessuna finestra e nessun input:
+& .\desktop\tests\run-native.ps1 -TestArguments @('ocr_reads_text_lines','--ignored')
 # Prova reale su una finestra fixture WinForms in primo piano per qualche secondo:
 $env:AURACHAT_DESKTOP_SMOKE='1'; & .\desktop\tests\run-native.ps1 -TestArguments @('real_fixture_window','--ignored','--nocapture')
 ```
