@@ -1232,6 +1232,7 @@ impl Completion<'_> {
                 } else {(self.activity)("__activity",&event.to_string());}
             };
             let mut created_chats = 0;
+            let mut desktop = crate::computer::DesktopUse::default();
             let mut link_calls = 0;
             let mut plan = if agent.is_none() {self.plan.clone()} else {None};
             let mut tool_sequence = 0;
@@ -1413,6 +1414,7 @@ impl Completion<'_> {
                 let mut round_images = Vec::new();
                 let mut calls = calls.iter().peekable();
                 while let Some(call) = calls.next() {
+                    if !crate::computer::handles(call["function"]["name"].as_str().unwrap_or("")) {desktop.release();}
                     if delegate && call["function"]["name"] == "create_subagent" {
                         let mut batch = vec![call];
                         while batch.len() < 4 && calls.peek().is_some_and(|call|call["function"]["name"]=="create_subagent") {
@@ -1495,7 +1497,7 @@ impl Completion<'_> {
                         }
                     } else if delegate && crate::computer::handles(name) {
                         match &self.runtime {
-                            Some(runtime) => crate::computer::execute(runtime, name, &parsed).await,
+                            Some(runtime) => crate::computer::execute(runtime, &mut desktop, name, &parsed).await,
                             None => serde_json::json!({"error":"Tool unavailable for this task"}),
                         }
                     } else if matches!(name,"list_mcp_servers"|"import_mcp_server"|"configure_mcp_server"|"remove_mcp_server"|"list_mcp_tools"|"call_mcp_tool"|"fetch_web_page") && (self.runtime.is_some() || self.project.as_ref().is_some_and(|p|!p.roots.is_empty())) {

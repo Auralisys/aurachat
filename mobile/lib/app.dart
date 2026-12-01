@@ -2669,7 +2669,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                           'Il modello potrà vedere le finestre aperte e lo schermo del computer '
                                           'e usare mouse e tastiera nelle altre app, mai nelle finestre di AuraChat. '
                                           'Solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
-                                          'Gli screenshot vengono inviati al modello configurato.',
+                                          'Il modello può cercare e aprire app. Screenshot e testo dei controlli richiesti '
+                                          'vengono inviati al modello configurato. Se usi mouse o tastiera, il modello aspetta '
+                                          '5 secondi di inattività. Ferma, nella fascia sul computer, annulla il turno.',
                                         ),
                                       if (approval['action']?['kind'] ==
                                           'reference_access') ...[
@@ -2897,6 +2899,8 @@ const _actionLabels = {
   'find_project_files': 'Trova file',
   'view_project_image': 'Guarda immagine',
   'list_windows': 'Elenca finestre',
+  'inspect_window': 'Leggi controlli finestra',
+  'list_computer_apps': 'Cerca applicazioni',
   'screenshot_computer': 'Screenshot del computer',
   'computer_action': 'Usa il computer',
 };

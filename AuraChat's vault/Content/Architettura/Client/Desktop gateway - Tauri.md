@@ -1549,10 +1549,29 @@ arresto delle shell avviate. Aggiunti:
   di una finestra, JPEG ≤ 1600 px in `IMAGES_KEY`; per una finestra fino a 150
   controlli UIA con coordinate in pixel dello screenshot) e `computer_action`
   (SendInput: clic, trascinamento, rotella, testo `KEYEVENTF_UNICODE` ≤ 2000
-  caratteri, accordi ≤ 20 × 4 tasti, `focus_window`). L'ultimo screenshot è
-  salvato in `SHOTS` per `(owner, conversazione)` con origine e scala: le
-  coordinate seguono la finestra se si è spostata. Le finestre del processo di
-  AuraChat (radice `GA_ROOT`) sono rifiutate per clic e tastiera.
+  caratteri, accordi ≤ 20 × 4 tasti, `focus_window`). L'osservazione ora è locale al
+  turno: HWND/PID, focus, controlli con RuntimeId, geometria e firme delle zone
+  dello screenshot. Una finestra spostata o un bersaglio cambiato invalida le
+  coordinate; le finestre di AuraChat (radice `GA_ROOT`) sono escluse.
+- **Accessibilità e avvio.** `inspect_window` non cattura immagini. Clic,
+  `type`, `set_value` e `read_text` risolvono di nuovo il controllo UIA;
+  ValuePattern non richiede la clipboard. I controlli password sono esclusi.
+  `list_computer_apps` cerca in `Get-StartApps`; `open_app` accetta solo un ID
+  del catalogo. Il risultato normale è strutturato, l'immagine è su richiesta.
+- **Precedenza all'utente.** La fascia non attivante `computer-use` mostra lo
+  stato anche tra chiamate consecutive. Per la sola durata della sessione desktop,
+  `computer/idle.rs` distingue i pacchetti `SendInput` contrassegnati da AuraChat
+  dagli eventi esterni di mouse e tastiera. Conserva soltanto l'istante di attività
+  e un contatore, non i tasti o le coordinate. La fascia e il worker usano lo stesso
+  orologio monotono: ogni intervento rinnova la pausa di cinque secondi.
+  Alla ripresa si ricontrollano finestra e destinazione. Un'azione non ancora
+  inviata può riprovare; una parzialmente consegnata richiede verifica esplicita
+  dell'esito. **Ferma** annulla il turno anche in pausa. A fine turno o passando
+  a strumenti diversi vengono rilasciati fascia, monitor e osservazione. Il conto
+  alla rovescia scrive i secondi per esteso («Ripresa automatica tra 5 secondi»,
+  «tra 1 secondo»; in inglese «Resuming automatically in 5 seconds»); in pausa la
+  fascia usa il colore di avviso del tema e nelle fasi normali aggiunge «Puoi
+  intervenire».
 - **Consenso** (`permissions.rs`, `approvals.rs`). Nuova azione `computer`, con
   ambito `chat_session` come `reference_access`: concessione in memoria nel set
   `computer` di `ReferenceAccess`, cancellata da logout, cambio account e uscita;
@@ -1569,10 +1588,20 @@ arresto delle shell avviate. Aggiunti:
   Etichette e icone di avanzamento in `chat-progress.js`, `it.json`/`en.json` e
   `turn_history.dart`.
 
-Verifiche: 42 test Rust mirati, `operations-flow.cjs` (card computer),
-`chat-progress.cjs`, `flutter analyze` e `turn_history_test.dart`. La prova reale
-`real_fixture_window_is_seen_clicked_and_typed` (ignorata, `AURACHAT_DESKTOP_SMOKE=1`)
-è stata eseguita una volta: controlli UIA trovati, clic, testo Unicode e pulsante
-funzionanti. Il campo conteneva però anche tre caratteri digitati da tastiera fisica
-durante la prova. Non è stata provata con un modello reale né su app eseguite come
-amministratore.
+Verifiche del 1 dicembre 2026, sempre su fixture isolate: i 15 test Rust del modulo
+`computer` (con quelli ignorati, esclusa la prova reale) coprono pausa e ripresa a
+scadenza, annullamento dell'attesa, input contrassegnato da AuraChat, nessun nuovo
+invio dopo un'azione già consegnata, nessun ciclo con la stessa finestra, controlli
+Unicode e password su una finestra WinForms non attivante e pulsante **Ferma** della
+fascia nativa. La suite Rust completa non ignorata passa (213 test, 0 falliti, 16
+ignorati perché richiedono servizi reali o input fisico). Passano anche
+`operations-flow.cjs`, `chat-progress.cjs`, `flutter analyze` e
+`turn_history_test.dart` (11 test).
+
+Non verificato: pausa e ripresa con un modello reale, app eseguite come
+amministratore, schermo bloccato e app prive di UI Automation (solo pixel). La prova
+reale `real_fixture_window_is_seen_clicked_and_typed` (ignorata,
+`AURACHAT_DESKTOP_SMOKE=1`) nella prima versione trovò i controlli e digitò testo
+Unicode, ma il campo conteneva anche tre caratteri della tastiera fisica usata durante
+la prova; l'origine non è stata dimostrata e non è stata ripetuta con la seconda
+versione.

@@ -371,6 +371,8 @@ const _actionLabels = {
   'find_project_files': 'Trova file',
   'view_project_image': 'Guarda immagine',
   'list_windows': 'Elenca finestre',
+  'inspect_window': 'Leggi controlli finestra',
+  'list_computer_apps': 'Cerca applicazioni',
   'screenshot_computer': 'Screenshot del computer',
   'computer_action': 'Usa il computer',
   'create_subagent': 'Crea agente',

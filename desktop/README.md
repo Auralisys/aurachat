@@ -2020,32 +2020,47 @@ Altri strumenti del modello, con gli stessi permessi degli strumenti di progetto
 
 Su Windows l'agente principale può anche usare il computer, come per il browser:
 
-- `list_windows` elenca le finestre visibili nella barra delle applicazioni.
-- `screenshot_computer` cattura lo schermo intero o una finestra, in JPEG con lato
-  massimo di 1600 px. La cattura di una finestra elenca anche fino a 150 controlli
-  UI Automation (pulsanti, campi, link…) con le loro coordinate.
-- `computer_action` esegue clic, doppio clic, clic destro, spostamento,
-  trascinamento, scorrimento, testo (fino a 2000 caratteri), combinazioni di tasti
-  (`ctrl+s`, `tab tab enter`) e porta una finestra in primo piano. Dopo l'azione
-  restituisce un nuovo screenshot, salvo `screenshot:false`. Le coordinate sono i
-  pixel dell'ultimo screenshot della chat.
+- `list_windows` elenca le finestre aperte; `list_computer_apps` cerca le app
+  avviabili dal menu Start. `computer_action/open_app` accetta un ID del catalogo.
+- `inspect_window` elenca fino a 150 controlli accessibili della finestra in primo
+  piano, senza screenshot. Per passare a un'altra finestra si usa `focus_window`.
+  Il modello può fare clic su un controllo, digitare nel campo indicato (`type`),
+  sostituirne il valore (`set_value`, massimo 2000 caratteri Unicode) o leggerne
+  il testo (`read_text`, massimo 4096 caratteri). I campi password sono esclusi.
+- Per app che non espongono i controlli, `screenshot_computer` cattura il desktop
+  o la finestra in primo piano (JPEG, lato massimo 1600 px). Clic, trascinamento e
+  rotella usano i pixel dell'ultima osservazione del turno: se la geometria o
+  la zona da cliccare sono cambiate serve una nuova osservazione. Il risultato
+  di un'azione non include un'immagine a meno di richiedere `screenshot:true`.
+
+**Puoi riprendere il mouse o la tastiera in qualsiasi momento.** La fascia in
+alto distingue osservazione, azione e preparazione del passo successivo. Se
+intervieni, mostra **«In pausa: stai usando il computer»** e il conto alla
+rovescia. Ogni tuo input fa ripartire i cinque secondi. Dopo cinque secondi
+consecutivi di inattività AuraChat ricontrolla la finestra e il bersaglio prima
+di riprendere. Se parte di un'azione è già stata inviata, chiede al modello di
+verificarne l'esito, senza reinviarla automaticamente. **Ferma** annulla il turno
+anche durante il conto alla rovescia: in quel caso non riparte.
 
 La prima volta in una chat compare **Consentire al modello di usare il computer?**
 con **Consenti per questa chat**. Il consenso resta in memoria per quella chat fino
 al logout o all'uscita da AuraChat; non passa ad altre chat e il reviewer
 automatico non può concederlo. In **Accesso completo** non viene chiesto. Le
 finestre di AuraChat sono sempre escluse: clic sopra di esse e digitazione con
-AuraChat attiva vengono rifiutati. Gli screenshot vengono inviati al provider
+AuraChat attiva vengono rifiutati. Gli screenshot e il testo richiesto vengono inviati al provider
 configurato, quindi chiudi prima ciò che non vuoi mostrare; il contenuto dello
-schermo è trattato come dato non affidabile. Le azioni portano la finestra in primo
-piano e usano il vero mouse e la vera tastiera: mentre il modello lavora non usarli,
-altrimenti i tuoi tasti finiscono nella finestra di destinazione. Windows rifiuta
+schermo è trattato come dato non affidabile. Il rilevatore di inattività non salva
+i tasti premuti, i movimenti del puntatore o il testo digitato. La pausa non
+annulla gli input già consegnati a Windows. Windows rifiuta
 l'input verso app eseguite come amministratore e a schermo bloccato. Su macOS e
 Linux gli strumenti del computer non vengono offerti. Il companion mobile mostra la
 stessa richiesta di consenso e le stesse etichette di avanzamento.
 
 ```powershell
 & .\desktop\tests\run-native.ps1 -TestArguments @('computer','project_files','permissions','approvals')
+# Fixture isolate per controlli Unicode/password e pulsante Ferma; nessun input su altre app:
+& .\desktop\tests\run-native.ps1 -TestArguments @('background_fixture_verifies_unicode','--ignored')
+& .\desktop\tests\run-native.ps1 -TestArguments @('indicator_stops_its_turn','--ignored')
 # Prova reale su una finestra fixture WinForms in primo piano per qualche secondo:
 $env:AURACHAT_DESKTOP_SMOKE='1'; & .\desktop\tests\run-native.ps1 -TestArguments @('real_fixture_window','--ignored','--nocapture')
 ```
