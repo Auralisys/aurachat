@@ -220,3 +220,37 @@ Dettagli in [[Desktop gateway - Tauri]].
 Da fare: login Mobbin reale, cookie/password WebView2 e macOS da verificare;
 Whisper (whisper.cpp con Vulkan per GPU AMD) non è implementato, la dettatura resta
 su Cohere Transcribe.
+
+## Cantiere v3 e Super agents — 1 dicembre 2026 (in pausa)
+
+Punto di ripresa sintetico; la documentazione completa si scrive alla ripresa.
+
+**Integrato e provato** nel branch `lorenzofiorini-hype-aurachat-v3-super-agents`:
+database locale `aurachat.db` (SQLite WAL) come fonte delle letture, outbox e
+sincronizzazione a delta di progetti e conversazioni, lucchetti per le
+riscritture, migrazione v3 con backup, verifica, marcatore e rollback (provata
+solo su dati di prova), schede in linea nei messaggi e kit UI dei Super agents
+(avatar, sigla, colore, stato). Rust: 234 test passati, 0 falliti; UI: 47
+eseguiti, unico fallimento `skills.cjs`, già presente prima del cantiere.
+Dettagli in [[Desktop gateway - Tauri]].
+
+**Lavori parziali**, ognuno su un proprio branch WIP non integrato:
+- `v3-agents`: backend Super agents (schema, validazione, organigramma).
+  **Non compila**: mancano i sottomoduli.
+- `v3-registry`: registro delle sessioni Codex/Claude/Copilot. Lettori scritti
+  ma non ancora inclusi nella build; agente PM non iniziato.
+- `v3-mobile`: regole Firestore versionate (7 test su emulatore, **non
+  pubblicate**), push degli agenti con finestra di 30 minuti nelle Functions (5
+  test, **non distribuite**), protocollo relay 11 e notifiche Windows con
+  avatar (da ricompilare dopo l'ultima modifica). Flutter non iniziato.
+- `v3-ui-a`: barra laterale Super agents, pagina Tutti, impostazioni e
+  organigramma. Solo analisi, nessun codice.
+- `v3-grill`: backend dell'addestramento con nodi di decisione e nuovi campi di
+  `ask_user` (4 test). Nuove schede domanda, piano e pannello a metà.
+
+**Non fatto:** migrazione dei dati reali, deploy di regole e Functions, merge
+dei rami WIP, revisione visiva contro l'anteprima approvata, suite complete, iOS.
+
+**Primo passo alla ripresa:** portare `v3-agents` e `v3-registry` alla
+compilazione, poi completare le altre aree, unire i rami nel branch di
+integrazione, collegarli, fare la revisione visiva e lanciare tutte le suite.
