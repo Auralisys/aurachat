@@ -16,8 +16,13 @@ const PAGE: usize = 300;
 const DAY_MS: i64 = 86_400_000;
 const TOMBSTONE_RETENTION_MS: i64 = 30 * DAY_MS;
 const MAX_BACKOFF_MS: i64 = 10 * 60_000;
-/// A `writing` lock older than this belongs to a device that stopped mid-rewrite.
+/// A `writing` lock older than this (on the writer's clock) belongs to a device that stopped
+/// mid-rewrite: a device holding the locked version takes it over.
 const LEASE_MS: i64 = 15 * 60_000;
+/// Devices without the locked version wait longer, so a device that has it can repair the chat whole.
+const ORPHAN_MS: i64 = 2 * LEASE_MS;
+/// One commit must finish within the 20 s HTTP timeout even on a slow uplink.
+const BATCH_BYTES: usize = 2 * 1024 * 1024;
 
 /// One sync pass over an account: its database, the Firestore client and the app hooks, kept apart
 /// so tests can run several devices against one in-memory Firestore.
@@ -237,7 +242,7 @@ fn batches(writes: Vec<Value>, capacity: usize) -> Result<Vec<Vec<Value>>, Strin
     let (mut current, mut bytes) = (vec![], 0usize);
     for write in writes {
         let size = serde_json::to_vec(&write).map_err(|e| e.to_string())?.len();
-        if !current.is_empty() && (current.len() >= capacity || bytes + size > 8 * 1024 * 1024) { out.push(std::mem::take(&mut current)); bytes = 0; }
+        if !current.is_empty() && (current.len() >= capacity || bytes + size > BATCH_BYTES) { out.push(std::mem::take(&mut current)); bytes = 0; }
         bytes += size; current.push(write);
     }
     if !current.is_empty() { out.push(current); }
@@ -305,13 +310,31 @@ async fn push_project(p: &Pass<'_>, id: &str) -> Result<Option<()>, String> {
 
 fn lease_key(id: &str) -> String { format!("push_lease:{id}") }
 
-/// Messages `(from, count)` that an unfinished multi-batch push of this computer may have written.
-fn lease(c: &Connection, id: &str) -> rusqlite::Result<Option<(i64, i64)>> {
+/// Messages `from..count` that an unfinished multi-batch push of this computer may have written, and
+/// when that push took its lock: retries keep that time, so a push that never completes goes stale.
+#[derive(Clone, Copy)]
+struct Lease { from: i64, count: i64, at: i64 }
+
+fn lease(c: &Connection, id: &str) -> rusqlite::Result<Option<Lease>> {
     let value: Option<String> = c.query_row("SELECT value FROM sync_state WHERE key=?1", [lease_key(id)], |r| r.get(0)).optional()?;
-    Ok(value.and_then(|v| { let (from, count) = v.split_once(',')?; Some((from.parse().ok()?, count.parse().ok()?)) }))
+    Ok(value.and_then(|v| {
+        let mut parts = v.split(',').map(|n| n.parse::<i64>().ok());
+        let (from, count) = (parts.next()??, parts.next()??);
+        Some(Lease { from, count, at: parts.next().flatten().unwrap_or_else(|| crate::data::now_millis() as i64) })
+    }))
 }
 
-fn set_lease(tx: &Connection, id: &str, (from, count): (i64, i64)) -> Result<(), String> { set_state(tx, &lease_key(id), &format!("{from},{count}")) }
+fn set_lease(tx: &Connection, id: &str, l: Lease) -> Result<(), String> { set_state(tx, &lease_key(id), &format!("{},{},{}", l.from, l.count, l.at)) }
+
+/// The `writing` map of a chat's metadata.
+struct Lock { device: String, epoch: i64, from: i64, count: i64, at: i64 }
+
+fn lock_of(meta: &Value) -> Option<Lock> {
+    let lock = meta.get("writing").filter(|w| w.is_object())?;
+    let int = |k: &str| lock.get(k).and_then(Value::as_i64).unwrap_or(0);
+    Some(Lock { device: lock.get("device").and_then(Value::as_str).unwrap_or_default().to_string(),
+        epoch: int("epoch"), from: int("from"), count: int("count"), at: int("at") })
+}
 
 fn clear_state(tx: &Connection, key: &str) -> Result<(), String> { sql(tx.execute("DELETE FROM sync_state WHERE key=?1", [key])).map(|_| ()) }
 
@@ -355,7 +378,7 @@ async fn push_conversation_once(p: &Pass<'_>, id: &str) -> Result<Option<()>, St
         return Ok(Some(()));
     }
     // An unfinished earlier attempt may have written past the current end: those messages go too.
-    let stale_end = row.remote_message_count.max(lease.map_or(0, |l| l.1));
+    let stale_end = row.remote_message_count.max(lease.map_or(0, |l| l.count));
     let mut writes = Vec::new();
     for (seq, body) in &dirty {
         let message: ChatMessage = serde_json::from_str(body).map_err(|e| e.to_string())?;
@@ -375,12 +398,15 @@ async fn push_conversation_once(p: &Pass<'_>, id: &str) -> Result<Option<()>, St
     let mut base = row.remote_update_time.clone();
     if !groups.is_empty() {
         let from = dirty.first().map_or(row.message_count, |d| d.0).min(row.message_count);
-        let range = lease.map_or((from, row.message_count), |(f, c)| (f.min(from), c.max(row.message_count)));
+        let range = match lease {
+            Some(l) => Lease { from: l.from.min(from), count: l.count.max(row.message_count), at: l.at },
+            None => Lease { from, count: row.message_count, at: crate::data::now_millis() as i64 },
+        };
         db.write(|tx| set_lease(tx, id, range))?;
         for group in groups {
-            let lock = json!({"writing":{"device":p.device,"epoch":row.epoch,"from":range.0,"count":range.1,"at":crate::data::now_millis() as i64}});
-            let mut guard = firestore::update_write(auth, &chat, &lock, None)?;
-            guard["updateMask"] = json!({"fieldPaths":["writing"]});
+            let lock = json!({"writing":{"device":p.device,"epoch":row.epoch,"from":range.from,"count":range.count,"at":range.at}});
+            // `synced_at` moves too: every device sees the lock and can repair it if this push never ends.
+            let mut guard = synced(firestore::update_write(auth, &chat, &lock, None)?, &["writing".to_string()]);
             guard["currentDocument"] = precondition(&base);
             let result = fs.commit(auth, std::iter::once(guard).chain(group).collect()).await?;
             base = update_time_of(&result, 0);
@@ -597,19 +623,96 @@ async fn download_conversation(p: &Pass<'_>, id: &str, meta: &Value, update_time
     if meta.get("message_count").is_none() { return Ok(false); }
     let epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     let count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+    if let Some(lock) = lock_of(meta).filter(|l| l.from < count as i64) {
+        // This computer's own lock with nothing left to send here is abandoned too.
+        let age = if lock.device == p.device { i64::MAX } else { crate::data::now_millis() as i64 - lock.at };
+        if age < LEASE_MS { return Err("conversation_locked".into()); }
+        if holds_version(local, meta) {
+            db.write(|tx| take_over(tx, id, meta, update_time, &lock))?;
+            return Ok(false);
+        }
+        if age < ORPHAN_MS { return Err("conversation_locked".into()); }
+        repair_from_prefix(p, id, meta, update_time, &lock).await?;
+        return Ok(true);
+    }
     let from = download_from(local, epoch, meta.get("rewritten_from").and_then(Value::as_i64));
     let messages = read_history(p, &format!("users/{}/conversations/{id}", p.uid), meta, update_time, from, count).await?;
     db.write(|tx| apply_remote_conversation(tx, id, meta, update_time, from, &messages))?;
     Ok(true)
 }
 
-/// Reads messages `from..count` of the version `update_time`. Every message write commits together
-/// with a metadata write, so an unchanged version after reading means the messages belong to it.
+/// The local copy is exactly the remote version a lock was taken on: same epoch, same length.
+fn holds_version(local: Option<&ConversationRow>, meta: &Value) -> bool {
+    let int = |k: &str| meta.get(k).and_then(Value::as_i64).unwrap_or(0);
+    local.is_some_and(|l| l.deleted_at.is_none() && l.remote_epoch == int("epoch") && l.remote_message_count == int("message_count").max(0))
+}
+
+/// Takes over the stale lock of a device that stopped mid-rewrite: everything from the intact part on
+/// is written again on a newer epoch, and the push deletes whatever the abandoned one left past the end.
+fn take_over(tx: &Connection, id: &str, meta: &Value, update_time: &str, lock: &Lock) -> Result<(), String> {
+    let row = sql(conversation_row(tx, id))?.ok_or("conversation_not_found")?;
+    let remote_epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
+    let remote_count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let unsent_rewrite = if row.epoch > row.remote_epoch { row.rewritten_from } else { None };
+    let restart = lock.from.min(remote_count).min(unsent_rewrite.unwrap_or(i64::MAX)).clamp(0, row.message_count);
+    let epoch = row.epoch.max(remote_epoch).max(lock.epoch) + 1;
+    sql(tx.execute("UPDATE messages SET dirty=1, epoch=?3 WHERE conversation_id=?1 AND seq>=?2", params![id, restart, epoch]))?;
+    sql(tx.execute("UPDATE conversations SET epoch=?2, rewritten_from=?3, remote_update_time=?4 WHERE id=?1", params![id, epoch, restart, update_time]))?;
+    let count = lock.count.max(remote_count);
+    let held = sql(lease(tx, id))?;
+    set_lease(tx, id, Lease { from: held.map_or(restart, |l| l.from.min(restart)), count: held.map_or(count, |l| l.count.max(count)),
+        at: crate::data::now_millis() as i64 })?;
+    clear_state(tx, &defer_key(id))?;
+    let key = format!("conversation:{id}");
+    if sql(pending(tx, &key))? { Ok(()) } else { enqueue(tx, &key) }
+}
+
+/// Without the locked version, only the part before the lock is known to be intact: that part replaces
+/// the local copy and the lock is taken over so the chat ends there. Nothing is lost: unsent work here
+/// and the remote messages after the intact part, as found, are kept aside as conflict copies.
+async fn repair_from_prefix(p: &Pass<'_>, id: &str, meta: &Value, update_time: &str, lock: &Lock) -> Result<(), String> {
+    let count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let end = lock.from.clamp(0, count);
+    let chat = format!("users/{}/conversations/{id}", p.uid);
+    let messages = read_range(p, &chat, meta, update_time, 0, end as usize).await?;
+    // The rest mixes the old version with the abandoned rewrite, so its epochs are not checked.
+    let rest = match fetch_messages(p.fs, p.auth, &chat, end as usize, count as usize, i64::MAX).await {
+        Ok(rest) => rest,
+        Err(error) if deferrable(&error) => vec![],
+        Err(error) => return Err(error),
+    };
+    let saved = p.db.write(|tx| {
+        let mut saved = !rest.is_empty();
+        if let Some(row) = sql(conversation_row(tx, id))?.filter(|r| r.deleted_at.is_none()) {
+            let dirty: bool = sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND dirty=1)", [id], |r| r.get(0)))?;
+            if dirty || row.epoch != row.remote_epoch || row.message_count != row.remote_message_count { save_conflict(tx, &row, &p.device)?; saved = true; }
+        }
+        if !rest.is_empty() {
+            let found: Vec<ChatMessage> = messages.iter().chain(&rest).cloned().collect();
+            let mut conversation = meta.clone();
+            if let Some(fields) = conversation.as_object_mut() { fields.remove("writing"); fields.insert("message_count".into(), json!(found.len())); }
+            insert_conflict(tx, id, &conversation, &found)?;
+        }
+        let mut prefix = meta.clone();
+        prefix["message_count"] = json!(end);
+        apply_remote_conversation(tx, id, &prefix, update_time, 0, &messages)?;
+        take_over(tx, id, meta, update_time, lock)?;
+        Ok(saved)
+    })?;
+    if saved { p.emit("sync-conflict", json!({"owner":p.uid,"conversation_id":id,"deleted":false})); }
+    Ok(())
+}
+
+/// Reads messages `from..count` of the version `update_time`, refusing while a push rewrites them.
 async fn read_history(p: &Pass<'_>, chat: &str, meta: &Value, update_time: &str, from: usize, count: usize) -> Result<Vec<ChatMessage>, String> {
-    if let Some(lock) = meta.get("writing").filter(|w| w.is_object()) {
-        // A push in progress (or abandoned) rewrites messages before `count`; appends past it do not matter.
-        if lock.get("from").and_then(Value::as_i64).unwrap_or(0) < count as i64 { return Err("conversation_locked".into()); }
-    }
+    // A push in progress (or abandoned) rewrites messages before `count`; appends past it do not matter.
+    if lock_of(meta).is_some_and(|l| l.from < count as i64) { return Err("conversation_locked".into()); }
+    read_range(p, chat, meta, update_time, from, count).await
+}
+
+/// Every message write commits together with a metadata write, so an unchanged version after
+/// reading means the messages belong to it.
+async fn read_range(p: &Pass<'_>, chat: &str, meta: &Value, update_time: &str, from: usize, count: usize) -> Result<Vec<ChatMessage>, String> {
     if from >= count { return Ok(vec![]); }
     let epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     let messages = fetch_messages(p.fs, p.auth, chat, from, count, epoch).await?;
@@ -700,8 +803,12 @@ fn forget_conversation(tx: &Connection, id: &str, deleted_at: i64) -> Result<(),
 
 fn save_conflict(tx: &Connection, row: &ConversationRow, device: &str) -> Result<(), String> {
     let messages = crate::store::read_messages(tx, &row.id)?;
-    let body = json!({"conversation":conversation_document(row, device),"messages":messages}).to_string();
-    sql(tx.execute("INSERT INTO sync_conflicts(conversation_id,created_at,body) VALUES(?1,?2,?3)", params![row.id, crate::data::now_millis() as i64, body])).map(|_| ())
+    insert_conflict(tx, &row.id, &conversation_document(row, device), &messages)
+}
+
+fn insert_conflict(tx: &Connection, id: &str, conversation: &Value, messages: &[ChatMessage]) -> Result<(), String> {
+    let body = json!({"conversation":conversation,"messages":messages}).to_string();
+    sql(tx.execute("INSERT INTO sync_conflicts(conversation_id,created_at,body) VALUES(?1,?2,?3)", params![id, crate::data::now_millis() as i64, body])).map(|_| ())
 }
 
 /// Same epoch on both sides: remote appends come first, then this computer's unsent messages.
@@ -741,27 +848,24 @@ async fn resolve_conflict(p: &Pass<'_>, id: &str) -> Result<Resolution, String> 
     };
     let remote_epoch = meta.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     let remote_count = meta.get("message_count").and_then(Value::as_i64).unwrap_or(0).max(0);
-    if let Some(lock) = meta.get("writing").filter(|w| w.is_object()) {
-        let int = |k: &str| lock.get(k).and_then(Value::as_i64).unwrap_or(0);
-        if lock.get("device").and_then(Value::as_str) == Some(p.device.as_str()) {
+    if let Some(lock) = lock_of(&meta) {
+        let time = update_time.clone().unwrap_or_default();
+        if lock.device == p.device {
             // This computer's own unfinished push: continue from the version its lock created.
             db.write(|tx| sql(tx.execute("UPDATE conversations SET remote_update_time=?2 WHERE id=?1", params![id, update_time])).map(|_| ()))?;
             return Ok(Resolution::Retry);
         }
-        if now - int("at") < LEASE_MS { return Err("conversation_locked".into()); }
+        let age = now - lock.at;
+        if age < LEASE_MS { return Err("conversation_locked".into()); }
         // The other device stopped mid-rewrite: its range is written again on a newer epoch.
-        db.write(|tx| {
-            let row = sql(conversation_row(tx, id))?.ok_or("conversation_not_found")?;
-            let epoch = row.epoch.max(remote_epoch).max(int("epoch")) + 1;
-            // Unless a version this computer never saw was completed meanwhile, the part before the lock is intact.
-            let restart = if (remote_epoch, remote_count) == (row.remote_epoch, row.remote_message_count) { int("from").clamp(0, row.message_count) } else { 0 };
-            sql(tx.execute("UPDATE messages SET dirty=1, epoch=?3 WHERE conversation_id=?1 AND seq>=?2", params![id, restart, epoch]))?;
-            sql(tx.execute("UPDATE conversations SET epoch=?2, rewritten_from=min(coalesce(rewritten_from, ?3), ?3), remote_update_time=?4 WHERE id=?1",
-                params![id, epoch, restart, update_time]))?;
-            let count = int("count").max(remote_count);
-            let held = sql(lease(tx, id))?;
-            set_lease(tx, id, held.map_or((restart, count), |(f, c)| (f.min(restart), c.max(count))))
-        })?;
+        if holds_version(Some(&row), &meta) {
+            db.write(|tx| take_over(tx, id, &meta, &time, &lock))?;
+            return Ok(Resolution::Retry);
+        }
+        // A version this computer never saw was completed before the lock: it is not overwritten.
+        if age < ORPHAN_MS { return Err("conversation_locked".into()); }
+        repair_from_prefix(p, id, &meta, &time, &lock).await?;
+        p.emit("data-changed", json!({"owner":uid,"conversation_id":id}));
         return Ok(Resolution::Retry);
     }
     let deleted = meta.get("deleted_at").and_then(Value::as_i64);
@@ -1081,6 +1185,144 @@ mod tests {
         assert_eq!(a.history(), appended);
         assert_eq!(a.conflicts(), [rewritten]);
         assert_eq!(remote(&fake).1, appended);
+    }
+
+    /// Dates the remote lock `ms` back, as if its device had stopped that long ago.
+    fn age_lock(fake: &Fake, ms: i64) {
+        let at = crate::data::now_millis() as i64 - ms;
+        fake.apply(vec![json!({"update":{"name":META,"fields":{"writing":{"mapValue":{"fields":{"at":{"integerValue":at.to_string()}}}}}},
+            "updateMask":{"fieldPaths":["writing.at"]}})]).unwrap();
+    }
+
+    /// `base` with every message from the 10th on replaced: a two-batch rewrite that starts at 10.
+    fn rewritten_from_ten(base: &[ChatMessage]) -> Vec<ChatMessage> {
+        base[..10].iter().cloned().chain(texts("a", base.len()).into_iter().skip(10)).collect()
+    }
+
+    fn fails_at_second_commit(fake: &Fake) { at_second_commit(fake, || Box::pin(async { Err("network".to_string()) })); }
+
+    #[test]
+    fn a_device_behind_waits_and_never_overwrites_a_version_it_has_not_seen() {
+        let fake = Arc::new(Fake::default());
+        let (a, b, c) = (Device::new(&fake, "A"), Device::new(&fake, "B"), Device::new(&fake, "C"));
+        a.write(texts("o", 450));
+        run(async { a.sync_push().await; b.sync_pull(true).await; c.sync_pull(true).await; });
+        // C completes V1; B never sees it. A starts V2 from message 10 and stops after one batch.
+        let v1 = texts("c", 450);
+        c.write(v1.clone());
+        run(async { c.sync_push().await; a.sync_pull(false).await; });
+        assert_eq!(a.history(), contents(&v1));
+        fails_at_second_commit(&fake);
+        a.write(rewritten_from_ten(&v1));
+        run(a.sync_push());
+        fake.clear_hook();
+        let mut mine = texts("o", 450);
+        mine.push(message("user", "b-append"));
+        b.write(mine.clone());
+        let mine = contents(&mine);
+        // Past the lease B still waits: only a device holding V1 can rewrite the locked part safely.
+        age_lock(&fake, LEASE_MS + 60_000);
+        run(b.sync_push());
+        assert_eq!(b.outbox_error(), Some(Some("conversation_locked".into())));
+        let (epoch, history, locked) = remote(&fake);
+        assert_eq!((epoch, locked), (1, true), "B overwrote V1 with a version based on V0");
+        assert_eq!(history[..10], contents(&v1)[..10]);
+        // Nobody repaired it: B ends the chat at the intact part of V1 and keeps the rest aside.
+        age_lock(&fake, ORPHAN_MS + 60_000);
+        b.due();
+        run(b.sync_push());
+        assert_eq!(b.outbox_error(), None);
+        let v1_prefix = contents(&v1)[..10].to_vec();
+        assert_eq!(remote(&fake), (3, v1_prefix.clone(), false));
+        assert_eq!(b.history(), v1_prefix);
+        let conflicts = b.conflicts();
+        assert_eq!(conflicts.len(), 2);
+        assert_eq!(conflicts[0], mine);
+        assert_eq!((conflicts[1].len(), &conflicts[1][..10], conflicts[1][10].as_str(), conflicts[1][449].as_str()), (450, &v1_prefix[..], "a10", "c449"));
+        // A comes back: the remote wins and its rewrite is kept aside, not lost.
+        run(settle(&[&a, &b]));
+        assert_eq!(a.history(), v1_prefix);
+        assert_eq!(a.conflicts(), [contents(&rewritten_from_ten(&v1))]);
+    }
+
+    #[test]
+    fn a_reader_holding_the_version_repairs_a_stale_lock_and_new_devices_import_the_chat() {
+        let fake = Arc::new(Fake::default());
+        let (a, b) = (Device::new(&fake, "A"), Device::new(&fake, "B"));
+        let original = texts("o", 450);
+        a.write(original.clone());
+        run(async { a.sync_push().await; b.sync_pull(true).await; });
+        fails_at_second_commit(&fake);
+        a.write(rewritten_from_ten(&original));
+        run(a.sync_push());
+        fake.clear_hook();
+        let d = Device::new(&fake, "D");
+        run(async { b.sync_pull(false).await; d.sync_pull(true).await; });
+        assert_eq!((b.deferred(), d.deferred()), (1, 1));
+        assert!(d.history().is_empty());
+        age_lock(&fake, LEASE_MS + 60_000);
+        run(d.sync_pull(false));
+        assert_eq!(d.deferred(), 1, "a device without the version cut the chat while one holding it could repair it");
+        // B only reads this chat, but it holds the locked version: it takes the lock over instead of waiting forever.
+        run(async { b.sync_pull(false).await; b.sync_push().await; });
+        assert_eq!(b.outbox_error(), None);
+        assert_eq!(remote(&fake), (2, contents(&original), false));
+        run(d.sync_pull(false));
+        assert_eq!(d.history(), contents(&original));
+        assert_eq!((b.deferred(), d.deferred()), (0, 0));
+        run(settle(&[&a, &b, &d]));
+        assert_eq!(a.history(), contents(&original));
+        assert_eq!(a.conflicts(), [contents(&rewritten_from_ten(&original))]);
+    }
+
+    #[test]
+    fn a_new_device_alone_repairs_an_orphaned_lock_without_losing_messages() {
+        let fake = Arc::new(Fake::default());
+        let a = Device::new(&fake, "A");
+        let original = texts("o", 450);
+        a.write(original.clone());
+        run(a.sync_push());
+        fails_at_second_commit(&fake);
+        a.write(rewritten_from_ten(&original));
+        run(a.sync_push());
+        fake.clear_hook();
+        let d = Device::new(&fake, "D");
+        age_lock(&fake, LEASE_MS + 60_000);
+        run(d.sync_pull(true));
+        assert_eq!(d.deferred(), 1);
+        age_lock(&fake, ORPHAN_MS + 60_000);
+        run(async { d.sync_pull(false).await; d.sync_push().await; });
+        let prefix = contents(&original)[..10].to_vec();
+        assert_eq!(remote(&fake), (2, prefix.clone(), false));
+        assert_eq!(d.history(), prefix);
+        assert_eq!(d.deferred(), 0);
+        // The part after the intact one, as found: A's first batch, then the untouched original messages.
+        let kept = d.conflicts();
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].len(), kept[0][10].as_str(), kept[0][408].as_str(), kept[0][409].as_str()), (450, "a10", "a408", "o409"));
+    }
+
+    #[test]
+    fn a_push_that_keeps_failing_keeps_the_time_of_its_lock() {
+        let (fake, a, _b, _, _) = rewrite_and_append();
+        let lock_at = |fake: &Fake| firestore::document_fields(&fake.document(META).unwrap()).unwrap()["writing"]["at"].as_i64();
+        // Every attempt writes its first batch and fails on the last one.
+        fake.set_hook(Box::new(|_: usize, writes: &[Value]| -> crate::firestore_fake::HookFuture {
+            let last = writes.iter().any(|w| w["update"]["name"] == META
+                && w["updateMask"]["fieldPaths"].as_array().is_some_and(|p| p.iter().any(|f| f == "message_count")));
+            Box::pin(async move { if last { Err("network".to_string()) } else { Ok(()) } })
+        }));
+        run(a.sync_push());
+        let first = lock_at(&fake);
+        assert!(first.is_some());
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            a.due();
+            run(a.sync_push());
+            assert_eq!(a.outbox_error(), Some(Some("network".into())));
+            assert_eq!(lock_at(&fake), first, "a retry refreshed the lock, so it would never go stale");
+        }
+        fake.clear_hook();
     }
 
     #[test]
