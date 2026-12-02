@@ -607,3 +607,12 @@ fn a_running_turn_shows_its_plan_steps_and_its_waits() {
     assert!(runtime::wait_activity(&db, &chat, Some("question")).unwrap().is_none(), "a finished turn waits for nothing");
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
 }
+
+#[test]
+fn notices_take_their_kind_from_the_first_card() {
+    assert_eq!(runtime::notice_kind(&[]), "message");
+    assert_eq!(runtime::notice_kind(&[json!({"type": "report", "title": "Report"})]), "report");
+    assert_eq!(runtime::notice_kind(&[json!({"kind": "card", "id": "d", "card": {"type": "dossier"}})]), "blocked");
+    assert_eq!(runtime::notice_kind(&[json!({"type": "team_package"}), json!({"type": "report"})]), "question");
+    assert_eq!(runtime::notice_kind(&[json!({"type": "agent_thread"})]), "message");
+}

@@ -434,14 +434,29 @@ pub(crate) fn post(app: &tauri::AppHandle, owner: &str, agent: &str, content: St
     let cx = Ctx::new(&state.store, owner);
     let name = ensure_chats(&cx, agent)?;
     let id = direct_id(agent);
+    let kind = notice_kind(&cards);
     append_when_idle(app, owner, &id, vec![agent_message(agent, content.clone(), cards)])?;
     cx.db()?.write(|tx| sql(tx.execute("UPDATE agents SET unread=unread+1 WHERE id=?1", [agent])).map(|_| ()))?;
     emit_agents(app, &[agent]);
     if notify {
-        // v3:merge notify_agent
-        crate::companion::notify(app, "chat", &new_id("n_"), &id, &name, &crate::companion::notification_preview(&content, 180));
+        let (avatar_text, avatar_color): (String, String) = cx.db()?.read(|c| c.query_row("SELECT avatar_text, avatar_color FROM agents WHERE id=?1",
+            [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional())?.unwrap_or_default();
+        crate::companion::notify_agent(app, crate::companion::AgentNotice { agent_id: agent.into(), name, avatar_text, avatar_color,
+            conversation_id: id.clone(), body: content, via: None, kind: kind.into() });
     }
     Ok(id)
+}
+
+/// Kind of the notice for a message of the agent, from its first card: a report, a question for the
+/// user, a blocked session (the PM's dossier) or a plain message.
+pub(crate) fn notice_kind(cards: &[Value]) -> &'static str {
+    let card = cards.first().map(|card| if card["kind"] == "card" { &card["card"] } else { card });
+    match card.and_then(|card| card["type"].as_str()) {
+        Some("report") => "report",
+        Some("question") | Some("mandate") | Some("team_package") | Some("profile_proposal") => "question",
+        Some("dossier") => "blocked",
+        _ => "message",
+    }
 }
 
 /// Model, endpoint and key a Super agent answers with: its own model or the user's active one.
