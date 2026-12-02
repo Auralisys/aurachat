@@ -265,3 +265,48 @@ su `SharedPreferences.getInstance()` (corretto dalla 2.5.2); senza dispositivi n
 `loading=false` l'app mostrava «Nessun PC». Il lock ora usa la 2.5.4 (con lo SDK
 installato si sono riallineati anche `matcher`, `meta`, `test_api`,
 `vector_math`). Serve una nuova build mobile.
+
+## v3, Super agents e notifiche come conversazioni — 2 dicembre 2026
+
+Parte mobile di AuraChat v3 (piano, sezioni 1, 5 e 9). Provata con
+`flutter test` e su emulatore Android; **iOS e telefoni fisici non verificati**.
+
+- **Indice v3** (`lib/history_v3.dart`). L'elenco delle chat si costruisce da
+  `users/{uid}/projects` e `conversations` con le regole di lettura del piano
+  (marcatori `deleted_at`, lucchetto `writing`, `epoch` / `rewritten_from`);
+  `companion/state` non viene più letto. `metadataVersion` usa `synced_at`.
+- **Protocollo 11.** Un PC con `RELAY_PROTOCOL` minore di 11 non è selezionabile
+  e mostra l'invito ad aggiornare AuraChat sul PC.
+- **Messaggi degli agenti** (`lib/agent_avatar.dart`). Nelle chat di un agente
+  ogni messaggio mostra sigla, colore e nome dell'autore; un messaggio senza
+  `author` è attribuito all'agente della chat. La scheda `ask_user`
+  (`lib/question_card.dart`) mostra `title`, `recommended`, `why` e `round`; le
+  schede in linea sconosciute mostrano titolo e testo.
+- **Finestra di 30 minuti.** Aprire la chat di un agente sul telefono scrive
+  l'osservazione `agent:{id}` per 30 minuti, oltre a quella della chat. Un push
+  parte solo se la chat o uno dei suoi agenti è osservato; un turno iniziato
+  dentro la finestra notifica ancora la propria fine (fino a 2 minuti dopo) e,
+  mentre gira oltre la finestra, solo domande e blocchi. Desktop
+  (`PushWatches::proof`) e Function (`watchAllows`) eseguono gli stessi casi di
+  `functions/watch-window.cases.json`.
+- **Notifiche Android come conversazioni** (`lib/agent_push.dart`, plugin locale
+  `packages/agent_shortcuts`). Le notifiche degli agenti arrivano solo come
+  dati: l'app disegna una `MessagingStyle` con l'agente come `Person`, avatar
+  grande, risposta in linea e una scorciatoia di lunga durata per chat (apre la
+  chat esatta). Da Android 7.1 a 10 più chat dello stesso agente possono
+  comparire come scorciatoie omonime. Le sigle non ASCII non vengono disegnate
+  nell'immagine della notifica.
+- **iOS**: raggruppamento per agente (`thread-id`), categoria di risposta e
+  callback di registrazione pronti; l'avatar richiede una Notification Service
+  Extension con `INSendMessageIntent`, da costruire su un Mac.
+
+Test: `test/history_v3_test.dart`, `test/agent_push_test.dart`,
+`test/agent_ui_test.dart`, `test/prompt_edit_test.dart` e
+`integration_test/agent_notifications_test.dart` (emulatore: MessagingStyle,
+raggruppamento, risposta in linea, scorciatoia valida).
+
+Verifica del 2 dicembre 2026: `flutter analyze` senza problemi, `flutter test`
+127 passati, test su emulatore Android 1 passato. Non verificati: iOS, consegna
+FCM/APNs reale, dispositivo Android fisico, avvio da scorciatoia o da notifica
+su dispositivo, rimozione delle scorciatoie all'uscita dall'account. Serve una
+nuova build mobile, che va distribuita solo insieme all'attivazione della v3.

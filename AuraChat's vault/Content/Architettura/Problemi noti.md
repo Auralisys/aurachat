@@ -18,12 +18,29 @@ Le vecchie configurazioni stringificate vengono lette e convertite al salvataggi
 
 Le regole proprietario sono state pubblicate il 17 ottobre 2026 e verificate con
 403 su un percorso valido di un altro UID; la regola globale permissiva è stata
-rimossa. Regole e indici restano gestiti manualmente in console, vedi
+rimossa. Regole e indici restano gestiti manualmente in console (la v3 li versiona
+nel repository, non ancora pubblicati), vedi
 [[Firebase - trasporto e push]].
 La cronologia è stata separata dal documento utente: tree leggero nel parent,
 conversazioni e messaggi nelle subcollection per UID. Il limite del parent resta
 1 MiB, ma i testi e gli allegati non lo occupano più. Migrazione e verifica CRUD
 remota completate; dettagli in [[Firebase - trasporto e push]].
+
+## AuraChat v3 non ancora attivata — 2 dicembre 2026
+
+Il codice v3 è sul ramo di integrazione e non in uso. Limiti confermati:
+
+- **Migrazione e regole non eseguite.** Nessun account reale migrato; le
+  regole v3 di `firestore.rules` non sono pubblicate. Un `firebase deploy` senza
+  `--only functions` le pubblicherebbe, vedi [[Firebase - trasporto e push]].
+- **Messaggi divisi in parti.** Se una riscrittura lunga separa in gruppi
+  diversi le parti dello stesso messaggio, la lettura (`fetch_messages`) può
+  fallire: rischio residuo emerso in revisione, non riprodotto con dati reali.
+- **Notifiche degli agenti.** Su iOS manca l'avatar (serve una Notification
+  Service Extension da costruire su Mac). Su Windows il clic dal Centro notifiche
+  richiede un attivatore COM e un app ID registrati dall'installazione; nelle
+  build di sviluppo il nome dell'app nel toast è «Windows PowerShell». FCM/APNs
+  reali e telefoni fisici non sono stati provati.
 
 ## iOS e turni live — 18 ottobre 2026
 

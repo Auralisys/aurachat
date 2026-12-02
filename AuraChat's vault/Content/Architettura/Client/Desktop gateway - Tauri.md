@@ -1772,3 +1772,61 @@ Rust non ignorata 234 passati, 0 falliti, 15 ignorati (servizi reali o input
 fisico); 13 test della revisione della sincronizzazione, di cui 4 falliti sul codice
 precedente come atteso. Non verificato: migrazione su un account reale, più PC
 reali, Firestore remoto.
+
+## 2 dicembre 2026 — Super agents: servizi locali e notifiche
+
+Seconda parte di AuraChat v3 (piano, sezioni 3, 6–7 e 9). Codice integrato e
+provato con database in memoria e provider finto; nessun agente reale creato e
+nessun provider reale chiamato nei test.
+
+- **Dati** (`super_agents.rs`, script aggiunto a `localdb::schemas()`): `agents`,
+  `agent_profile_versions`, `agent_memory` con `agent_memory_fts` (FTS5),
+  `agent_examples`, `agent_messages`, `agent_tasks`, `agent_timers`,
+  `agent_journal`, `agent_mandates`, `agent_follows`, `agent_usage`,
+  `agent_idempotency`, `agent_packages` e `grill_nodes`. Tutto resta in
+  `aurachat.db`; le chat degli agenti passano dallo store e dall'outbox come le
+  altre.
+- **Chat fisse.** `{agent_id}-direct` (titolo «{nome}») e `{agent_id}-training`
+  («{nome} · Addestramento»); la squadra ha una chat `team_management`
+  «Gestisci squadra» con id `team_<uuid>` salvato in `meta.team_chat_id`. Nella
+  chat di addestramento risponde AuraChat, senza i permessi né il budget
+  dell'agente; registra solo `profile_version`.
+- **Identità e organigramma.** Nome, ruolo, sigla di al massimo 2 grafemi
+  (predefinita: il primo carattere del nome in maiuscolo), colore `#RRGGBB`
+  (predefinito `#8B3FE0`), un solo capo per agente, cicli rifiutati.
+  Eliminazione sicura con anteprima: i diretti passano al capo, profilo e
+  addestramento vengono rimossi, i permessi `agent:{id}` cancellati; la chat
+  diretta resta ma perde `agent_id` (le chat non hanno un flag «archiviata»).
+- **Profilo versionato** sempre nel contesto del turno, dopo le istruzioni
+  dell'app; memorie ed esempi cercati con FTS5 (scaduti e superati esclusi)
+  prima della richiesta. Proposta, applicazione, rifiuto, ripristino e diff.
+- **Mandati.** Nascono da un messaggio reale dell'utente (`request_ref`), hanno
+  ambito e scadenza (30 giorni se non indicata); i messaggi tra agenti non
+  concedono permessi. Un capo non può cambiare regole scritte dall'utente e le
+  modifiche al proprio addestramento tornano sempre all'utente. Un mandato di
+  progetto vale solo nelle chat di quel progetto.
+- **Messaggi e deleghe** con provenienza (`hop`, `chain`): al massimo 6 chiamate
+  per turno e 3 passaggi; il quarto diventa la domanda «Vuoi inoltrarlo tu?».
+  Un agente in pausa riceve i messaggi ma non avvia turni.
+- **Budget, diario e timer.** Il blocco per budget ha motivo `budget`; un turno
+  annullato viene conteggiato. I report giornalieri (`daily@HH:MM`) vanno al capo
+  o all'utente. Permessi per agente `ask` / `auto` / `full` nell'ambito
+  `agent:{id}`.
+- **Interfaccia e modello usano gli stessi servizi**: 32 comandi Tauri
+  (`agent_*`, `agents_*`, `team_chat_open`, `set_agent_permission_mode`) e 5
+  tool del modello (`manage_agents`, `train_agent`, `message_agent`,
+  `ask_agent`, `delegate`). L'attività degli agenti esce con l'evento
+  `super-agent-activity`; `agent-activity` resta dei subagenti.
+- **Notifiche.** Un messaggio dell'agente nella sua chat (`post_to_direct_chat`)
+  e la fine di un suo turno usano `companion::notify_agent` con nome, sigla e
+  colore. Il tipo viene dalla prima scheda: `report`, `question` (domanda,
+  mandato, pacchetto, proposta di profilo), `blocked` (dossier o turno fallito),
+  altrimenti `message`. La chat di addestramento mantiene la notifica di
+  AuraChat. I turni degli agenti passano da `run_chat` e quindi da `live-turn`,
+  che aggiorna le finestre di osservazione del telefono (vedi
+  [[Companion mobile - Flutter]]).
+
+Verifiche del 2 dicembre 2026 sul ramo di integrazione: suite Rust non ignorata
+262 passati, 0 falliti, 16 ignorati (servizi reali o input fisico). Non
+verificato: comportamento nell'app avviata, provider reali, notifiche su
+telefoni reali.
