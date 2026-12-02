@@ -1954,6 +1954,13 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
 - quando una sessione si blocca per un limite d'uso, la scansione scrive un
   avviso con la card del dossier nella chat diretta di ogni PM e lo notifica
   con nome e avatar dell'agente;
+- quando un limite settimanale verificato (quello che Codex scrive a ogni
+  turno) arriva al 90%, ogni PM riceve un solo avviso per finestra, con la
+  data di ripristino; le quote sconosciute o scadute non avvisano mai;
+- all'inizio di ogni turno in una chat di progetto, se Codex, Claude Code o
+  Copilot hanno una sessione in corso sullo stesso progetto o in una sua
+  cartella, il contesto del modello lo segnala e gli chiede di avvisarti prima
+  di scrivere file, cambiare il repository o usare git;
 - i timer di ripresa e attesa stanno in `agent_timers` e li esegue lo
   scheduler degli agenti: se l'agente è in pausa o fermo il timer aspetta, se è
   eliminato il timer viene scartato;
@@ -1963,5 +1970,5 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
 
 Non collegato: nessuna vista dell'interfaccia ascolta `ext-sessions-changed`;
 le sessioni compaiono nella card del dossier e nel pannello dell'agente, che si
-aggiorna con `agents-changed`. Verifiche: suite Rust 294 passati, 0 falliti,
+aggiorna con `agents-changed`. Verifiche: suite Rust 296 passati, 0 falliti,
 16 ignorati.

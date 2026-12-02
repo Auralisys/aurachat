@@ -273,7 +273,9 @@ Unito anche `v3-registry`: registro in sola lettura delle sessioni Codex,
 Claude Code e Copilot, dossier di ripresa e agente PM, collegato agli agenti
 con `follow_chat` e timer salvati in `aurachat.db`. Il PM cerca anche tra
 tutte le chat AuraChat (`search_chats`) e prepara il dossier inverso, da una
-chat AuraChat a Codex o Claude Code (`chat_dossier`). Tutti e cinque i rami di
+chat AuraChat a Codex o Claude Code (`chat_dossier`). Avvisa quando il limite
+settimanale di Codex arriva al 90% e, prima di modificare un progetto, segnala
+se un altro strumento ci sta già lavorando. Tutti e cinque i rami di
 lavoro sono ora nel branch di integrazione. La preparazione della migrazione
 (prove di migrazione e rollback su fixture) procede in una sessione separata.
 Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
