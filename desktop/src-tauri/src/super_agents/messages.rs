@@ -242,7 +242,7 @@ pub(crate) async fn deliver(app: tauri::AppHandle, owner: String, sent: Sent) ->
     let cx = Ctx::new(&state.store, &owner);
     ensure_chats(&cx, &recipient)?;
     let chat = direct_id(&recipient);
-    let can_start = running_state(&cx.db()?, &recipient).is_ok();
+    let can_start = running_state(&*cx.db()?, &recipient).is_ok();
     let message = ChatMessage { author: Some(MessageAuthor { agent_id: sent.from.clone(), via: sent.via.clone(), on_behalf_of_user: false }), profile_version: None,
         role: "user".into(), content: sent.text.clone(), attachments: vec![], feedback: None, activity: vec![], created_at: Some(now() as u64), pastes: vec![] };
     for _ in 0..7200 {

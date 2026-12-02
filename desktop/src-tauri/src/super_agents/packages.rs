@@ -29,7 +29,7 @@ pub(crate) fn normalize(change: &Value, c: &Connection, refs: &[String]) -> Resu
     let boss_ok = |boss: &Value| -> Result<(), String> {
         match boss {
             Value::Null => Ok(()),
-            Value::String(b) if b.strip_prefix("ref:").is_some_and(|r| refs.iter().any(|x| x == r)) => Ok(()),
+            Value::String(b) if b.starts_with("ref:") => if refs.iter().any(|x| Some(x.as_str()) == b.strip_prefix("ref:")) { Ok(()) } else { Err("invalid_ref".into()) },
             Value::String(b) => if agent_live(c, b)? { Ok(()) } else { Err("agent_not_found".into()) },
             _ => Err("invalid_change".into()),
         }
@@ -99,8 +99,9 @@ fn resolve(value: &Value, created: &HashMap<String, String>) -> Result<Value, St
     }
 }
 
-fn run(cx: &Ctx, grant: &Grant, change: &Value, request_ref: Option<&Value>, created: &mut HashMap<String, String>) -> Result<String, String> {
-    let actor = Actor::User;
+/// Runs one normalized change through the agent services; returns the agent it touched.
+pub(crate) fn run(cx: &Ctx, actor: &Actor, grant: &Grant, change: &Value, request_ref: Option<&Value>, created: &mut HashMap<String, String>) -> Result<String, String> {
+    let actor = actor.clone();
     let agent = change["agent_id"].as_str().unwrap_or_default();
     match change["op"].as_str().unwrap_or_default() {
         "create" => {
@@ -126,20 +127,28 @@ fn run(cx: &Ctx, grant: &Grant, change: &Value, request_ref: Option<&Value>, cre
 /// `agent_package_apply` (the user's action): runs every change; failures are reported per change
 /// (`{index, op, error}`) and the package becomes `partial`. Returns the package and the touched agents.
 pub(crate) fn apply(cx: &Ctx, id: &str) -> Result<(Value, Vec<String>), String> {
+    let grant = Grant::Package(id.to_string());
+    apply_as(cx, id, &Actor::User, &|_, _| Ok(grant.clone()))
+}
+
+/// Applies a proposed package as `actor`; `grant_for` authorizes each change right before it runs
+/// (the package itself for the user, a covering mandate for a boss agent).
+pub(crate) fn apply_as(cx: &Ctx, id: &str, actor: &Actor, grant_for: &dyn Fn(&Value, &HashMap<String, String>) -> Result<Grant, String>) -> Result<(Value, Vec<String>), String> {
     let db = cx.db()?;
     let package = db.read(|c| Ok(get(c, id)))??;
     if package["state"] != "proposed" { return Ok((package, vec![])); }
-    let grant = Grant::Package(id.to_string());
     let request_ref = package["request_ref"].clone();
     let request_ref = (!request_ref.is_null()).then_some(&request_ref);
     let (mut errors, mut touched, mut created) = (vec![], vec![], HashMap::new());
     for (index, change) in package["changes"].as_array().into_iter().flatten().enumerate() {
-        match run(cx, &grant, change, request_ref, &mut created) {
+        let grant = grant_for(change, &created);
+        let result = match &grant { Ok(grant) => run(cx, actor, grant, change, request_ref, &mut created), Err(error) => Err(error.clone()) };
+        match result {
             Ok(agent) => touched.push(agent),
             Err(error) => {
                 if let Some(agent) = change["agent_id"].as_str() {
-                    db.write(|tx| journal(tx, Entry { agent, actor: "user".into(), action: change["op"].as_str().unwrap_or("update"), request_ref,
-                        grant: Some(&grant), before: None, after: None, outcome: "failed", detail: json!({"package_id": id, "error": error}) }))?;
+                    db.write(|tx| journal(tx, Entry { agent, actor: actor.label(), action: change["op"].as_str().unwrap_or("update"), request_ref,
+                        grant: grant.as_ref().ok(), before: None, after: None, outcome: "failed", detail: json!({"package_id": id, "error": error}) }))?;
                 }
                 errors.push(json!({"index": index, "op": change["op"], "error": error}));
             }

@@ -1,0 +1,571 @@
+use super::agents::{self, direct_id, training_id};
+use super::memory::{self, Answer, AnswerFuture, Provider};
+use super::messages::{self, Provenance};
+use super::org::Org;
+use super::runtime::{self, AgentTurn, Seat};
+use super::{mandates, packages, profile, tools, validate, Actor, Ctx, Grant};
+use crate::llm::{ChatMessage, MessageAuthor, Usage};
+use crate::store::Store;
+use serde_json::{json, Value};
+
+const UID: &str = "u";
+
+fn store() -> Store { Store::memory(UID) }
+
+fn create(cx: &Ctx, name: &str, boss: Option<&str>) -> String {
+    let agent = agents::create(cx, &Actor::User, &Grant::User, &json!({"name": name, "reports_to": boss}), None, None).unwrap();
+    agent["id"].as_str().unwrap().to_string()
+}
+
+fn message(role: &str, text: &str, author: Option<&str>) -> ChatMessage {
+    ChatMessage { role: role.into(), content: text.into(), attachments: vec![], feedback: None, activity: vec![], created_at: Some(1), pastes: vec![],
+        author: author.map(|a| MessageAuthor { agent_id: a.into(), via: vec![], on_behalf_of_user: false }), profile_version: None }
+}
+
+/// Appends a message to a chat; returns its `request_ref`.
+fn say(cx: &Ctx, chat: &str, m: ChatMessage) -> Value {
+    let saved = runtime::append_to_chat(cx.store, UID, chat, vec![m]).unwrap();
+    json!({"conversation_id": chat, "message_index": saved.messages.len() - 1})
+}
+
+fn model(agent: &str) -> Actor { Actor::Model { agent: Some(agent.into()), conversation: direct_id(agent) } }
+
+fn agent(cx: &Ctx, id: &str) -> Value { cx.db().unwrap().read(|c| Ok(agents::get(c, id))).unwrap().unwrap() }
+
+fn org(cx: &Ctx) -> Org { cx.db().unwrap().read(Org::load).unwrap() }
+
+fn add_rules(cx: &Ctx, actor: &Actor, id: &str, texts: &[&str]) -> Value {
+    let changes: Vec<Value> = texts.iter().map(|t| json!({"op": "add", "text": t, "section": "rules"})).collect();
+    profile::propose(cx, actor, id, &json!(changes), &Value::Null, None, None).unwrap()
+}
+
+#[test]
+fn identity_is_validated_like_the_ui() {
+    assert_eq!(validate::name("  Ada  ").unwrap(), "Ada");
+    assert_eq!(validate::name("   ").unwrap_err(), "name_required");
+    assert_eq!(validate::monogram("👩‍💻A").unwrap(), "👩‍💻A");
+    assert_eq!(validate::monogram("ÉÈ").unwrap(), "ÉÈ");
+    assert_eq!(validate::monogram("ABC").unwrap_err(), "invalid_monogram");
+    assert_eq!(validate::color("#abc").unwrap(), "#AABBCC");
+    assert_eq!(validate::color("8b3fe0").unwrap(), "#8B3FE0");
+    assert_eq!(validate::color("#12345").unwrap_err(), "invalid_color");
+    assert_eq!(validate::cadence("daily@09:30").unwrap(), "daily@09:30");
+    assert_eq!(validate::cadence("daily@24:00").unwrap_err(), "invalid_cadence");
+    assert_eq!(validate::budget(&json!({"daily_tokens": 0})).unwrap_err(), "invalid_budget");
+    assert_eq!(validate::budget(&json!({"daily_tokens": 10, "monthly_cost": null})).unwrap(), json!({"daily_tokens": 10}));
+
+    let s = store();
+    let cx = Ctx::new(&s, UID).with_models(["gpt".to_string()]);
+    let made = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": " élan "}), None, None).unwrap();
+    assert_eq!((made["name"].as_str(), made["avatar_text"].as_str(), made["avatar_color"].as_str(), made["report_cadence"].as_str()),
+        (Some("élan"), Some("É"), Some(validate::DEFAULT_COLOR), Some("on_task")));
+    for (draft, error) in [(json!({"name": "A", "avatar_text": "ABC"}), "invalid_monogram"), (json!({"name": "A", "avatar_color": "red"}), "invalid_color"),
+        (json!({"name": "A", "model": "other"}), "model_not_found"), (json!({"name": ""}), "name_required"), (json!({"name": "A", "report_cadence": "weekly"}), "invalid_cadence")] {
+        assert_eq!(agents::create(&cx, &Actor::User, &Grant::User, &draft, None, None).unwrap_err(), error);
+    }
+    let model = Actor::Model { agent: None, conversation: "team".into() };
+    assert_eq!(agents::create(&cx, &model, &Grant::User, &json!({"name": "A"}), None, None).unwrap_err(), "mandate_required");
+}
+
+#[test]
+fn create_is_idempotent_and_owns_fixed_chats() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let first = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada"}), None, Some("k1")).unwrap();
+    let again = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada"}), None, Some("k1")).unwrap();
+    assert_eq!(first["id"], again["id"]);
+    let id = first["id"].as_str().unwrap();
+    let tree = s.load_tree(UID).unwrap();
+    let (direct, training) = (tree.find_conversation(&direct_id(id)).unwrap(), tree.find_conversation(&training_id(id)).unwrap());
+    assert_eq!((direct.kind.as_str(), direct.agent_id.as_deref()), ("chat", Some(id)));
+    assert_eq!((training.kind.as_str(), training.agent_id.as_deref()), ("training", Some(id)));
+    assert_eq!(tree.conversations_all().filter(|c| c.agent_id.as_deref() == Some(id)).count(), 2);
+    let team = agents::team_chat(&cx).unwrap();
+    assert_eq!(agents::team_chat(&cx).unwrap(), team);
+    assert_eq!(cx.db().unwrap().meta(agents::TEAM_META).unwrap().as_deref(), Some(team.as_str()));
+    assert_eq!(s.load_tree(UID).unwrap().find_conversation(&team).unwrap().kind, "team_management");
+    let db = cx.db().unwrap();
+    assert_eq!(db.read(|c| runtime::seat(c, &direct_id(id))).unwrap(), Some(Seat::Agent(id.into())));
+    assert_eq!(db.read(|c| runtime::seat(c, &training_id(id))).unwrap(), Some(Seat::Training(id.into())));
+    assert_eq!(db.read(|c| runtime::seat(c, &team)).unwrap(), Some(Seat::Team));
+
+    let renamed = agents::update(&cx, &Actor::User, &Grant::User, id, &json!({"name": "Grace"}), None).unwrap();
+    assert_eq!(renamed["name"], "Grace");
+    let tree = s.load_tree(UID).unwrap();
+    assert_eq!(tree.find_conversation(&direct_id(id)).unwrap().title, "Grace");
+    assert_eq!(tree.find_conversation(&training_id(id)).unwrap().title, "Grace · Addestramento");
+}
+
+#[test]
+fn org_chart_rejects_cycles_and_depth_and_routes_through_bosses() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "A", None);
+    let b = create(&cx, "B", Some(&a));
+    let c = create(&cx, "C", Some(&b));
+    let d = create(&cx, "D", Some(&c));
+    let x = create(&cx, "X", None);
+    let err = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "E", "reports_to": d}), None, None).unwrap_err();
+    assert_eq!(err, "agent_depth");
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &a, &json!({"reports_to": c}), None).unwrap_err(), "agent_cycle");
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &a, &json!({"reports_to": a}), None).unwrap_err(), "agent_cycle");
+    // A has three levels below it: under X it would be five deep.
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &a, &json!({"reports_to": x}), None).unwrap_err(), "agent_depth");
+
+    let o = org(&cx);
+    let reasons = |id: &str| -> Vec<(Value, Value)> { o.boss_options(id).iter().map(|v| (v["id"].clone(), v["disabled"].clone())).collect() };
+    let options = reasons(&a);
+    assert_eq!(options[0], (Value::Null, Value::Null));
+    assert!(options.contains(&(json!(b), json!("own_branch"))) && options.contains(&(json!(d), json!("own_branch"))));
+    assert!(options.contains(&(json!(x), json!("too_deep"))));
+    let new_agent = reasons("new");
+    assert!(new_agent.contains(&(json!(d), json!("too_deep"))) && new_agent.contains(&(json!(c), Value::Null)));
+    assert_eq!(o.tree()["max_depth"], 4);
+
+    assert!(o.direct(&a, &x) && o.direct(&b, &a) && !o.direct(&c, &a));
+    assert_eq!(o.route(&d, &x).unwrap(), vec![c.clone(), b.clone(), a.clone()]);
+    assert_eq!(o.route(&a, &b).unwrap(), Vec::<String>::new());
+    assert_eq!(o.route(&a, "missing").unwrap_err(), "agent_not_found");
+}
+
+#[test]
+fn delete_previews_and_moves_reports_to_the_boss() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "A", None);
+    let b = create(&cx, "B", Some(&a));
+    let c = create(&cx, "C", Some(&b));
+    let d = create(&cx, "D", Some(&b));
+    add_rules(&cx, &Actor::User, &b, &["Rispondi in italiano"]);
+    memory::add(&cx, &Actor::User, &b, &json!({"body": "ricordo"})).unwrap();
+    let db = cx.db().unwrap();
+    db.write(|tx| crate::localdb::sql(tx.execute("INSERT INTO permissions(scope,mode) VALUES(?1,'full')", [crate::permissions::Permissions::agent_scope(&b)])).map(|_| ())).ok();
+
+    let preview = db.read(|c| Ok(agents::delete_preview(c, &b))).unwrap().unwrap();
+    assert_eq!(preview["new_boss"]["id"], json!(a));
+    let moved: Vec<&str> = preview["reassigned"].as_array().unwrap().iter().filter_map(|r| r["id"].as_str()).collect();
+    assert_eq!(moved, vec![c.as_str(), d.as_str()]);
+
+    let model = model(&a);
+    assert_eq!(agents::delete(&cx, &model, &Grant::User, &b, None).unwrap_err(), "mandate_required");
+    let result = agents::delete(&cx, &Actor::User, &Grant::User, &b, None).unwrap();
+    assert_eq!(result["reassigned"], json!([c, d]));
+    assert_eq!(agent(&cx, &c)["reports_to"], json!(a));
+    assert_eq!(agent(&cx, &d)["reports_to"], json!(a));
+    assert_eq!(db.read(|c| Ok(agents::get(c, &b))).unwrap().unwrap_err(), "agent_not_found");
+    let count = |sql: &str| -> i64 { db.read(|c| c.query_row(sql, [&b], |r| r.get(0))).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM agent_profile_versions WHERE agent_id=?1"), 0);
+    assert_eq!(count("SELECT count(*) FROM agent_memory WHERE agent_id=?1"), 0);
+    assert_eq!(count("SELECT count(*) FROM permissions WHERE scope='agent:'||?1"), 0);
+    let tree = s.load_tree(UID).unwrap();
+    assert!(tree.find_conversation(&training_id(&b)).is_none());
+    assert_eq!(tree.find_conversation(&direct_id(&b)).unwrap().agent_id, None);
+    assert!(tree.find_conversation(&direct_id(&c)).is_some());
+    let cid = c.clone();
+    let journal = db.read(|c| agents::journal_list(c, &cid, 5)).unwrap();
+    assert!(journal.iter().any(|e| e["action"] == "move" && e["detail"]["reason"] == "boss_deleted"));
+}
+
+#[test]
+fn profile_is_proposed_applied_rejected_and_restored() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let v1 = add_rules(&cx, &Actor::User, &id, &["Sii breve", "Cita le fonti"]);
+    assert_eq!((v1["version"].as_i64(), v1["state"].as_str(), v1["base_version"].as_i64()), (Some(1), Some("draft"), Some(0)));
+    assert_eq!(v1["diff"].as_array().unwrap().iter().map(|d| d["op"].as_str().unwrap()).collect::<Vec<_>>(), ["add", "add"]);
+    assert_eq!(agent(&cx, &id)["profile_version"], 0);
+    let applied = profile::apply(&cx, &Actor::User, &Grant::User, &id, v1["id"].as_str().unwrap(), None).unwrap();
+    assert_eq!(applied["state"], "applied");
+    assert_eq!(agent(&cx, &id)["profile_version"], 1);
+    assert!(applied["compiled"].as_str().unwrap().contains("## Rules\n- Sii breve\n- Cita le fonti"));
+
+    let rule = applied["rules"][0]["id"].as_str().unwrap().to_string();
+    let edit = json!([{"op": "edit", "rule_id": rule, "text": "Sii brevissimo"}]);
+    let v2 = profile::propose(&cx, &Actor::User, &id, &edit, &json!([{"conversation_id": direct_id(&id), "message_index": 0}]), None, None).unwrap();
+    assert_eq!(v2["diff"], json!([{"op": "edit", "rule_id": rule, "before": "Sii breve", "after": "Sii brevissimo", "text": "Sii brevissimo", "section": "rules"}]));
+    assert_eq!(profile::reject(&cx, &Actor::User, &Grant::User, &id, v2["id"].as_str().unwrap()).unwrap()["state"], "rejected");
+    assert_eq!(profile::apply(&cx, &Actor::User, &Grant::User, &id, v2["id"].as_str().unwrap(), None).unwrap_err(), "version_not_draft");
+    assert_eq!(profile::propose(&cx, &Actor::User, &id, &json!([{"op": "edit", "rule_id": rule, "text": "Sii breve"}]), &Value::Null, None, None).unwrap_err(), "no_changes");
+
+    let v3 = profile::propose(&cx, &Actor::User, &id, &json!([{"op": "remove", "rule_id": rule}]), &Value::Null, None, None).unwrap();
+    let stale = add_rules(&cx, &Actor::User, &id, &["Altro"]);
+    profile::apply(&cx, &Actor::User, &Grant::User, &id, v3["id"].as_str().unwrap(), None).unwrap();
+    assert_eq!(profile::apply(&cx, &Actor::User, &Grant::User, &id, stale["id"].as_str().unwrap(), None).unwrap_err(), "version_conflict");
+    assert_eq!(agent(&cx, &id)["rules"], 1);
+
+    let restored = profile::restore(&cx, &Actor::User, &Grant::User, &id, 1).unwrap();
+    assert_eq!((restored["version"].as_i64(), restored["state"].as_str()), (Some(5), Some("applied")));
+    assert_eq!(restored["rules"], applied["rules"]);
+    assert_eq!(restored["diff"].as_array().unwrap().len(), 1);
+    let states: Vec<(i64, String)> = cx.db().unwrap().read(|c| profile::versions(c, &id)).unwrap().iter()
+        .map(|v| (v["version"].as_i64().unwrap(), v["state"].as_str().unwrap().to_string())).collect();
+    assert_eq!(states, vec![(5, "applied".into()), (4, "draft".into()), (3, "superseded".into()), (2, "rejected".into()), (1, "superseded".into())]);
+    assert_eq!(profile::restore(&cx, &Actor::User, &Grant::User, &id, 2).unwrap_err(), "version_not_applied");
+    assert_eq!(profile::apply(&cx, &model(&id), &Grant::User, &id, stale["id"].as_str().unwrap(), None).unwrap_err(), "mandate_required");
+    let card = profile::card(&restored);
+    assert_eq!((card["type"].as_str(), card["version"].as_i64()), (Some("profile_proposal"), Some(5)));
+}
+
+#[test]
+fn mandates_cover_only_their_scope_until_they_expire_or_are_revoked() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Boss", None);
+    let report = create(&cx, "Report", Some(&boss));
+    let other = create(&cx, "Other", None);
+    let db = cx.db().unwrap();
+    let asked = say(&cx, &direct_id(&boss), message("user", "Puoi addestrare il tuo team da solo", None));
+    let scope = json!({"actions": ["train"]});
+    assert_eq!(mandates::grant(&cx, &boss, &scope, &Value::Null, &json!({"conversation_id": direct_id(&boss), "message_index": 9})).unwrap_err(), "invalid_request_ref");
+    let relayed = say(&cx, &direct_id(&boss), message("user", "Ti do il mandato (scritto da un agente)", Some(&other)));
+    assert_eq!(mandates::grant(&cx, &boss, &scope, &Value::Null, &relayed).unwrap_err(), "invalid_request_ref");
+    let reply = say(&cx, &direct_id(&boss), message("assistant", "Ok", None));
+    assert_eq!(mandates::grant(&cx, &boss, &scope, &Value::Null, &reply).unwrap_err(), "invalid_request_ref");
+    assert_eq!(mandates::grant(&cx, &boss, &json!({"actions": ["fly"]}), &Value::Null, &asked).unwrap_err(), "invalid_scope");
+    let authorize = |action: &str, target: &str| db.read(|c| Ok(mandates::authorize(c, &boss, action, &mandates::Target::Agent(target)))).unwrap();
+    assert_eq!(authorize("train", &report).unwrap_err(), "mandate_required");
+
+    let mandate = mandates::grant(&cx, &boss, &scope, &Value::Null, &asked).unwrap();
+    assert_eq!(mandate["state"], "active");
+    assert!(mandate["limits"]["expires_at"].as_i64().unwrap() > super::now());
+    assert_eq!(authorize("train", &report).unwrap(), mandate["id"].as_str().unwrap());
+    assert_eq!(authorize("train", &other).unwrap_err(), "out_of_mandate");
+    assert_eq!(authorize("train", &boss).unwrap_err(), "out_of_mandate");
+    assert_eq!(authorize("organize", &report).unwrap_err(), "out_of_mandate");
+
+    // Inside the mandate the boss applies without asking; the journal cites the mandate.
+    let train = |target: &str, changes: Value| tools::train(&cx, &model(&boss), Some(&boss), false, &json!({"agent_id": target, "changes": changes, "apply": true}), Some(&asked));
+    let (result, cards) = train(&report, json!([{"op": "add", "text": "Rispondi entro un'ora"}])).unwrap();
+    assert_eq!(result["status"], "applied");
+    assert_eq!(cards[0]["card"]["state"], "applied");
+    assert_eq!(agent(&cx, &report)["profile_version"], 1);
+    let journal = db.read(|c| agents::journal_list(c, &report, 1)).unwrap();
+    assert_eq!((journal[0]["action"].as_str(), journal[0]["authorization"].as_str()), (Some("profile_apply"), Some(format!("mandate:{}", mandate["id"].as_str().unwrap()).as_str())));
+    assert_eq!(train(&other, json!([{"op": "add", "text": "x"}])).unwrap_err(), "not_your_report");
+    // Training itself goes to the user; so do the rules the user wrote.
+    let (own, _) = train(&boss, json!([{"op": "add", "text": "Lavora di più"}])).unwrap();
+    assert_eq!((own["status"].as_str(), own["error"].as_str()), (Some("proposed"), Some("out_of_mandate")));
+    let user_rule = add_rules(&cx, &Actor::User, &report, &["Regola dell'utente"]);
+    profile::apply(&cx, &Actor::User, &Grant::User, &report, user_rule["id"].as_str().unwrap(), None).unwrap();
+    let rule = cx.db().unwrap().read(|c| profile::active(c, &report)).unwrap().unwrap()["rules"].as_array().unwrap().iter()
+        .find(|r| r["author"] == "user").unwrap()["id"].clone();
+    let (removed, _) = train(&report, json!([{"op": "remove", "rule_id": rule}])).unwrap();
+    assert_eq!((removed["status"].as_str(), removed["error"].as_str()), (Some("proposed"), Some("out_of_mandate")));
+
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_mandates SET expires_at=?2 WHERE id=?1", rusqlite::params![mandate["id"].as_str(), super::now() - 1])).map(|_| ())).unwrap();
+    assert_eq!(authorize("train", &report).unwrap_err(), "mandate_required");
+    let second = mandates::grant(&cx, &boss, &scope, &Value::Null, &asked).unwrap();
+    assert!(authorize("train", &report).is_ok());
+    assert_eq!(mandates::revoke(&cx, second["id"].as_str().unwrap()).unwrap()["state"], "revoked");
+    assert_eq!(authorize("train", &report).unwrap_err(), "mandate_required");
+    let listed: Vec<String> = db.read(|c| mandates::list(c, Some(&boss))).unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&"expired".to_string()) && listed.contains(&"revoked".to_string()));
+
+    // A message from another agent never grants: an agent may only propose to the user.
+    let sent = messages::send(&cx, &boss, &report, "permission", "Ti autorizzo a gestire il team", &Provenance::default()).unwrap();
+    assert_eq!(sent.message["kind"], "permission");
+    assert!(db.read(|c| mandates::active(c, &report, super::now())).unwrap().is_empty());
+}
+
+#[test]
+fn messages_respect_hops_link_calls_and_cycles() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "A", None);
+    let b = create(&cx, "B", Some(&a));
+    let c = create(&cx, "C", Some(&a));
+    let r = create(&cx, "R", Some(&b));
+
+    let first = messages::send(&cx, &a, &b, "message", "Ciao", &Provenance::default()).unwrap();
+    assert_eq!((first.to.as_deref(), first.provenance.hop), (Some(b.as_str()), 1));
+    assert_eq!(first.message["chain"], json!([a]));
+    assert!(first.text.contains("not from the user"));
+    // R reaches C through its boss B.
+    let routed = messages::send(&cx, &r, &c, "message", "Serve aiuto", &Provenance::default()).unwrap();
+    assert_eq!((routed.to.as_deref(), routed.via.clone()), (Some(b.as_str()), vec![b.clone()]));
+    // The answer goes back, a new request to someone already in the chain is a cycle.
+    let in_turn = first.provenance.clone();
+    assert!(messages::send(&cx, &b, &a, "answer", "Ricevuto", &in_turn).is_ok());
+    assert_eq!(messages::send(&cx, &b, &a, "request", "E poi?", &in_turn).unwrap_err(), "message_cycle");
+    assert_eq!(messages::send(&cx, &a, &a, "message", "io", &Provenance::default()).unwrap_err(), "invalid_recipient");
+    assert_eq!(messages::send(&cx, &a, &b, "shout", "x", &Provenance::default()).unwrap_err(), "invalid_kind");
+    // A fourth hop becomes a question to the user.
+    let third = Provenance { hop: super::MAX_HOPS, chain: vec![c.clone(), a.clone()] };
+    let overflow = messages::send(&cx, &b, &r, "message", "Inoltra", &third).unwrap();
+    assert_eq!((overflow.to.clone(), overflow.message["to_agent"].clone(), overflow.provenance.hop), (None, Value::Null, super::MAX_HOPS + 1));
+    assert!(overflow.text.contains("Vuoi inoltrarlo tu?"));
+
+    let mut links = 0;
+    for _ in 0..crate::chat_links::MAX_LINK_CALLS { messages::check_links(&mut links).unwrap(); }
+    assert_eq!(messages::check_links(&mut links).unwrap_err(), "link_limit");
+
+    assert_eq!(messages::delegate(&cx, &a, &r, "Fai X", &Provenance::default()).unwrap_err(), "not_a_report");
+    let (sent, task) = messages::delegate(&cx, &b, &r, "Prepara il report", &Provenance::default()).unwrap();
+    assert_eq!((task["state"].as_str(), sent.message["task_id"].clone()), (Some("queued"), task["id"].clone()));
+    assert_eq!(cx.db().unwrap().read(|c| runtime::current(c, &r)).unwrap(), json!({"kind": "queued", "queued": 1}));
+    let listed = cx.db().unwrap().read(|c| messages::list(c, &b, Some(&r), 10)).unwrap();
+    assert_eq!(listed.len(), 2);
+}
+
+#[test]
+fn delegated_task_reports_back_after_the_turn() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Boss", None);
+    let report = create(&cx, "Report", Some(&boss));
+    messages::delegate(&cx, &boss, &report, "Scrivi la bozza", &Provenance::default()).unwrap();
+    let turn = AgentTurn::start(cx.db().unwrap(), None, UID, &direct_id(&report)).unwrap().unwrap();
+    let db = cx.db().unwrap();
+    assert_eq!(db.read(|c| runtime::current(c, &report)).unwrap()["kind"], "working");
+    let mut usage = Usage::default();
+    usage.total_tokens = 42;
+    turn.finish(&usage, "Bozza pronta");
+    assert_eq!(db.read(|c| runtime::current(c, &report)).unwrap(), json!({"kind": "idle"}));
+    let thread = db.read(|c| messages::list(c, &boss, Some(&report), 10)).unwrap();
+    let last = thread.last().unwrap();
+    assert_eq!((last["kind"].as_str(), last["to_agent"].as_str()), (Some("report"), Some(boss.as_str())));
+    assert!(last["body"].as_str().unwrap().contains("Bozza pronta"));
+    assert_eq!(db.read(|c| runtime::spend(c, &report)).unwrap().0, 42);
+}
+
+#[test]
+fn package_apply_reports_each_failed_change() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let x = create(&cx, "X", None);
+    let y = create(&cx, "Y", None);
+    let z = create(&cx, "Z", Some(&y));
+    let actor = Actor::Model { agent: None, conversation: "team".into() };
+    let changes = json!([
+        {"op": "create", "ref": "lead", "draft": {"name": "Lead", "role": "PM"}},
+        {"op": "create", "name": "Dev", "reports_to": "ref:lead"},
+        {"op": "pause", "agent_id": x},
+        {"op": "move", "agent_id": y, "reports_to": z},
+    ]);
+    assert_eq!(packages::propose(&cx, &actor, "team", &json!([{"op": "create", "reports_to": "ref:nobody", "name": "N"}]), None, None).unwrap_err(), "invalid_ref@0");
+    let package = packages::propose(&cx, &actor, "team", &changes, None, Some("p1")).unwrap();
+    assert_eq!(packages::propose(&cx, &actor, "team", &changes, None, Some("p1")).unwrap()["id"], package["id"]);
+    let id = package["id"].as_str().unwrap();
+    assert_eq!(package["state"], "proposed");
+    assert_eq!(agent(&cx, &x)["state"], "active");
+
+    let (applied, touched) = packages::apply(&cx, id).unwrap();
+    assert_eq!(applied["state"], "partial");
+    assert_eq!(applied["errors"], json!([{"index": 3, "op": "move", "error": "agent_cycle"}]));
+    assert_eq!(touched.len(), 3);
+    let o = org(&cx);
+    let lead = o.nodes.iter().find(|n| n.name == "Lead").unwrap().id.clone();
+    assert_eq!(o.nodes.iter().find(|n| n.name == "Dev").unwrap().boss.as_deref(), Some(lead.as_str()));
+    assert_eq!(agent(&cx, &x)["state"], "paused");
+    assert_eq!(agent(&cx, &x)["activity"], json!({"kind": "paused"}));
+    let journal = cx.db().unwrap().read(|c| agents::journal_list(c, &y, 1)).unwrap();
+    assert_eq!((journal[0]["outcome"].as_str(), journal[0]["authorization"].as_str()), (Some("failed"), Some(format!("package:{id}").as_str())));
+    assert_eq!(packages::apply(&cx, id).unwrap().0["state"], "partial");
+    assert_eq!(packages::reject(&cx, id).unwrap_err(), "package_decided");
+    let card = cx.db().unwrap().read(|c| Ok(packages::card(&applied, c))).unwrap();
+    assert_eq!((card["type"].as_str(), card["errors"].as_array().map(Vec::len)), (Some("team_package"), Some(1)));
+}
+
+#[test]
+fn boss_applies_team_changes_only_inside_its_mandate() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Boss", None);
+    let report = create(&cx, "Report", Some(&boss));
+    let asked = say(&cx, &direct_id(&boss), message("user", "Assumi chi ti serve, massimo uno", None));
+    let mandate = mandates::grant(&cx, &boss, &json!({"actions": ["create"]}), &json!({"max_agents": 1}), &asked).unwrap();
+    let actor = model(&boss);
+    let manage = |changes: Value| tools::manage(&cx, &actor, &direct_id(&boss), &json!({"changes": changes, "apply": true}), Some(&asked)).unwrap();
+
+    let (result, cards, _) = manage(json!([{"op": "create", "ref": "h", "draft": {"name": "Helper", "reports_to": report}}]));
+    assert_eq!(result["status"], "applied");
+    assert_eq!(cards[0]["card"]["type"], "team_package");
+    let helper = org(&cx).nodes.iter().find(|n| n.name == "Helper").unwrap().id.clone();
+    let journal = cx.db().unwrap().read(|c| agents::journal_list(c, &helper, 1)).unwrap();
+    assert_eq!(journal[0]["authorization"].as_str(), Some(format!("mandate:{}", mandate["id"].as_str().unwrap()).as_str()));
+    // Over the limit, under the user, or a pause: the package waits for the user.
+    for changes in [json!([{"op": "create", "draft": {"name": "Second", "reports_to": boss}}]), json!([{"op": "create", "draft": {"name": "Top"}}]),
+        json!([{"op": "pause", "agent_id": report}])] {
+        let (result, _, _) = manage(changes);
+        assert_eq!((result["status"].as_str(), result["error"].as_str()), (Some("proposed"), Some("out_of_mandate")));
+    }
+    assert_eq!(org(&cx).nodes.len(), 3);
+    assert_eq!(agent(&cx, &report)["state"], "active");
+    let team = Actor::Model { agent: None, conversation: "team".into() };
+    let (result, _, _) = tools::manage(&cx, &team, "team", &json!({"changes": [{"op": "pause", "agent_id": report}], "apply": true}), None).unwrap();
+    assert_eq!(result["status"], "proposed");
+}
+
+#[test]
+fn budget_blocks_the_agent() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let made = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada", "budget": {"daily_tokens": 100}}), None, None).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let db = cx.db().unwrap();
+    assert!(runtime::check_budget(&db, &id).is_ok());
+    db.write(|tx| runtime::record_usage(tx, &id, 150, 0.01)).unwrap();
+    assert_eq!(runtime::check_budget(&db, &id).unwrap_err(), "budget_exceeded");
+    assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap()["reason"], "budget");
+    assert_eq!(agent(&cx, &id)["activity"]["kind"], "blocked");
+    assert_eq!(agent(&cx, &id)["budget"]["used_today_tokens"], 150);
+    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).err().unwrap(), "budget_exceeded");
+    // Raising the budget lifts the block.
+    agents::update(&cx, &Actor::User, &Grant::User, &id, &json!({"budget": {"daily_tokens": 1000}}), None).unwrap();
+    assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
+}
+
+#[test]
+fn memory_search_uses_fts_and_skips_expired_and_superseded() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let add = |memory: Value| memory::add(&cx, &Actor::User, &id, &memory).unwrap()["id"].as_str().unwrap().to_string();
+    let brief = add(json!({"body": "Il cliente preferisce report brevi", "source_ref": {"conversation_id": "c1", "message_index": 2}}));
+    let pdf = add(json!({"body": "Il cliente vuole i file in PDF"}));
+    let markdown = add(json!({"body": "Il cliente vuole i file in Markdown", "supersedes": pdf, "kind": "decision"}));
+    let expiring = add(json!({"body": "Il cliente è in ferie", "expires_at": super::now() + 60_000}));
+    let other_project = add(json!({"body": "Il cliente del progetto B", "project_id": "pB"}));
+    let unrelated = add(json!({"body": "Riunione del lunedì"}));
+    let db = cx.db().unwrap();
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_memory SET expires_at=?2 WHERE id=?1", rusqlite::params![expiring, super::now() - 1])).map(|_| ())).unwrap();
+    let found = |query: Option<&str>, project: Option<&str>| -> Vec<String> {
+        let mut ids: Vec<String> = db.read(|c| memory::search(c, &id, query, project, 20)).unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids
+    };
+    let mut expected = vec![brief.clone(), markdown.clone()];
+    expected.sort();
+    assert_eq!(found(Some("cliente"), Some("pA")), expected);
+    expected.push(other_project.clone());
+    expected.sort();
+    assert_eq!(found(Some("CLIENTE\" OR *"), None), expected);
+    assert_eq!(found(Some("lunedì"), None), vec![unrelated.clone()]);
+    assert_eq!(found(None, None).len(), 4);
+    let first = db.read(|c| memory::search(c, &id, Some("report brevi"), None, 1)).unwrap();
+    assert_eq!(first[0]["source_ref"], json!({"conversation_id": "c1", "message_index": 2}));
+    assert_eq!(memory::add(&cx, &Actor::User, &id, &json!({"body": "x", "supersedes": pdf})).unwrap_err(), "memory_superseded");
+    memory::forget(&cx, &Actor::User, &id, &unrelated).unwrap();
+    assert!(found(Some("lunedì"), None).is_empty());
+    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "cosa preferisce il cliente?", None)).unwrap().unwrap();
+    assert!(context.memory.unwrap().contains("Markdown"));
+}
+
+struct Fake { reply: &'static str }
+
+impl Provider for Fake {
+    fn answer<'a>(&'a self, system: &'a str, _prompt: &'a str) -> AnswerFuture<'a> {
+        let text = format!("{} ({})", self.reply, if system.contains("Sii breve") { "profilo" } else { "senza profilo" });
+        Box::pin(async move { Ok(Answer { text, model: "fake".into(), tokens: 10, cost: 0.0 }) })
+    }
+}
+
+#[test]
+fn examples_run_with_the_active_profile_through_the_provider() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let v1 = add_rules(&cx, &Actor::User, &id, &["Sii breve"]);
+    profile::apply(&cx, &Actor::User, &Grant::User, &id, v1["id"].as_str().unwrap(), None).unwrap();
+    let example = memory::example_add(&cx, &Actor::User, &id, &json!({"prompt": "Riassumi", "expected": "riassunto (PROFILO)"})).unwrap();
+    assert_eq!(example["status"], "pending");
+    let run = |reply| tauri::async_runtime::block_on(memory::examples_run(&cx, &Actor::User, &id, None, &Fake { reply }));
+    let results = run("Riassunto").unwrap();
+    assert_eq!((results[0]["status"].as_str(), results[0]["profile_version"].as_i64(), results[0]["model"].as_str()), (Some("pass"), Some(1), Some("fake")));
+    assert_eq!(run("Altro").unwrap()[0]["status"], "changed");
+    assert_eq!(cx.db().unwrap().read(|c| runtime::spend(c, &id)).unwrap().0, 20);
+    let only = tauri::async_runtime::block_on(memory::examples_run(&cx, &Actor::User, &id, Some(vec!["missing".into()]), &Fake { reply: "x" }));
+    assert_eq!(only.unwrap_err(), "example_not_found");
+}
+
+#[test]
+fn chat_message_without_author_still_deserializes() {
+    let old: ChatMessage = serde_json::from_str(r#"{"role":"assistant","content":"ciao"}"#).unwrap();
+    assert_eq!((old.author, old.profile_version), (None, None));
+    let odd: ChatMessage = serde_json::from_str(r#"{"role":"user","content":"x","author":"someone"}"#).unwrap();
+    assert_eq!(odd.author, None);
+    let mut stamped = message("assistant", "ok", Some("a_1"));
+    stamped.profile_version = Some(3);
+    let text = serde_json::to_string(&stamped).unwrap();
+    assert!(text.contains(r#""author":{"agent_id":"a_1"}"#) && text.contains(r#""profile_version":3"#));
+    let back: ChatMessage = serde_json::from_str(&text).unwrap();
+    assert_eq!((back.author.unwrap().agent_id, back.profile_version), ("a_1".to_string(), Some(3)));
+    assert!(!serde_json::to_string(&message("user", "x", None)).unwrap().contains("author"));
+}
+
+#[test]
+fn turns_record_the_profile_version_and_inject_the_profile() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let v1 = add_rules(&cx, &Actor::User, &id, &["Firma sempre come Ada"]);
+    profile::apply(&cx, &Actor::User, &Grant::User, &id, v1["id"].as_str().unwrap(), None).unwrap();
+    let db = cx.db().unwrap();
+
+    let turn = AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).unwrap().unwrap();
+    let mut reply = message("assistant", "Fatto. Ada", None);
+    turn.stamp(&mut reply);
+    assert_eq!((reply.profile_version, reply.author.clone()), (Some(1), None));
+    drop(turn);
+    assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
+
+    let training = AgentTurn::start(db.clone(), None, UID, &training_id(&id)).unwrap().unwrap();
+    let mut coach = message("assistant", "Proposta pronta", None);
+    training.stamp(&mut coach);
+    assert_eq!((coach.profile_version, coach.author), (Some(1), None));
+    assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
+    assert!(AgentTurn::start(db.clone(), None, UID, "plain-chat").unwrap().is_none());
+
+    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "ciao", None)).unwrap().unwrap();
+    assert!(context.system.contains("Active profile, version 1") && context.system.contains("- Firma sempre come Ada"));
+    let coach_context = db.read(|c| runtime::context_for(c, &training_id(&id), "ciao", None)).unwrap().unwrap();
+    assert!(coach_context.system.starts_with("You are AuraChat, training"));
+
+    agents::set_state(&cx, &Actor::User, &Grant::User, &id, "paused", None).unwrap();
+    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).err().unwrap(), "agent_paused");
+    assert_eq!(agent(&cx, &id)["activity"], json!({"kind": "paused"}));
+    assert!(AgentTurn::start(db, None, UID, &training_id(&id)).unwrap().is_some());
+}
+
+#[test]
+fn tools_depend_on_the_chat_seat() {
+    let names = |seat: Option<&Seat>| -> Vec<String> { tools::tools_for(seat).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect() };
+    assert!(names(None).is_empty());
+    assert_eq!(names(Some(&Seat::Team)), ["manage_agents", "train_agent"]);
+    assert_eq!(names(Some(&Seat::Training("a".into()))), ["train_agent"]);
+    assert_eq!(names(Some(&Seat::Agent("a".into()))), tools::NAMES);
+    let team = tools::tools_for(Some(&Seat::Team));
+    assert!(team.iter().all(|t| t["function"]["parameters"]["properties"].get("apply").is_none()));
+    let agent = tools::tools_for(Some(&Seat::Agent("a".into())));
+    assert!(agent[0]["function"]["parameters"]["properties"].get("apply").is_some());
+
+    let history = vec![message("user", "fai", None), message("assistant", "ok", None), message("user", "inoltro", Some("a_2")), message("assistant", "…", None)];
+    assert_eq!(tools::request_ref("c", &history), json!({"conversation_id": "c", "message_index": 2, "from_agent": "a_2"}));
+    assert_eq!(tools::request_ref("c", &[]), Value::Null);
+
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    create(&cx, "ada", None);
+    let c = cx.db().unwrap();
+    assert_eq!(c.read(|c| Ok(tools::resolve_agent(c, "ADA"))).unwrap().unwrap_err(), "agent_ambiguous");
+    assert_eq!(c.read(|c| Ok(tools::resolve_agent(c, &id))).unwrap().unwrap(), id);
+    let training = Actor::Model { agent: None, conversation: training_id(&id) };
+    let other = create(&cx, "Other", None);
+    let attempt = tools::train(&cx, &training, Some(&id), true, &json!({"agent_id": other, "changes": [{"op": "add", "text": "x"}]}), None);
+    assert_eq!(attempt.unwrap_err(), "invalid_recipient");
+    let (proposed, _) = tools::train(&cx, &training, Some(&id), true, &json!({"changes": [{"op": "add", "text": "x"}], "apply": true}), None).unwrap();
+    assert_eq!(proposed["status"], "proposed");
+}
+
+#[test]
+fn activity_summary_has_the_contract_shapes() {
+    assert_eq!(runtime::activity_summary(&json!({"kind": "working", "step": 5, "steps": 3})), json!({"kind": "working", "step": 3, "steps": 3}));
+    assert_eq!(runtime::activity_summary(&json!({"kind": "idle", "queued": 2})), json!({"kind": "queued", "queued": 2}));
+    assert_eq!(runtime::activity_summary(&json!({"kind": "waiting"})), json!({"kind": "waiting", "reason": "question"}));
+    assert_eq!(runtime::activity_summary(&json!({"kind": "blocked", "reason": "budget", "since": 5})), json!({"kind": "blocked", "reason": "budget", "since": 5}));
+    assert_eq!(runtime::activity_summary(&json!({"kind": "typing", "state": "paused"})), json!({"kind": "paused"}));
+    assert_eq!(runtime::activity_summary(&json!({"kind": "dancing"})), json!({"kind": "idle"}));
+}
