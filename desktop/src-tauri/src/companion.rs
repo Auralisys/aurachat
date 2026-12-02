@@ -1194,6 +1194,7 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
     let attachments=request_attachments(&state,auth,uid,request).await?;
     crate::llm::validate_attachments(&attachments)?;
     let pastes=crate::llm::parse_pastes(request.get("pastes").cloned());
+    let mentions=crate::llm::parse_mentions(request.get("mentions").cloned())?;
     let retry=request["retry"].as_bool().unwrap_or(false);
     let edit_index=request.get("edit_index").filter(|v|!v.is_null()).map(|index|
         index.as_u64().and_then(|index|usize::try_from(index).ok()).ok_or("invalid_message_index")).transpose()?;
@@ -1224,16 +1225,17 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
         *state.data.lock().unwrap()=tree;
         state.data_loaded.store(true,std::sync::atomic::Ordering::SeqCst);
     }
-    let (user_message,keep_count)={
+    let (mut user_message,keep_count)={
         let tree=state.data.lock().unwrap();
         let conversation=tree.find_conversation(id).ok_or("conversation_not_found")?;
         let (_,message,keep)=crate::llm::prepare_turn(&conversation.messages,content.into(),attachments.clone(),pastes.clone(),retry,edit_index)?;
         (message,keep)
     };
+    if !retry {user_message.mentions=mentions.clone();}
     let _=app.emit("companion-started",json!({"conversation_id":id,"content":user_message.content,
         "message":user_message,"keep_count":keep_count}));
     drop(account);
-    crate::run_chat(app.clone(),app.state::<AppState>(),id.into(),content.into(),Some(attachments),pastes,Some(retry),edit_index,Some(uid.into())).await
+    crate::run_chat(app.clone(),app.state::<AppState>(),id.into(),content.into(),Some(attachments),pastes,Some(retry),edit_index,Some(uid.into()),mentions).await
         .map(|reply|json!({"cancelled":reply.cancelled}))
 }
 

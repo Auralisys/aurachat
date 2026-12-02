@@ -76,7 +76,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "chain": parse_json(&r.get::<_, String>(7)?), "created_at": r.get::<_, i64>(8)?, "read_at": r.get::<_, Option<i64>>(9)?}))
 }
 
-fn insert(tx: &Connection, from: Option<&str>, to: Option<&str>, kind: &str, body: &str, task: Option<&str>, p: &Provenance) -> Result<Value, String> {
+pub(crate) fn insert(tx: &Connection, from: Option<&str>, to: Option<&str>, kind: &str, body: &str, task: Option<&str>, p: &Provenance) -> Result<Value, String> {
     let id = new_id("msg_");
     sql(tx.execute("INSERT INTO agent_messages(id,from_agent,to_agent,kind,body,task_id,hop,chain,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         rusqlite::params![id, from, to, kind, body, task, p.hop, json!(p.chain).to_string(), now()]))?;
@@ -232,23 +232,30 @@ pub(crate) fn answer(cx: &Ctx, question: &Sent, text: &str) -> Result<Value, Str
 /// direct chat and starts a turn there (a paused or stopped agent only receives it). A message for
 /// the user is posted in the sender's direct chat.
 pub(crate) async fn deliver(app: tauri::AppHandle, owner: String, sent: Sent) -> Result<(), String> {
-    let state = app.state::<crate::AppState>();
     let target = sent.message["to_agent"].as_str().or(sent.message["from_agent"].as_str()).unwrap_or_default().to_string();
     let _ = app.emit("agent-message", json!({"id": target, "message": sent.message}));
     let Some(recipient) = sent.to.clone() else {
         super::runtime::post_to_direct_chat(&app, &owner, &sent.from, sent.text.clone(), vec![])?;
         return Ok(());
     };
-    let cx = Ctx::new(&state.store, &owner);
-    ensure_chats(&cx, &recipient)?;
-    let chat = direct_id(&recipient);
-    let can_start = running_state(&*cx.db()?, &recipient).is_ok();
-    let message = ChatMessage { author: Some(MessageAuthor { agent_id: sent.from.clone(), via: sent.via.clone(), on_behalf_of_user: false }), profile_version: None,
+    let message = ChatMessage { mentions:vec![], author: Some(MessageAuthor { agent_id: sent.from.clone(), via: sent.via.clone(), on_behalf_of_user: false }), profile_version: None,
         role: "user".into(), content: sent.text.clone(), attachments: vec![], feedback: None, activity: vec![], created_at: Some(now() as u64), pastes: vec![] };
+    hand_to(&app, &owner, &recipient, message, sent.provenance).await
+}
+
+/// Puts a message in the direct chat of `recipient`: steers its running turn, otherwise appends it
+/// and starts a turn there (a paused or stopped agent only receives it).
+pub(crate) async fn hand_to(app: &tauri::AppHandle, owner: &str, recipient: &str, message: ChatMessage, provenance: Provenance) -> Result<(), String> {
+    let (app, owner) = (app.clone(), owner.to_string());
+    let state = app.state::<crate::AppState>();
+    let cx = Ctx::new(&state.store, &owner);
+    ensure_chats(&cx, recipient)?;
+    let chat = direct_id(recipient);
+    let can_start = running_state(&*cx.db()?, recipient).is_ok();
     for _ in 0..7200 {
         if can_start && state.running_chats.lock().unwrap().contains(&chat) {
             match crate::queue_guidance(&app, &state, &owner, &chat, message.clone()) {
-                Ok(_) => { steer(&owner, &chat, sent.provenance.clone()); return delivered(&app, &cx, &recipient); }
+                Ok(_) => { steer(&owner, &chat, provenance.clone()); return delivered(&app, &cx, recipient); }
                 Err(error) if error == "chat_not_running" => {}
                 Err(error) => return Err(error),
             }
@@ -259,12 +266,12 @@ pub(crate) async fn deliver(app: tauri::AppHandle, owner: String, sent: Sent) ->
                 drop(save);
                 super::runtime::emit_chat(&app, &owner, &chat);
                 if can_start {
-                    arrive(&owner, &chat, sent.provenance.clone());
+                    arrive(&owner, &chat, provenance.clone());
                     // A turn already started by a message reads this one too.
                     let ahead = state.spawned_chats.lock().unwrap().insert(chat.clone(), 1).is_some();
                     if !ahead { start(app.clone(), owner.clone(), chat.clone(), message.clone()); }
                 }
-                return delivered(&app, &cx, &recipient);
+                return delivered(&app, &cx, recipient);
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -290,7 +297,7 @@ fn start(app: tauri::AppHandle, owner: String, id: String, message: ChatMessage)
     let _ = app.emit("companion-started", json!({"conversation_id": id, "content": message.content, "message": message}));
     tauri::async_runtime::spawn(async move {
         let state = app.state::<crate::AppState>();
-        let result = crate::run_chat(app.clone(), state, id.clone(), String::new(), None, vec![], Some(true), None, Some(owner)).await;
+        let result = crate::run_chat(app.clone(), state, id.clone(), String::new(), None, vec![], Some(true), None, Some(owner), vec![]).await;
         if let Err(error) = &result { eprintln!("Super agent turn started by a message failed: {error}"); }
         app.state::<crate::AppState>().spawned_chats.lock().unwrap().remove(&id);
         let _ = app.emit("companion-updated", json!({"conversation_id": id, "status": if result.is_ok() { "completed" } else { "failed" },

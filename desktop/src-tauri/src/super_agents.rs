@@ -13,6 +13,7 @@ mod profile;
 mod memory;
 mod mandates;
 mod messages;
+pub(crate) mod mentions;
 mod packages;
 pub mod runtime;
 pub mod tools;

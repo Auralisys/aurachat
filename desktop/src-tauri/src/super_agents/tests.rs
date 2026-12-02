@@ -18,7 +18,7 @@ fn create(cx: &Ctx, name: &str, boss: Option<&str>) -> String {
 }
 
 fn message(role: &str, text: &str, author: Option<&str>) -> ChatMessage {
-    ChatMessage { role: role.into(), content: text.into(), attachments: vec![], feedback: None, activity: vec![], created_at: Some(1), pastes: vec![],
+    ChatMessage { mentions:vec![], role: role.into(), content: text.into(), attachments: vec![], feedback: None, activity: vec![], created_at: Some(1), pastes: vec![],
         author: author.map(|a| MessageAuthor { agent_id: a.into(), via: vec![], on_behalf_of_user: false }), profile_version: None }
 }
 
@@ -697,4 +697,100 @@ fn pm_timers_wait_for_a_paused_agent_and_die_with_a_deleted_one() {
     crate::pm::store_timer(&db, &timer("c", Some("gone")), 1).unwrap();
     assert_eq!(super::timers::take_pm_timer(&db, &due("c").unwrap()).unwrap(), None);
     assert_eq!(count(), 0, "the timer of an unknown agent is dropped");
+}
+
+// §12 — `@` mentions.
+
+#[test]
+fn mentions_are_validated_and_deduplicated() {
+    use crate::llm::{parse_mentions, MAX_MENTIONS};
+    assert!(parse_mentions(None).unwrap().is_empty());
+    assert!(parse_mentions(Some(Value::Null)).unwrap().is_empty());
+    let parsed = parse_mentions(Some(json!([{"kind": "agent", "agent_id": "a_1"}, {"kind": "agent", "agent_id": " a_1 "}, {"kind": "agent", "agent_id": "a-2"}]))).unwrap();
+    assert_eq!(parsed.iter().map(|m| m.agent_id.as_str()).collect::<Vec<_>>(), ["a_1", "a-2"]);
+    assert_eq!(parse_mentions(Some(json!([{"kind": "agent", "agent_id": "a/../b"}]))).unwrap_err(), "invalid_mentions");
+    assert_eq!(parse_mentions(Some(json!([{"kind": "file", "agent_id": "a"}]))).unwrap_err(), "invalid_mentions");
+    assert_eq!(parse_mentions(Some(json!("a_1"))).unwrap_err(), "invalid_mentions");
+    let many: Vec<Value> = (0..=MAX_MENTIONS).map(|i| json!({"kind": "agent", "agent_id": format!("a_{i}")})).collect();
+    assert_eq!(parse_mentions(Some(json!(many))).unwrap_err(), "too_many_mentions");
+}
+
+#[test]
+fn mentions_round_trip_and_unknown_kinds_are_dropped() {
+    let mut m = message("user", "@Ada ciao", None);
+    assert!(serde_json::to_value(&m).unwrap().get("mentions").is_none());
+    m.mentions = crate::llm::parse_mentions(Some(json!([{"kind": "agent", "agent_id": "a_1"}]))).unwrap();
+    let stored = serde_json::to_value(&m).unwrap();
+    assert_eq!(stored["mentions"], json!([{"kind": "agent", "agent_id": "a_1"}]));
+    let mut newer = stored.clone();
+    newer["mentions"] = json!([{"kind": "team", "agent_id": "t"}, {"kind": "agent", "agent_id": "a_1"}]);
+    let read: ChatMessage = serde_json::from_value(newer).unwrap();
+    assert_eq!(read.mentions, m.mentions);
+    let mut broken = stored;
+    broken["mentions"] = json!("x");
+    assert!(serde_json::from_value::<ChatMessage>(broken).unwrap().mentions.is_empty());
+}
+
+#[test]
+fn mention_reach_follows_state_budget_and_deletion() {
+    use super::mentions::{identity, reach, Reach};
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let made = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada", "budget": {"daily_tokens": 100}}), None, None).unwrap();
+    let ada = made["id"].as_str().unwrap().to_string();
+    let bea = create(&cx, "Bea", None);
+    let db = cx.db().unwrap();
+    assert_eq!(reach(&db, &ada).unwrap(), Reach::Ready);
+    db.write(|tx| runtime::record_usage(tx, &ada, 150, 0.0)).unwrap();
+    assert_eq!(reach(&db, &ada).unwrap(), Reach::Blocked);
+    agents::set_state(&cx, &Actor::User, &Grant::User, &bea, "paused", None).unwrap();
+    assert_eq!(reach(&db, &bea).unwrap(), Reach::Paused);
+    agents::delete(&cx, &Actor::User, &Grant::User, &bea, None).unwrap();
+    assert_eq!(reach(&db, &bea).unwrap(), Reach::Deleted);
+    assert_eq!(reach(&db, "a_missing").unwrap(), Reach::Deleted);
+    // A deleted agent's card still says who was mentioned.
+    assert_eq!(identity(&db, &bea).unwrap().unwrap().name, "Bea");
+    assert!(identity(&db, "a_missing").unwrap().is_none());
+}
+
+#[test]
+fn mention_answers_hand_off_with_the_marker() {
+    use super::mentions::{split_hand_off, HAND_OFF};
+    assert_eq!(split_hand_off("Fatto.  "), ("Fatto.".to_string(), false));
+    assert_eq!(split_hand_off(&format!("Preparo il report.\n{HAND_OFF}")), ("Preparo il report.".to_string(), true));
+    assert_eq!(split_hand_off(&format!("Ci penso io {HAND_OFF}.")), ("Ci penso io".to_string(), true));
+    assert_eq!(split_hand_off(HAND_OFF), (String::new(), true));
+    assert_eq!(split_hand_off(&format!("{HAND_OFF} poi altro")).1, false);
+}
+
+#[test]
+fn mention_excerpt_is_recent_bounded_and_skips_the_request() {
+    use super::mentions::{excerpt, prompt};
+    let mut history: Vec<ChatMessage> = (0..20).map(|i| message(if i % 2 == 0 { "user" } else { "assistant" }, &format!("m{i}"), None)).collect();
+    history.insert(5, message("tool", "segreto", None));
+    history.push(message("user", "@Ada richiesta", None));
+    let text = excerpt(&history);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 12);
+    assert_eq!(lines[0], "Utente: m8");
+    assert_eq!(lines[11], "Assistente: m19");
+    assert!(!text.contains("richiesta") && !text.contains("segreto"));
+    let long = vec![message("user", &"x".repeat(9000), None), message("assistant", &"y".repeat(9000), None), message("user", "@Ada", None)];
+    let clipped = excerpt(&long);
+    assert!(clipped.chars().count() <= 6000 + 20);
+    assert!(clipped.starts_with("Assistente: yyy") && clipped.ends_with('…'));
+    assert!(excerpt(&[message("user", "@Ada", None)]).is_empty());
+    let asked = prompt("Utente: ciao", "@Ada riassumi", &[("Bea".into(), "fatto".into())]);
+    assert!(asked.contains("Utente: ciao") && asked.ends_with("- Bea: fatto") && asked.contains("@Ada riassumi"));
+}
+
+#[test]
+fn mention_card_has_the_contract_shape() {
+    use super::mentions::{card, Identity};
+    let who = Identity { name: "Ada".into(), role: "Analista".into(), avatar_text: "AD".into(), avatar_color: "#5b8def".into() };
+    let shown = card("a_1", &who, "answered", "Ciao", None);
+    assert_eq!(shown, json!({"type": "agent_reply", "id": "mention:a_1", "agent_id": "a_1", "name": "Ada", "role": "Analista", "avatar_text": "AD",
+        "avatar_color": "#5b8def", "status": "answered", "text": "Ciao", "conversation_id": direct_id("a_1")}));
+    assert_eq!(card("a_1", &who, "failed", "", Some("no_api_key"))["error"], "no_api_key");
+    assert_eq!(tools::card_event(&shown)["id"], "mention:a_1");
 }

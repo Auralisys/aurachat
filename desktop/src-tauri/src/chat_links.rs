@@ -178,7 +178,7 @@ pub async fn create(runtime: &Runtime, arguments: &Value) -> Result<Value, Strin
     }
     // The first turn of a created chat cannot create more chats.
     state.spawned_chats.lock().unwrap().insert(id.clone(), 1);
-    let message = ChatMessage { author: None, profile_version: None, role: "user".into(), content: request.message.clone(), attachments: vec![], feedback: None,
+    let message = ChatMessage { mentions:vec![], author: None, profile_version: None, role: "user".into(), content: request.message.clone(), attachments: vec![], feedback: None,
         activity: vec![], created_at: Some(data::now_millis()), pastes: vec![] };
     let _ = app.emit("companion-started", json!({"conversation_id": id, "content": request.message, "message": message, "keep_count": 0}));
     start(app, runtime.owner.clone(), id.clone(), request.message);
@@ -201,7 +201,7 @@ pub fn message(runtime: &Runtime, arguments: &Value) -> Result<Value, String> {
     let state = app.state::<AppState>();
     let (target, own) = resolve(&state, runtime, &request.chat_id)?;
     let content = framed(&own, &runtime.conversation, &request.text);
-    let message = ChatMessage { author: None, profile_version: None, role: "user".into(), content: content.clone(), attachments: vec![], feedback: None,
+    let message = ChatMessage { mentions:vec![], author: None, profile_version: None, role: "user".into(), content: content.clone(), attachments: vec![], feedback: None,
         activity: vec![], created_at: Some(data::now_millis()), pastes: vec![] };
     let outcome = |status: &str| json!({"status": status, "chat_id": target.id, "title": target.title,
         "note": "Does not wait: any reply arrives later as a message from that chat."});
@@ -247,7 +247,7 @@ pub async fn consult(runtime: &Runtime, arguments: &Value) -> Result<Consult, St
 fn start(app: tauri::AppHandle, owner: String, id: String, message: String) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let result = crate::run_chat(app.clone(), state, id.clone(), message, None, vec![], Some(false), None, Some(owner)).await;
+        let result = crate::run_chat(app.clone(), state, id.clone(), message, None, vec![], Some(false), None, Some(owner), vec![]).await;
         if let Err(error) = &result { eprintln!("Chat started by another chat failed: {error}"); }
         app.state::<AppState>().spawned_chats.lock().unwrap().remove(&id);
         let _ = app.emit("companion-updated", json!({"conversation_id": id,

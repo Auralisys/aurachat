@@ -370,7 +370,7 @@ pub(crate) fn agent_message(agent: &str, content: String, cards: Vec<Value>) -> 
         let id = card["id"].as_str().map(str::to_string).unwrap_or_else(|| new_id("card_"));
         json!({"kind":"card","id":id,"at":at,"card":card})
     }).collect();
-    ChatMessage { author: Some(MessageAuthor { agent_id: agent.into(), via: vec![], on_behalf_of_user: false }), profile_version: None,
+    ChatMessage { mentions:vec![], author: Some(MessageAuthor { agent_id: agent.into(), via: vec![], on_behalf_of_user: false }), profile_version: None,
         role: "assistant".into(), content, attachments: vec![], feedback: None, activity, created_at: Some(at as u64), pastes: vec![] }
 }
 

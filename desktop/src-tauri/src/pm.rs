@@ -222,7 +222,7 @@ pub fn concurrent_note(app: &tauri::AppHandle, owner: &str, project_id: &str, ro
 }
 
 fn assistant_message(content: String, attachments: Vec<Attachment>, activity: Vec<Value>, now: i64) -> ChatMessage {
-    ChatMessage { role: "assistant".into(), content, attachments, feedback: None, activity, created_at: Some(now.max(0) as u64), pastes: vec![],
+    ChatMessage { mentions:vec![], role: "assistant".into(), content, attachments, feedback: None, activity, created_at: Some(now.max(0) as u64), pastes: vec![],
         author: None, profile_version: None }
 }
 

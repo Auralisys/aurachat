@@ -661,20 +661,24 @@ async fn chat(
     pastes: Option<serde_json::Value>,
     retry: Option<bool>,
     edit_index: Option<usize>,
+    mentions: Option<serde_json::Value>,
 ) -> Result<ChatResponse, String> {
+    let mentions=llm::parse_mentions(mentions)?;
     // Writing from this computer means the user is here: stop phone pushes for the chat.
     companion::unfollow(&app,&conversation_id);
-    run_chat(app,state,conversation_id,content,attachments,llm::parse_pastes(pastes),retry,edit_index,None).await
+    run_chat(app,state,conversation_id,content,attachments,llm::parse_pastes(pastes),retry,edit_index,None,mentions).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_chat(
     app:tauri::AppHandle, state:tauri::State<'_,AppState>,conversation_id:String,content:String,
     attachments:Option<Vec<Attachment>>,pastes:Vec<llm::PasteRange>,retry:Option<bool>,edit_index:Option<usize>,expected_owner:Option<String>,
+    mentions:Vec<llm::Mention>,
 ) -> Result<ChatResponse,String> {
     let notification_owner=state.config.lock().unwrap().uid.clone();
     let event_id=format!("{}-{}",conversation_id,data::now_millis());
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id.clone(),"turn_id":event_id.clone(),"status":"running","user_content":content.clone()}));
-    let result=chat_inner(app.clone(),state.clone(),conversation_id.clone(),content,attachments,pastes,retry,edit_index,expected_owner).await;
+    let result=chat_inner(app.clone(),state.clone(),conversation_id.clone(),content,attachments,pastes,retry,edit_index,expected_owner,mentions).await;
     let turn_status=match &result {Ok(reply) if reply.cancelled=>"cancelled",Ok(_)=>"completed",Err(_)=>"failed"};
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id.clone(),"turn_id":event_id.clone(),"status":turn_status}));
     let (title,body)=match &result {
@@ -708,6 +712,7 @@ async fn chat_inner(
     retry: Option<bool>,
     edit_index: Option<usize>,
     expected_owner: Option<String>,
+    mentions: Vec<llm::Mention>,
 ) -> Result<ChatResponse, String> {
     if !app.state::<updates::Updates>().ready.load(Ordering::SeqCst) {return Err("update_required".into());}
     let account=state.account_lock.lock().await;
@@ -734,13 +739,11 @@ async fn chat_inner(
     let super_agent = state.data.lock().unwrap().find_conversation(&conversation_id).filter(|c| c.kind != "training").and_then(|c| c.agent_id.clone()); // v3:agents: AuraChat, not the agent, acts in a training chat
     let mc = user.models.get(&effective_model).ok_or("model_not_found")?;
     if user.model_key(mc).is_empty() { return Err("no_api_key".into()); }
-    // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
-    let agent_turn = super_agents::runtime::begin_turn(&app, &uid, &conversation_id)?;
     let base_url = mc.base_url.clone();
     let model = mc.model.clone();
     let api_key = user.model_key(mc).to_string();
 
-    let (history, user_message, keep_count, title_job) = {
+    let (mut history, mut user_message, keep_count, title_job) = {
         let _save=state.history_save_lock.lock().await;
         let needs_load=state.data.lock().unwrap().find_conversation(&conversation_id).is_none_or(|c| !c.messages_loaded);
         if needs_load {
@@ -761,6 +764,15 @@ async fn chat_inner(
         }
         (history,user_message,keep_count,title_job)
     };
+    // v3:agents §12 — `@` mentions are stored with the message; a retry answers its stored mentions.
+    if !retry {
+        user_message.mentions=mentions;
+        if let Some(last)=history.last_mut() { last.mentions=user_message.mentions.clone(); }
+    }
+    let mentioned:Vec<String>=user_message.mentions.iter().map(|m|m.agent_id.clone()).filter(|id|super_agent.as_ref()!=Some(id)).collect();
+    // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
+    // Mentioned agents answer instead of the chat's own agent, which then does not act.
+    let agent_turn = if mentioned.is_empty() { super_agents::runtime::begin_turn(&app, &uid, &conversation_id)? } else { None };
     // The phone follows this message while the turn runs; a retry already has it saved.
     let previews = if retry {Vec::new()} else {
         let files = user_message.attachments.clone();
@@ -768,6 +780,7 @@ async fn chat_inner(
     };
     let mut live_message=serde_json::json!({"role":"user","content":user_message.content,"attachments":previews});
     if !user_message.pastes.is_empty() {live_message["pastes"]=serde_json::json!(user_message.pastes);}
+    if !user_message.mentions.is_empty() {live_message["mentions"]=serde_json::json!(user_message.mentions);}
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id,
         "status":"context","keep_count":keep_count,"user_message":live_message}));
 
@@ -821,7 +834,7 @@ async fn chat_inner(
                 let activity=std::mem::take(&mut *events);
                 let mut segments=segments.lock().unwrap();
                 if !content.is_empty() || !activity.is_empty() {
-                    segments.push(ChatMessage{author:None,profile_version:None,role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
+                    segments.push(ChatMessage{mentions:vec![], author:None,profile_version:None,role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
                 }
                 segments.push(message);
                 content_offset.store(0,std::sync::atomic::Ordering::Relaxed);
@@ -850,7 +863,13 @@ async fn chat_inner(
     });
     // A turn started by another chat may not create further chats.
     let spawn_chats = !state.spawned_chats.lock().unwrap().contains_key(&conversation_id);
-    let completion = llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
+    let chat_title = state.data.lock().unwrap().find_conversation(&conversation_id).map(|c| c.title.clone()).unwrap_or_default();
+    let completion = async {
+        if !mentioned.is_empty() {
+            let at = super_agents::mentions::Mention { app: &app, owner: &uid, title: &chat_title };
+            return super_agents::mentions::answer(at, &history, &mentioned, &progress, &meter).await;
+        }
+        llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
         agent["conversation_id"] = serde_json::json!(conversation_id);
         let mut events = turn_activity.lock().unwrap();
         let mut segments = segments.lock().unwrap();
@@ -862,7 +881,8 @@ async fn chat_inner(
         if let Some(previous) = previous { for (key,value) in stored.as_object().unwrap() {previous[key]=value.clone();} }
         else { events.push(stored); }
         let _ = app.emit("agent-activity", agent);
-    });
+        }).await
+    };
     let outcome = stop.run(completion).await;
     guidance.close();
     // Stop/error can win before the runner consumes accepted guidance.
@@ -929,12 +949,12 @@ async fn chat_inner(
         if let Some(turn) = &agent_turn { for segment in &mut segments { turn.stamp(segment); } } // v3:agents
         conv.messages.extend(segments);
         if !reply.trim().is_empty() || !turn_activity.is_empty() {
-            let mut message = ChatMessage { author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] };
+            let mut message = ChatMessage { mentions:vec![], author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] };
             if let Some(turn) = &agent_turn { turn.stamp(&mut message); } // v3:agents
             conv.messages.push(message);
         }
         conv.updated_at = data::now_millis();
-        if usage.total_tokens > 0 { conv.context_tokens = usage.total_tokens; }
+        if usage.total_tokens > 0 && mentioned.is_empty() { conv.context_tokens = usage.total_tokens; }
         conv.usage.add(&usage);
         (conv.messages.clone(), data.clone())
     };
@@ -1226,7 +1246,7 @@ fn steer_chat(app:tauri::AppHandle, state: tauri::State<'_, AppState>, conversat
     let owner=state.firestore.uid().ok_or("login_required")?;
     let content=clean(&content);
     let pastes=llm::valid_pastes(&content,llm::parse_pastes(pastes));
-    let message=ChatMessage{author:None,profile_version:None,role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
+    let message=ChatMessage{mentions:vec![], author:None,profile_version:None,role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
     let id=queue_guidance(&app,&state,&owner,&conversation_id,message)?;
     Ok(serde_json::json!({"id":id}))
 }

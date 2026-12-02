@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{collections::BTreeMap, path::{Path, PathBuf}, process::{Command, Stdio}};
 use tauri::{Emitter, Manager};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -11,30 +11,43 @@ pub enum Mode { #[default] Ask, Auto, Full }
 pub const CHAT_KEY: &str = "__chats__";
 
 // Reference and computer grants belong to a chat in this app session, never to the saved project.
+// Each lasts until the app session ends (`None`) or until a time in milliseconds (`ten_minutes`).
+type ChatKey = (String, String, String);
 #[derive(Default)]
-pub struct ReferenceAccess(BTreeMap<(String, String, String), Vec<PathBuf>>, BTreeSet<(String, String, String)>);
+pub struct ReferenceAccess(BTreeMap<ChatKey, Vec<(PathBuf, Option<u64>)>>, BTreeMap<ChatKey, Option<u64>>);
+fn live(until: Option<u64>, now: u64) -> bool { until.is_none_or(|until| until > now) }
+/// Whether a grant until `a` lasts at least as long as one until `b`.
+fn outlasts(a: Option<u64>, b: Option<u64>) -> bool { match (a, b) { (None, _) => true, (Some(_), None) => false, (Some(a), Some(b)) => a >= b } }
 impl ReferenceAccess {
     pub fn allows_computer(&self, owner: &str, project: &str, conversation: &str) -> bool {
-        self.1.contains(&(owner.into(), project.into(), conversation.into()))
+        let now = crate::data::now_millis();
+        self.1.get(&(owner.into(), project.into(), conversation.into())).is_some_and(|until| live(*until, now))
     }
-    pub fn grant_computer(&mut self, owner: &str, project: &str, conversation: &str) {
-        self.1.insert((owner.into(), project.into(), conversation.into()));
+    pub fn grant_computer(&mut self, owner: &str, project: &str, conversation: &str) { self.grant_computer_until(owner, project, conversation, None); }
+    pub fn grant_computer_until(&mut self, owner: &str, project: &str, conversation: &str, until: Option<u64>) {
+        let now = crate::data::now_millis();
+        let current = self.1.entry((owner.into(), project.into(), conversation.into())).or_insert(until);
+        if !live(*current, now) || outlasts(until, *current) { *current = until; }
     }
     pub fn allows(&self, owner: &str, project: &str, conversation: &str, path: &Path) -> bool {
+        let now = crate::data::now_millis();
         self.0.get(&(owner.into(), project.into(), conversation.into()))
-            .is_some_and(|paths| paths.iter().any(|root| path.starts_with(root)))
+            .is_some_and(|paths| paths.iter().any(|(root, until)| live(*until, now) && path.starts_with(root)))
     }
-    pub fn grant(&mut self, owner: &str, project: &str, conversation: &str, path: PathBuf) {
-        if self.allows(owner, project, conversation, &path) {return;}
+    pub fn grant(&mut self, owner: &str, project: &str, conversation: &str, path: PathBuf) { self.grant_until(owner, project, conversation, path, None); }
+    pub fn grant_until(&mut self, owner: &str, project: &str, conversation: &str, path: PathBuf, until: Option<u64>) {
+        let now = crate::data::now_millis();
         let paths = self.0.entry((owner.into(), project.into(), conversation.into())).or_default();
-        paths.retain(|root| !root.starts_with(&path));
-        paths.push(path);
+        paths.retain(|(_, until)| live(*until, now));
+        if paths.iter().any(|(root, held)| path.starts_with(root) && outlasts(*held, until)) {return;}
+        paths.retain(|(root, held)| !(root.starts_with(&path) && outlasts(until, *held)));
+        paths.push((path, until));
     }
     pub fn clear(&mut self) {self.0.clear();self.1.clear();}
     pub fn retain_chats(&mut self, owner: &str, data: &crate::data::ChatData) {
         self.0.retain(|(uid, project, conversation), _| uid != owner ||
             data.projects.iter().any(|p| p.id == *project && p.conversations.iter().any(|c| c.id == *conversation)));
-        self.1.retain(|(uid, project, conversation)| uid != owner ||
+        self.1.retain(|(uid, project, conversation), _| uid != owner ||
             (project == CHAT_KEY && data.conversations.iter().any(|c| c.id == *conversation)) ||
             data.projects.iter().any(|p| p.id == *project && p.conversations.iter().any(|c| c.id == *conversation)));
     }
@@ -139,8 +152,8 @@ impl Execution {
         if state.reference_access.lock().unwrap().allows(&self.owner, &self.project, &self.conversation, path) {return Ok(());}
         let scope = crate::approvals::approve_scoped(self, serde_json::json!({"kind":"reference_access","path":path,"is_directory":path.is_dir(),"access":"read","scope":"chat_session"}), false)?;
         self.mode()?;
-        if scope == crate::approvals::Scope::ChatSession {
-            state.reference_access.lock().unwrap().grant(&self.owner, &self.project, &self.conversation, path.to_path_buf());
+        if let Some(until) = scope.grant_until(crate::data::now_millis()) {
+            state.reference_access.lock().unwrap().grant_until(&self.owner, &self.project, &self.conversation, path.to_path_buf(), until);
         }
         Ok(())
     }
@@ -152,8 +165,8 @@ impl Execution {
         if state.reference_access.lock().unwrap().allows_computer(&self.owner, &self.project, &self.conversation) {return Ok(());}
         let scope = crate::approvals::approve_scoped(self, serde_json::json!({"kind":"computer","scope":"chat_session"}), false)?;
         self.mode()?;
-        if scope == crate::approvals::Scope::ChatSession {
-            state.reference_access.lock().unwrap().grant_computer(&self.owner, &self.project, &self.conversation);
+        if let Some(until) = scope.grant_until(crate::data::now_millis()) {
+            state.reference_access.lock().unwrap().grant_computer_until(&self.owner, &self.project, &self.conversation, until);
         }
         Ok(())
     }
@@ -241,6 +254,32 @@ fn routine_command(program: &str, args: &[String]) -> bool {
         assert!(!grants.allows_computer("u", CHAT_KEY, "deleted"));
         grants.clear();
         assert!(!grants.allows_computer("u", "p", "c"));
+    }
+    #[test] fn ten_minute_grants_expire_and_never_shorten_a_longer_one() {
+        let root = std::env::temp_dir().join("aurachat-ten-minutes");
+        let now = crate::data::now_millis();
+        let mut grants = ReferenceAccess::default();
+        grants.grant_until("u", "p", "c", root.clone(), Some(now + 600_000));
+        assert!(grants.allows("u", "p", "c", &root.join("a.txt")));
+        assert!(!grants.allows("u", "p", "other", &root));
+        grants.grant_until("u", "p", "c", root.join("old"), Some(now - 1));
+        assert!(grants.allows("u", "p", "c", &root.join("old")), "the live parent grant still covers it");
+        let mut expired = ReferenceAccess::default();
+        expired.grant_until("u", "p", "c", root.clone(), Some(now - 1));
+        assert!(!expired.allows("u", "p", "c", &root));
+        // A chat-session grant replaces a timed one; a later timed grant never shortens it.
+        expired.grant("u", "p", "c", root.clone());
+        expired.grant_until("u", "p", "c", root.clone(), Some(now - 1));
+        assert!(expired.allows("u", "p", "c", &root));
+        grants.grant_computer_until("u", "p", "c", Some(now - 1));
+        assert!(!grants.allows_computer("u", "p", "c"));
+        grants.grant_computer_until("u", "p", "c", Some(now + 600_000));
+        assert!(grants.allows_computer("u", "p", "c"));
+        grants.grant_computer_until("u", "p", "c", None);
+        grants.grant_computer_until("u", "p", "c", Some(now - 1));
+        assert!(grants.allows_computer("u", "p", "c"));
+        grants.clear();
+        assert!(!grants.allows_computer("u", "p", "c") && !grants.allows("u", "p", "c", &root));
     }
     #[test] fn modes_persist_locally_and_review_fails_closed() {
         let dir = std::env::temp_dir().join(format!("aurachat-permissions-{}",crate::data::now_millis()));std::fs::create_dir(&dir).unwrap();
