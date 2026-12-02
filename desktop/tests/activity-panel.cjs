@@ -35,6 +35,7 @@ const assert = require('node:assert/strict');
   },{locales});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
   await page.locator('#boot-splash').waitFor({state:'hidden'});
+  await page.locator('#recents-section > summary').click();
   await page.getByRole('button',{name:'Analisi conversazioni',exact:true}).click();
   await page.locator('#activity-card .activity-row').first().waitFor();
   assert.equal(await page.locator('#activity-card .activity-group').count(),2);

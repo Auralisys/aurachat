@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = await chromium.launch({channel:'msedge',headless:true});
   const locales = JSON.parse(readFileSync(resolve(__dirname,'../ui/locales/it.json'),'utf8'));
-  const open = async (latest) => {
-    const page = await browser.newPage({viewport:{width:1080,height:880}});
+  const open = async (latest, hasTouch = false) => {
+    const page = await browser.newPage({viewport:{width:1080,height:880},hasTouch});
     page.on('pageerror', e => { throw e; });
     await page.addInitScript(({locales,latest}) => {
       const chat = (id,title,updated_at) => ({id,title,updated_at,messages:[]});
@@ -37,7 +37,9 @@ const assert = require('node:assert/strict');
   assert.deepEqual(await opened(page),['b'],'Only the project of the last used chat starts open');
   assert.equal(await page.locator('.tree-conv.is-active').count(),1);
   await page.locator('.tree-project[data-project-id="a"] .tree-project__head').click();
+  await page.locator('#recents-section > summary').click();
   await page.locator('#recent-chats .tree-conv', {hasText:'Chat libera'}).click();
+  assert.equal(await page.locator('#recent-chats').isVisible(),true,'Selecting a chat leaves Recents expanded');
   assert.deepEqual(await opened(page),['a','b'],'Opening more projects keeps them open across re-renders');
   await page.locator('.tree-project[data-project-id="b"] .tree-project__head').click();
   assert.deepEqual(await opened(page),['a']);
@@ -45,8 +47,15 @@ const assert = require('node:assert/strict');
   assert.deepEqual(await opened(page),['a','b'],'History navigation reveals the chat inside its project');
   await page.close();
 
-  page = await open('free');
+  page = await open('free',true);
+  assert.equal(await page.locator('#recents-section').evaluate(el=>el.open),false,'Restoring a projectless chat does not expand Recents');
   assert.deepEqual(await opened(page),[],'A last chat outside any project leaves every project closed');
+  const actions = page.locator('#recents-section .section-actions');
+  assert.equal(await page.evaluate(()=>matchMedia('(hover:none)').matches),true);
+  assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'1','The new-chat action stays visible without hover');
+  await actions.getByRole('button',{name:'Nuova chat',exact:true}).tap();
+  assert.equal(await page.locator('#conversation-title').innerText(),'Nuova chat');
+  assert.equal(await page.locator('#recents-section').evaluate(el=>el.open),false);
   await page.close();
 
   await browser.close();console.log('PASS: only the last used project starts open; manual opening survives re-renders.');

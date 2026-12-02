@@ -37,6 +37,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.locator('#recents-section > summary').click();
     const open = async id => {
       await page.locator(`#recent-chats [data-conversation-id="${id}"] .tree-conv__title`).click();
       await page.waitForFunction(id=>state.activeConversationId===id&&!state.loadingConversation,id);

@@ -63,6 +63,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
   },{locales});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const row=id=>page.locator(`#recent-chats [data-conversation-id="${id}"]`);
+  await page.locator('#recents-section > summary').click();
   const send=async text=>{await page.fill('#composer-input',text);await page.click('#composer-send');};
   const pending=id=>page.waitForFunction(id=>!!window.__pending[id],id);
   const finish=(id,text)=>page.evaluate(([id,text])=>window.__pending[id].finish(text),[id,text]);

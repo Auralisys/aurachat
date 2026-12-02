@@ -150,6 +150,7 @@ const assert = require('node:assert/strict');
     }
     await page.locator('#browser-resize').blur();await page.mouse.move(700,500);
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('#browser-resize'),'::after').backgroundColor==='rgba(0, 0, 0, 0)');
+    await page.locator('#recents-section > summary').click();
     await page.getByRole('button',{name:'Chat two',exact:true}).first().click();
     await page.waitForFunction(()=>gitView.root==='C:\\fixture\\two'&&!gitView.loading);
     assert.equal(await tabs.filter({hasText:'Modifiche · Progetto two'}).count(),1);

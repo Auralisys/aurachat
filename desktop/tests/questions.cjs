@@ -36,6 +36,7 @@ const assert=require('node:assert/strict');
   },{locales});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   await page.evaluate(()=>openConversation('a',false));
+  await page.locator('#recents-section > summary').click();
   const openChat=async name=>{
     if(!await page.locator('.sidebar').isVisible())await page.click('#sidebar-collapse');
     await page.getByRole('button',{name,exact:true}).click();

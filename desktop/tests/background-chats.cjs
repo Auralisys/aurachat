@@ -46,6 +46,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   },{locales});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const row=id=>page.locator(`#recent-chats [data-conversation-id="${id}"]`);
+  await page.locator('#recents-section > summary').click();
   const shots=resolve(__dirname,'../../.artifact/background-chats');mkdirSync(shots,{recursive:true});
   const peek=page.locator('#project-preview'),badge=peek.locator('.chat-preview__status');
   const preview=async id=>{

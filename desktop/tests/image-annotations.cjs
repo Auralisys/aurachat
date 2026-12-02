@@ -63,6 +63,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   },{locales});
   await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const row=id=>page.locator(`#recent-chats [data-conversation-id="${id}"]`);
+  await page.locator('#recents-section > summary').click();
   const open=async id=>{await row(id).locator('.tree-conv__title').click();await page.waitForFunction(id=>state.activeConversationId===id&&!state.loadingConversation,id);};
   const paste=name=>page.evaluate(([name,PNG])=>{
     const bytes=Uint8Array.from(atob(PNG),c=>c.charCodeAt(0));const dt=new DataTransfer();

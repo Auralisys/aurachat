@@ -20,6 +20,7 @@ const {chromium}=require('playwright');const {readFileSync}=require('node:fs');c
  assert.equal(await page.locator('.empty').count(),0);
  assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.cmd==='get_conversation').length),2,'Load the active chat and preload the recent chat');
  // Switching before a response cannot put one chat's messages in another chat.
+ await page.locator('#recents-section > summary').click();
  await page.getByRole('button',{name:'Chat b',exact:true}).click();await page.waitForFunction(()=>window.__loads.b);
  await page.evaluate(()=>window.__loads.a.resolve());assert.equal(await page.locator('#conversation-title').textContent(),'Chat b');
  await page.evaluate(()=>window.__loads.b.resolve());await page.locator('#messages').getByText('Risposta b',{exact:true}).waitFor();

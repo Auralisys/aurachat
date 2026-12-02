@@ -79,6 +79,8 @@ separatore verticale e icona del pannello destro; nessun pulsante globo qui.
 Il riepilogo riserva una colonna da 280 px a destra, ridimensionando messaggi e
 composer senza coprirli. Si apre entrando in una conversazione gia avviata;
 la chiusura manuale resta valida durante gli aggiornamenti della stessa chat.
+La card compatta scorre solo in verticale: le voci del piano usano al massimo
+due righe e i nomi dei file lunghi restano su una riga con ellissi.
 Con meno di 700 px disponibili alla chat si dispone sopra i messaggi, con
 altezza limitata e scroll proprio, mai in overlay. Pannello a schede indipendente con **+**,
 chiusura per scheda, espansione/ripristino e Nascondi. Browser e Git condividono

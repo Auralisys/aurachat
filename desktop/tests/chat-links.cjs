@@ -47,6 +47,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   const shots=resolve(__dirname,'../../.artifact/chat-links');mkdirSync(shots,{recursive:true});
 
   // The same family can be explored independently in Projects and Recents.
+  await page.locator('#recents-section > summary').click();
   const label=locales['chat.linked_from'].replace('{title}','Chat madre');
   assert.equal(await row('child').locator('xpath=../..').getAttribute('id'),'chat-children-recents-parent');
   assert.equal(await row('orphan').locator('xpath=ancestor::div[@class="chat-children"]').count(),0);

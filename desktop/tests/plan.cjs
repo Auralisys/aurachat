@@ -28,6 +28,12 @@ const assert = require('node:assert/strict');
       ];
       const chat = (id, messages) => ({id, title:`Chat ${id}`, created_at:1, updated_at:1, messages});
       window.__store = {conversations:[], projects:[{id:'p', name:'Fixture', source_folders:[], conversations:[chat('one', saved), chat('two', [{role:'user', content:'Ciao.'}, {role:'assistant', content:'Ciao.'}])]}]};
+      window.__store.projects[0].conversations.push(chat('compact', [
+        {role:'user', content:'Controlla il piano.', attachments:[{name:'documentazione'.repeat(10) + '.pdf', content:'Fixture'}]},
+        {role:'assistant', content:'Piano pronto.', activity:[tool('compact', {plan:plan.map(item => ({
+          ...item, title:item.id === 'c' ? 'Rivedere la logica di sincronizzazione dei documenti ricorrenti prima della pubblicazione' : 'AccountingRecurrencesView'.repeat(5),
+        }))})]},
+      ]));
       const config = {firebase_email:'demo@example.com', firebase_auth_set:true, api_key_set:true, models:['demo'], active_model:'demo'};
       window.__emit = (name, payload) => window.__events[name]?.({payload});
       window.__TAURI__ = {window:{getCurrentWindow:() => ({minimize(){}, close(){}, async listen(name, fn) {const old = window.__events[name];window.__events[name] = event => {old?.(event);fn(event);};return () => {};}})},
@@ -49,6 +55,22 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.getByRole('button', {name:'Chat compact', exact:true}).first().click();
+    const card = page.locator('#activity-card');
+    await card.locator('.activity-row--plan').first().waitFor();
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({width, height:540});
+      const {available, content, outside} = await card.evaluate(el => {
+        const left = el.getBoundingClientRect().left + el.clientLeft;
+        return {available:el.clientWidth, content:el.scrollWidth, outside:[...el.querySelectorAll('button')].filter(button => {
+          const box = button.getBoundingClientRect();
+          return box.width && (box.left < left - 1 || box.right > left + el.clientWidth + 1);
+        }).map(button => button.textContent)};
+      });
+      assert.equal(content, available, `Compact summary must not scroll horizontally at viewport ${width}: ${content} > ${available}`);
+      assert.deepEqual(outside, [], 'Actions stay inside the card, not merely clipped');
+    }
+    await page.setViewportSize({width:1440, height:900});
     await page.getByRole('button', {name:'Chat one', exact:true}).first().click();
 
     const settle = () => page.evaluate(async () => {await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);await browserQueue;});

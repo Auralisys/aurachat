@@ -47,6 +47,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('.tree-conv [aria-current="page"]').count(),1);
   };
   await project.click();await selected('#sidebar-tree');
+  await page.locator('#recents-section > summary').click();
   await recent.click();await selected('#recent-chats');
   await page.click('#nav-back');await selected('#sidebar-tree');
   await page.click('#nav-forward');await selected('#recent-chats');

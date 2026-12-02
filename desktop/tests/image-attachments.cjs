@@ -32,6 +32,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
   },{locales,PNG});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const row=id=>page.locator(`#recent-chats [data-conversation-id="${id}"]`);
+  await page.locator('#recents-section > summary').click();
   const open=async id=>{await row(id).locator('.tree-conv__title').click();await page.waitForFunction(id=>state.activeConversationId===id&&!state.loadingConversation,id);};
   // Ctrl+V: file negli appunti come li mette il sistema (screenshot, immagini copiate), con testo opzionale.
   const paste=(names,{text='',body=null}={})=>page.evaluate(([names,text,body,PNG])=>{

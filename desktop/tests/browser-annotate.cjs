@@ -53,7 +53,9 @@ const locales=JSON.parse(readFileSync(resolve(__dirname,'../ui/locales/it.json')
       }}};
     },{locales});
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
-    await page.locator('#boot-splash').waitFor({state:'hidden'});await page.getByRole('button',{name:'Fixture one',exact:true}).first().click();
+    await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.locator('#recents-section > summary').click();
+    await page.getByRole('button',{name:'Fixture one',exact:true}).first().click();
     await page.click('#panel-toggle');await page.fill('#browser-address','fixture.invalid/page');await page.locator('#browser-address').press('Enter');
     await page.waitForFunction(()=>activePanelTab()?.page);
     await page.evaluate(()=>{

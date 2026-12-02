@@ -61,6 +61,7 @@ const assert = require('node:assert/strict');
   }, { locales, usage });
   await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
   await page.locator('#boot-splash').waitFor({ state: 'hidden' });
+  await page.locator('#recents-section > summary').click();
 
   // Thousands use explicit k/M with the locale decimal separator; tiny costs keep two significant digits.
   assert.deepEqual(await page.evaluate(() => [999, 1000, 1234, 12400, 150000, 999950, 1250000].map(formatTokens)), ['999', '1k', '1,2k', '12,4k', '150k', '1M', '1,3M']);

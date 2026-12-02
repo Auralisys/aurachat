@@ -780,8 +780,10 @@ di questo computer prima del primo invio.
 Il modello può esplorare le root autorizzate e leggere file UTF-8 pertinenti alla richiesta con strumenti nativi. Scrittura ed esecuzione dipendono dalla modalità locale del progetto.
 I vecchi gruppi virtuali vengono appiattiti in chat dirette senza perderle.
 
-I pulsanti ellissi e nuova chat compaiono su hover/focus. Progetti e Recenti
-sono comprimibili, con header e stati vuoti coerenti. Nuova chat apre una bozza:
+Progetti e Recenti sono comprimibili. All’avvio la sezione Recenti è chiusa.
+Come in Progetti, il `+` compare passando il puntatore sull’intestazione o
+raggiungendola da tastiera. Sui dispositivi senza hover il `+` resta visibile
+anche a sezione chiusa. Nuova chat apre una bozza:
 il salvataggio avviene dal primo messaggio. Test dedicato:
 `node tests/project-menus.cjs` (Playwright disponibile nel runtime di sviluppo).
 

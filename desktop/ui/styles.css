@@ -456,6 +456,7 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 
 #login-form { display:flex; max-width:360px; margin:0 auto; text-align:left; }
 #restore-error { max-width:440px; margin:auto; text-align:center; overflow-wrap:anywhere; }
+#restore-error .btn + .btn { margin-inline-start:var(--space-2); }
 
 /* Project hover cards and context menus live outside the scrolling sidebar. */
 .tree-project__head,.tree-conv { transition:background-color 120ms ease-out,color 120ms ease-out; }
@@ -487,8 +488,10 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .sidebar__section-head .section-label { display:flex; align-items:center; gap:var(--space-1); color:var(--c-text-muted); }
 .section-label .ui-icon,.tree-disclosure { width:12px; height:12px; color:var(--c-text-muted); }
 .sidebar-section:not([open]) > summary .section-label .ui-icon,.tree-project:not([open]) > summary .tree-disclosure { transform:rotate(-90deg); }
-.section-actions { display:flex; gap:var(--space-1); opacity:0; pointer-events:none; }
-.sidebar__section-head:hover .section-actions,.sidebar__section-head:focus-within .section-actions,.sidebar__section-head.is-menu-open .section-actions { opacity:1; pointer-events:auto; }
+.section-actions { display:flex; gap:var(--space-1); }
+@media (hover:hover) {
+  #sidebar .sidebar__section-head:not(:hover,:focus-within,.is-menu-open) .section-actions { opacity:0; pointer-events:none; }
+}
 .tree-project__chats { padding-left:0; }
 /* Compact, title-first navigation; only the clicked occurrence is selected. */
 .sidebar__scroll { scrollbar-color:#383838 transparent; scrollbar-width:thin; }
@@ -572,7 +575,6 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .project-source-empty { color:var(--c-text-muted); font-size:var(--fs-label); text-align:center; padding:var(--space-3); }
 .project-permission-note { color:var(--c-text-muted); font-size:var(--fs-label); line-height:1.6; margin:var(--space-4) 0; }
 .project-dialog__footer { display:flex; align-items:center; justify-content:flex-end; gap:var(--space-2); margin-top:var(--space-6); }
-@media (hover:none) { .section-actions { opacity:1; pointer-events:auto; } }
 
 /* Conversation rhythm and tools share the same reading column. */
 .conversation-title { font-size:14px; font-weight:600; }
