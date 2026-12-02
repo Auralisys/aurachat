@@ -53,7 +53,7 @@ cambierebbero tutte le chat e aspettano una scelta dell'utente:
 - spazio tra i messaggi, righe di azioni sotto i messaggi dell'utente e riga
   «Ragionamento e attività»; composer più alto di 8 px;
 - card di `ask_user` sopra il composer e non dentro il messaggio, con la X di
-  chiusura anche in addestramento; manca «Vai al messaggio» (serve `why_ref`);
+  chiusura anche in addestramento;
 - dock del piano dentro la scheda «Riepilogo» della base;
 - permessi «Accesso completo»: il pannello scrive «Agisce senza chiedere
   conferma» perché la modalità completa non chiede prima di push ed

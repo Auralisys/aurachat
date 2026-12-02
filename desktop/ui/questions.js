@@ -174,19 +174,60 @@ function questionHint(question, id) {
   return hint;
 }
 
-function questionWhy(text) {
+function questionWhy(text, source, item) {
   const box = questionElement('div', 'why');
   const body = questionElement('span', 'why__body'), clamp = questionElement('span', 'why__text');
   clamp.append(questionElement('b', '', t('grill.why')), ` ${text}`);
+  const link = source ? whySourceLink(source, item) : null;
+  if (link) clamp.append(' ', link);
   const more = questionElement('button', 'why__more', t('grill.more'));more.type = 'button';more.hidden = true;more.setAttribute('aria-expanded', 'false');
   more.onclick = () => {
     const open = box.classList.toggle('is-open');
     more.textContent = t(open ? 'grill.less' : 'grill.more');more.setAttribute('aria-expanded', String(open));
+    if (link) link.tabIndex = 0;
   };
   body.append(clamp, more);box.append(grillIcon('sparkle'), body);
   // Long reasons are clamped to three lines; the toggle appears only when something is actually cut.
-  new ResizeObserver(() => {if (!box.classList.contains('is-open')) more.hidden = clamp.scrollHeight <= clamp.clientHeight + 1;}).observe(clamp);
+  // The source link closes the text, so a cut text also hides it from the tab order until expanded.
+  new ResizeObserver(() => {
+    if (box.classList.contains('is-open')) return;
+    more.hidden = clamp.scrollHeight <= clamp.clientHeight + 1;
+    if (link) link.tabIndex = more.hidden ? 0 : -1;
+  }).observe(clamp);
   return box;
+}
+
+// «Vai al messaggio» / «Apri tokens.css» under the reason (why_ref): a saved message of a chat, or a project file.
+function whySourceLink(source, item) {
+  const path = typeof source.path === 'string' ? source.path.trim() : '';
+  if (!path && !Number.isInteger(source.message_index)) return null;
+  const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
+  const link = questionElement('a', 'why__link', path ? questionText('grill.why_open', {name}) : t('grill.why_goto'));link.href = '#';
+  if (path) link.title = path;
+  link.onclick = event => {event.preventDefault();openWhySource(source, item);};
+  return link;
+}
+
+async function openWhySource(source, item) {
+  const path = typeof source.path === 'string' ? source.path.trim() : '';
+  if (path) {
+    const projectId = findConversation(item.conversation_id)?.project?.id || mentionProjectId();
+    const root = state.data.projects.find(project => project.id === projectId)?.source_folders?.[0];
+    const absolute = /^(?:file:|[a-z]:[\\/]|[\\/])/i.test(path) || !root ? path : `${root.replace(/[\\/]+$/, '')}${root.includes('\\') ? '\\' : '/'}${path}`;
+    return openProjectFile(absolute, projectId);
+  }
+  const chat = source.conversation_id || item.conversation_id;
+  if (!findConversation(chat)) {showError(t('grill.why_missing'));return;}
+  if (chat !== state.activeConversationId || state.loadingConversation) await openConversation(chat);
+  if (state.activeConversationId !== chat) return;
+  const box = $('#messages'), message = box.querySelector(`:scope > [data-message-index="${source.message_index}"]`);
+  if (!message || source.message_index >= state.messages.length) {showError(t('grill.why_missing'));return;}
+  const top = Math.max(0, Math.min(box.scrollTop + message.getBoundingClientRect().top - box.getBoundingClientRect().top - 24, box.scrollHeight - box.clientHeight));
+  // Leaving the live edge must not be undone by the next streamed chunk (as the rail does).
+  chatScroll.follower?.pause();
+  box.scrollTo({top, behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  message.classList.remove('is-cited');void message.offsetWidth;message.classList.add('is-cited');
+  setTimeout(() => message.classList.remove('is-cited'), 1600);
 }
 
 // The recommended answer among the choices: several « | »-separated values for a multi-select question.
@@ -281,7 +322,7 @@ function questionCard(item) {
     options.append(label);
   }
   if (options.childElementCount) fieldset.append(options);
-  if (question.why?.trim()) fieldset.append(questionWhy(question.why.trim()));
+  if (question.why?.trim()) fieldset.append(questionWhy(question.why.trim(), question.why_ref, item));
   const customBox = questionElement('div', 'free question-custom');
   const custom = document.createElement('textarea');custom.id = `${item.id}-custom-${index}`;custom.name = 'custom';custom.rows = 1;custom.maxLength = QUESTION_CUSTOM_LIMIT;
   custom.setAttribute('aria-label', t('questions.custom'));custom.placeholder = t('grill.placeholder');custom.value = draft.custom;

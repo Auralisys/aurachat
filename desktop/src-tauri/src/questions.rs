@@ -30,9 +30,23 @@ pub struct Question {
     /// Why the recommendation, with its source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Where `why` comes from, linked under the reason («Vai al messaggio», «Apri file»).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_ref: Option<WhyRef>,
     /// Grilling round of the whole form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<u32>,
+}
+
+/// Source of a reason: a chat message (`message_index`, in `conversation_id` or the asking chat) or a project file (`path`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct WhyRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_index: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 fn plain_dashes(text: &str) -> String {text.replace(['\u{2014}','\u{2013}','\u{2015}'], "-")}
@@ -64,13 +78,30 @@ impl Question {
         if self.title.as_deref() == Some("") { self.title = None; }
         if self.recommended.as_deref() == Some("") { self.recommended = None; }
         if self.why.as_deref() == Some("") { self.why = None; }
+        if let Some(source) = &mut self.why_ref {
+            for text in [&mut source.conversation_id, &mut source.path] {
+                if let Some(value) = text { *value = value.trim().to_string(); }
+                if text.as_deref() == Some("") { *text = None; }
+            }
+            if *source == WhyRef::default() { self.why_ref = None; }
+        }
         for question in &mut self.questions {question.normalize();}
+    }
+
+    /// A message source points at a live message of the account, in the asking chat when it names none; otherwise it is dropped.
+    fn anchor(&mut self, conversation: &str, exists: &dyn Fn(&str, u64) -> bool) {
+        let missing = match self.why_ref.as_mut() {
+            Some(WhyRef {conversation_id, message_index: Some(index), path: None}) => !exists(conversation_id.get_or_insert_with(|| conversation.into()), *index),
+            _ => false,
+        };
+        if missing { self.why_ref = None; }
+        for question in &mut self.questions {question.anchor(conversation, exists);}
     }
 
     fn validate(&self) -> Result<(), String> {
         if !self.questions.is_empty() {
             if self.questions.len() > 12 || !self.question.is_empty() || !self.choices.is_empty() || self.multi_select || self.step.is_some() ||
-                self.title.is_some() || self.recommended.is_some() || self.why.is_some() ||
+                self.title.is_some() || self.recommended.is_some() || self.why.is_some() || self.why_ref.is_some() ||
                 self.questions.iter().any(|q|!q.questions.is_empty() || q.round.is_some()) {
                 return Err("Provide either one question or a flat batch of up to twelve questions, not both.".into());
             }
@@ -86,6 +117,15 @@ impl Question {
         }
         if self.title.as_ref().is_some_and(|t| t.chars().count() > 40) || self.why.as_ref().is_some_and(|w| w.chars().count() > 600) {
             return Err("A question title has at most 40 characters and why at most 600.".into());
+        }
+        if let Some(source) = &self.why_ref {
+            let plain = |text: &str, max: usize| text.chars().count() <= max && !text.chars().any(char::is_control);
+            let valid = self.why.is_some() && match (source.message_index, &source.path) {
+                (Some(_), None) => source.conversation_id.as_deref().is_none_or(|c| plain(c, 128)),
+                (None, Some(path)) => source.conversation_id.is_none() && plain(path, 1024),
+                _ => false,
+            };
+            if !valid { return Err("`why_ref` needs `why` and either {message_index, conversation_id?} or {path}.".into()); }
         }
         if let Some(recommended) = &self.recommended {
             let valid = if self.choices.is_empty() { recommended.chars().count() <= 500 }
@@ -153,9 +193,15 @@ struct Entry { owner: String, snapshot: Snapshot, response: Arc<Mutex<Response>>
 pub struct Questions(Mutex<HashMap<String, Entry>>);
 
 impl Questions {
-    fn begin(&self, owner: &str, conversation: &str, agent_id: Option<String>, mut question: Question) -> Result<(Snapshot, Arc<Mutex<Response>>), String> {
+    #[cfg(test)]
+    fn begin(&self, owner: &str, conversation: &str, agent_id: Option<String>, question: Question) -> Result<(Snapshot, Arc<Mutex<Response>>), String> {
+        self.begin_anchored(owner, conversation, agent_id, question, &|_, _| true)
+    }
+
+    fn begin_anchored(&self, owner: &str, conversation: &str, agent_id: Option<String>, mut question: Question, exists: &dyn Fn(&str, u64) -> bool) -> Result<(Snapshot, Arc<Mutex<Response>>), String> {
         question.normalize();
         question.validate()?;
+        question.anchor(conversation, exists);
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let snapshot = Snapshot {
             id: format!("question-{}", SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
@@ -199,8 +245,12 @@ impl Drop for Pending {
 
 pub async fn ask(runtime: &crate::agent_runs::Runtime, agent_id: Option<String>, arguments: &str, source: Option<&str>) -> Result<Value, String> {
     let question: Question = serde_json::from_str(arguments).map_err(|_|"invalid question arguments")?;
+    let db = runtime.app.state::<crate::AppState>().store.db(&runtime.owner).ok();
+    let exists = |chat: &str, index: u64| db.as_ref().is_some_and(|db| db.read(|c| c.query_row(
+        "SELECT count(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.conversation_id=?1 AND m.seq=?2 AND c.deleted_at IS NULL",
+        rusqlite::params![chat, index as i64], |r| r.get::<_, i64>(0))).is_ok_and(|n| n > 0));
     let registry = runtime.app.state::<Questions>();
-    let (snapshot, response) = registry.begin(&runtime.owner, &runtime.conversation, agent_id, question)?;
+    let (snapshot, response) = registry.begin_anchored(&runtime.owner, &runtime.conversation, agent_id, question, &exists)?;
     let _pending = Pending {app:runtime.app.clone(),id:snapshot.id.clone()};
     runtime.app.emit("question-activity", &snapshot).map_err(|error|error.to_string())?;
     let answer = std::future::poll_fn(|cx| {
@@ -223,12 +273,14 @@ pub fn definition() -> Value {
     let fields=json!({"question":{"type":"string"},"choices":{"type":"array","items":{"type":"string"},"maxItems":8},"multi_select":{"type":"boolean"},
         "title":{"type":"string","maxLength":40,"description":"Short step name shown in the tabs"},
         "recommended":{"type":"string","description":"The answer you recommend: one of the choices (several joined by \" | \" when multi_select)"},
-        "why":{"type":"string","maxLength":600,"description":"Why you recommend it and where that comes from"}});
+        "why":{"type":"string","maxLength":600,"description":"Why you recommend it and where that comes from"},
+        "why_ref":{"type":"object","description":"Source of why, linked under it: {message_index} of a message in this chat, {conversation_id,message_index} from a memory source, or {path} of a project file","properties":{
+            "conversation_id":{"type":"string"},"message_index":{"type":"integer","minimum":0},"path":{"type":"string","maxLength":1024}},"additionalProperties":false}});
     let mut properties=fields.clone();
     properties["questions"]=json!({"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","properties":fields,"required":["question"],"additionalProperties":false}});
     properties["step"]=json!({"type":"object","properties":{"current":{"type":"integer","minimum":1},"total":{"type":"integer","minimum":1}},"required":["current","total"],"additionalProperties":false});
     properties["round"]=json!({"type":"integer","minimum":1,"description":"Grilling round this form belongs to"});
-    json!({"type":"function","function":{"name":"ask_user","description":"Ask interactive questions. For multiple questions already known, send ONE call with questions:[{question,title,choices,multi_select,recommended,why},...], up to twelve. The UI moves between questions locally, supports Back/Next, and returns one batch of question/answer pairs only on final submission (or partial answers on Discuss/close). Do not call the model between independent questions. For a genuinely dependent question whose options require the previous answer, use a separate single question and optional step:{current,total}. Use either questions or question, never both. When you can recommend an answer, set recommended and why (with the source); the user still chooses. When grilling, ask the whole frontier of questions that do not depend on missing answers in one form and set round. UI supplies custom answers, Skip, Discuss and close; do not duplicate these in choices. Skips, missing answers and recommendations are not approval.","parameters":{"type":"object","properties":properties,"additionalProperties":false}}})
+    json!({"type":"function","function":{"name":"ask_user","description":"Ask interactive questions. For multiple questions already known, send ONE call with questions:[{question,title,choices,multi_select,recommended,why},...], up to twelve. The UI moves between questions locally, supports Back/Next, and returns one batch of question/answer pairs only on final submission (or partial answers on Discuss/close). Do not call the model between independent questions. For a genuinely dependent question whose options require the previous answer, use a separate single question and optional step:{current,total}. Use either questions or question, never both. When you can recommend an answer, set recommended and why (with the source, linked by why_ref when it is a message or a project file); the user still chooses. When grilling, ask the whole frontier of questions that do not depend on missing answers in one form and set round. UI supplies custom answers, Skip, Discuss and close; do not duplicate these in choices. Skips, missing answers and recommendations are not approval.","parameters":{"type":"object","properties":properties,"additionalProperties":false}}})
 }
 
 pub fn summary(result: &Value) -> Option<String> {
@@ -247,8 +299,40 @@ pub fn summary(result: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn question(multi_select: bool) -> Question {Question {question:"Choose".into(),choices:vec!["A".into(),"B".into()],multi_select,step:None,questions:vec![],title:None,recommended:None,why:None,round:None}}
+    fn question(multi_select: bool) -> Question {Question {question:"Choose".into(),choices:vec!["A".into(),"B".into()],multi_select,step:None,questions:vec![],title:None,recommended:None,why:None,why_ref:None,round:None}}
     fn answer(selected: &[&str]) -> Answer {Answer {action:"answer".into(),selected:selected.iter().map(|s|s.to_string()).collect(),custom:String::new(),answers:vec![]}}
+    #[test]
+    fn why_ref_links_a_live_message_or_a_file() {
+        let parse = |value: Value| serde_json::from_value::<Question>(value).unwrap();
+        let why = |source: Value| parse(json!({"question":"Q","choices":["A","B"],"recommended":"A","why":"You said so","why_ref":source}));
+        for valid in [json!({"message_index":3}), json!({"conversation_id":"other","message_index":0}), json!({"path":" C:\\site\\tokens.css "})] {
+            let mut question = why(valid);question.normalize();
+            assert!(question.validate().is_ok());
+        }
+        for invalid in [json!({"conversation_id":"other"}), json!({"message_index":1,"path":"a.css"}), json!({"conversation_id":"c","path":"a.css"}), json!({"path":"a\nb"})] {
+            let mut question = why(invalid);question.normalize();
+            assert!(question.validate().is_err());
+        }
+        let mut blank = why(json!({"path":"  "}));blank.normalize();
+        assert!(blank.why_ref.is_none() && blank.validate().is_ok());
+        assert!(parse(json!({"question":"Q","why_ref":{"message_index":1}})).validate().is_err(), "a source needs a reason");
+        assert!(parse(json!({"why":"x","why_ref":{"message_index":1},"questions":[{"question":"Q"}]})).validate().is_err(), "not on a batch");
+        let registry = Questions::default();
+        let batch = parse(json!({"questions":[
+            {"question":"Q1","why":"Here","why_ref":{"message_index":2}},
+            {"question":"Q2","why":"There","why_ref":{"conversation_id":"old","message_index":5}},
+            {"question":"Q3","why":"Gone","why_ref":{"conversation_id":"deleted","message_index":0}},
+            {"question":"Q4","why":"File","why_ref":{"path":"/repo/tokens.css"}}]}));
+        let live = |chat: &str, index: u64| matches!((chat, index), ("c", 2) | ("old", 5));
+        let (snapshot, _) = registry.begin_anchored("u","c",None,batch,&live).unwrap();
+        let sources: Vec<_> = snapshot.question.questions.iter().map(|q| q.why_ref.clone()).collect();
+        assert_eq!(sources, vec![
+            Some(WhyRef {conversation_id:Some("c".into()),message_index:Some(2),path:None}),
+            Some(WhyRef {conversation_id:Some("old".into()),message_index:Some(5),path:None}),
+            None,
+            Some(WhyRef {path:Some("/repo/tokens.css".into()),..WhyRef::default()})]);
+        assert_eq!(serde_json::to_value(&snapshot).unwrap()["questions"][0]["why_ref"], json!({"conversation_id":"c","message_index":2}));
+    }
     #[test]
     fn validates_choices_custom_answers_and_discussion() {
         assert!(answer(&["A","B"]).validate(&question(false)).is_err());

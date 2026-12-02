@@ -1847,7 +1847,13 @@ Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
   risposta consigliata parte già selezionata ma non conta come risposta
   finché l'utente non la conferma o la cambia. «Accetta tutte le consigliate»
   riempie le bozze senza inviare; per le scelte multiple le consigliate sono
-  separate da ` | `. Il formato inviato al modello non cambia.
+  separate da ` | `. Il formato inviato al modello non cambia. Il motivo può
+  citare la sua fonte con `why_ref`: «Vai al messaggio» apre la chat citata e
+  scorre fino al messaggio, evidenziato per un attimo; «Apri tokens.css» apre
+  il file del progetto nel pannello. Il backend completa la chat mancante con
+  quella che chiede e scarta il riferimento se il messaggio non esiste più o la
+  chat è eliminata; nel contesto dell'agente ogni memoria indica chat e indice
+  del messaggio di origine, così il modello può citarli.
 - **Nodi di decisione** (`grill.rs`): nelle chat di addestramento ogni domanda
   con la sua risposta diventa una riga di `grill_nodes` (stati `open`,
   `decided`, `skipped`, `deferred`, `changed`). Comandi `grill_nodes` e
@@ -1865,8 +1871,7 @@ Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
   non è stata toccata.
 
 Scostamenti noti dal prototipo: la card delle domande sta sopra il composer e
-non dentro il messaggio dell'agente; manca il link «Vai al messaggio» (serve un
-campo `why_ref` nel contratto). Il riquadro «Notifiche sul telefono» del contesto
+non dentro il messaggio dell'agente. Il riquadro «Notifiche sul telefono» del contesto
 usa `phone_watch` di `agent_get` (finestra, ora di apertura, chat seguite) e
 sparisce alla scadenza.
 

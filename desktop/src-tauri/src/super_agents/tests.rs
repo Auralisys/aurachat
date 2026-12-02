@@ -463,7 +463,9 @@ fn memory_search_uses_fts_and_skips_expired_and_superseded() {
     memory::forget(&cx, &Actor::User, &id, &unrelated).unwrap();
     assert!(found(Some("lunedì"), None).is_empty());
     let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "cosa preferisce il cliente?", None)).unwrap().unwrap();
-    assert!(context.memory.unwrap().contains("Markdown"));
+    let memory = context.memory.unwrap();
+    assert!(memory.contains("Markdown"));
+    assert!(memory.contains("report brevi (source: conversation_id c1, message_index 2)"), "the model can cite a memory's message in ask_user why_ref");
 }
 
 struct Fake { reply: &'static str }

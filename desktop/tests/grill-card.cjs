@@ -14,8 +14,9 @@ const assert=require('node:assert/strict');
   const locales=JSON.parse(readFileSync(resolve(__dirname,'../ui/locales/it.json'),'utf8'));
   await page.addInitScript(({locales})=>{
    window.__events={};window.__questions=[];window.__answers=[];
-   const chat=id=>({id,title:`Chat ${id}`,created_at:1,updated_at:id==='a'?2:1,context_tokens:0,messages:[]});
-   const data={projects:[],conversations:[chat('a'),chat('b')]};
+   const chat=(id,messages=[])=>({id,title:`Chat ${id}`,created_at:1,updated_at:id==='a'?2:1,context_tokens:0,messages});
+   const history=Array.from({length:30},(_,i)=>({role:i%2?'assistant':'user',content:`Messaggio ${i}. `+'Testo di prova della cronologia. '.repeat(12),created_at:1}));
+   const data={projects:[],conversations:[chat('a'),chat('b',history)]};
    const config={firebase_email:'demo@example.com',firebase_auth_set:true,api_key_set:true,models:['test'],active_model:'test'};
    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){window.__events[name]=fn;return()=>{};}})},core:{invoke:async(cmd,args)=>{
     if(cmd==='get_locale')return JSON.stringify(locales);
@@ -140,7 +141,47 @@ const assert=require('node:assert/strict');
   await page.setViewportSize({width:720,height:680});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({path:resolve(shots,'card-compact.png')});
+  // why_ref: the source closes the reason; a file opens in the panel, a message opens its chat scrolled to it.
+  await card.getByRole('radio',{name:'C',exact:true}).check();
+  await card.getByRole('button',{name:'Invia risposte',exact:true}).click();await tray.waitFor({state:'hidden'});
+  await page.setViewportSize({width:1440,height:1100});
+  await page.evaluate(()=>{window.__opened=[];window.openProjectFile=(path,project)=>{window.__opened.push([path,project]);};});
+  await page.evaluate(()=>window.__ask({id:'sourced',questions:[
+   {title:'Colori',question:'Quale palette usiamo?',choices:['Sito','Nuova'],recommended:'Sito',why:'tokens.css definisce già i colori del sito.',why_ref:{path:'C:\\site\\styles\\tokens.css'}},
+   {title:'Limite',question:'Dove continuo?',choices:['Claude','Qui'],recommended:'Claude',why:'Il 30 novembre hai scritto «preferisco Claude».',why_ref:{conversation_id:'b',message_index:7}},
+  ]}));
+  await tray.waitFor({state:'visible'});
+  const fileLink=card.locator('.why__link');
+  assert.equal(await fileLink.innerText(),'Apri tokens.css');
+  assert.equal(await fileLink.getAttribute('title'),'C:\\site\\styles\\tokens.css');
+  assert.equal(await fileLink.evaluate(el=>el.closest('.why__text')!==null),true,'The link closes the reason, as in the prototype');
+  assert.equal(await fileLink.evaluate(el=>el.tabIndex),0,'A reason that fits keeps its link in the tab order');
+  await fileLink.click();
+  assert.deepEqual(await page.evaluate(()=>window.__opened),[['C:\\site\\styles\\tokens.css',null]]);
+  await card.getByRole('button',{name:'Avanti',exact:true}).click();
+  const messageLink=card.getByRole('link',{name:'Vai al messaggio',exact:true});
+  assert.equal(await messageLink.evaluate(el=>getComputedStyle(el).color),await card.locator('.why > .gi').evaluate(el=>getComputedStyle(el).color),'Link in the glow colour');
+  await page.screenshot({path:resolve(shots,'card-why-ref.png')});
+  await messageLink.click();
+  await page.waitForFunction(()=>state.activeConversationId==='b'&&document.querySelector('#messages > [data-message-index="7"]')?.classList.contains('is-cited'));
+  const offset=await page.evaluate(()=>{const box=document.querySelector('#messages');return document.querySelector('#messages > [data-message-index="7"]').getBoundingClientRect().top-box.getBoundingClientRect().top;});
+  assert.ok(Math.abs(offset-24)<=2,`The cited message sits under the top edge (offset ${offset})`);
+  assert.ok(await page.evaluate(()=>document.querySelector('#messages').scrollTop)>0);
+  await page.screenshot({path:resolve(shots,'why-ref-target.png')});
+  await page.waitForFunction(()=>!document.querySelector('#messages > .is-cited'),null,{timeout:4000});
+  // Back in the asking chat the request is still open on the same question.
+  await page.evaluate(()=>openConversation('a',false));
+  await tray.waitFor({state:'visible'});
+  assert.equal(await card.getAttribute('data-request-id'),'sourced');
+  assert.equal(await card.locator('.question-step').innerText(),'Domanda 2 di 2');
+  // A long reason hides its cut link from the tab order until expanded.
+  await page.evaluate(why=>window.__ask({id:'long',question:'Ancora?',choices:['Sì','No'],why,why_ref:{message_index:0}}),why);
+  await card.getByRole('button',{name:'Richiesta successiva',exact:true}).click();
+  assert.equal(await card.getAttribute('data-request-id'),'long');
+  assert.equal(await card.locator('.why__link').evaluate(el=>el.tabIndex),-1);
+  await card.getByRole('button',{name:'Mostra altro',exact:true}).click();
+  assert.equal(await card.locator('.why__link').evaluate(el=>el.tabIndex),0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: grill card title/round/steps, recommended badge pre-selected but not counted as an answer, reason clamp, 1-9 keys, accept-all fills only, " | " multi, request selector, compact layout.');
+  console.log('PASS: grill card title/round/steps, recommended badge pre-selected but not counted as an answer, reason clamp, 1-9 keys, accept-all fills only, " | " multi, request selector, compact layout, why_ref file/message links.');
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1)});
