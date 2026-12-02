@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const ui = resolve(__dirname, '..', '..', 'ui');
 const locales = JSON.parse(readFileSync(resolve(ui, 'locales', 'it.json'), 'utf8'));
 
-async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, reducedMotion = 'no-preference', messages = {}, setup = null, align = false} = {}) {
+async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, reducedMotion = 'no-preference', messages = {}, setup = null, align = false, ready = true} = {}) {
   const browser = await chromium.launch({channel:'msedge', headless:true});
   const context = await browser.newContext({viewport:{width, height}, deviceScaleFactor:1, timezoneId:'UTC', locale:'it-IT', reducedMotion});
   const page = await context.newPage();
@@ -53,7 +53,8 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
   }, {locales, messages, sidebarWidth, align, setup:setup ? `(${setup})()` : null});
   await page.goto(pathToFileURL(resolve(ui, 'index.html')).href);
   await page.locator('#boot-splash').waitFor({state:'hidden'});
-  await page.locator('#sa-agent-list .sa-agent').first().waitFor();
+  if (ready) await page.locator('#sa-agent-list .sa-agent').first().waitFor();
+  else await page.locator('#sa-agent-list[aria-busy="false"]').waitFor({state:'attached'});
   return {browser, context, page, errors, locales};
 }
 
