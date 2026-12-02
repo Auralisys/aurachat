@@ -432,19 +432,37 @@ pub fn post_to_direct_chat(app: &tauri::AppHandle, owner: &str, agent_id: &str, 
 pub(crate) fn post(app: &tauri::AppHandle, owner: &str, agent: &str, content: String, cards: Vec<Value>, notify: bool) -> Result<String, String> {
     let state = app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, owner);
-    let name = ensure_chats(&cx, agent)?;
+    ensure_chats(&cx, agent)?;
     let id = direct_id(agent);
     let kind = notice_kind(&cards);
     append_when_idle(app, owner, &id, vec![agent_message(agent, content.clone(), cards)])?;
     cx.db()?.write(|tx| sql(tx.execute("UPDATE agents SET unread=unread+1 WHERE id=?1", [agent])).map(|_| ()))?;
     emit_agents(app, &[agent]);
     if notify {
-        let (avatar_text, avatar_color): (String, String) = cx.db()?.read(|c| c.query_row("SELECT avatar_text, avatar_color FROM agents WHERE id=?1",
-            [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional())?.unwrap_or_default();
-        crate::companion::notify_agent(app, crate::companion::AgentNotice { agent_id: agent.into(), name, avatar_text, avatar_color,
-            conversation_id: id.clone(), body: content, via: None, kind: kind.into() });
+        if let Some(notice) = agent_notice(&*cx.db()?, agent, &id, content, kind)? { crate::companion::notify_agent(app, notice); }
     }
     Ok(id)
+}
+
+/// The notice of a message of the agent, with its name and avatar; `None` once the agent is deleted.
+pub(crate) fn agent_notice(db: &LocalDb, agent: &str, conversation: &str, body: String, kind: &str) -> Result<Option<crate::companion::AgentNotice>, String> {
+    let identity: Option<(String, String, String)> = db.read(|c| c.query_row("SELECT name, avatar_text, avatar_color FROM agents WHERE id=?1 AND deleted_at IS NULL",
+        [agent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional())?;
+    Ok(identity.map(|(name, avatar_text, avatar_color)| crate::companion::AgentNotice { agent_id: agent.into(), name, avatar_text, avatar_color,
+        conversation_id: conversation.into(), body, via: None, kind: kind.into() }))
+}
+
+/// The end of a turn in a chat of the agent (not its training chat, where AuraChat answers), notified
+/// with the agent's identity. False when the chat has no agent, so the caller sends the plain notice.
+pub fn notify_turn_end(app: &tauri::AppHandle, owner: &str, conversation: &str, failed: bool, body: String) -> bool {
+    let state = app.state::<crate::AppState>();
+    let agent = state.data.lock().unwrap().find_conversation(conversation).filter(|chat| chat.kind != "training").and_then(|chat| chat.agent_id.clone());
+    let Some(agent) = agent else { return false };
+    let notice = state.store.db(owner).and_then(|db| agent_notice(&db, &agent, conversation, body, if failed { "blocked" } else { "message" }));
+    match notice {
+        Ok(Some(notice)) => { crate::companion::notify_agent(app, notice); true }
+        _ => false,
+    }
 }
 
 /// Kind of the notice for a message of the agent, from its first card: a report, a question for the

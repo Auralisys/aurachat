@@ -666,9 +666,11 @@ async fn run_chat(
         Ok(reply) if !reply.cancelled && !reply.final_content.trim().is_empty()=>companion::notification_preview(&reply.final_content,200),
         _=>body.into(),
     };
+    let failed=result.is_err();
     tauri::async_runtime::spawn(async move {
         let state=app.state::<AppState>();
         if state.firestore.uid().as_deref()!=Some(notification_owner.as_str()) {return;}
+        if super_agents::runtime::notify_turn_end(&app,&notification_owner,&conversation_id,failed,preview.clone()) {return;} // v3:agents
         let chat_title=state.data.lock().unwrap().find_conversation(&conversation_id)
             .map(|chat|chat.title.clone()).filter(|name|!name.trim().is_empty()).unwrap_or_else(||title.into());
         companion::notify(&app,"chat",&event_id,&conversation_id,&companion::notification_preview(&chat_title,100),&preview);

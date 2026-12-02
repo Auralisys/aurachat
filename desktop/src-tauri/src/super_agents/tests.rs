@@ -616,3 +616,16 @@ fn notices_take_their_kind_from_the_first_card() {
     assert_eq!(runtime::notice_kind(&[json!({"type": "team_package"}), json!({"type": "report"})]), "question");
     assert_eq!(runtime::notice_kind(&[json!({"type": "agent_thread"})]), "message");
 }
+
+#[test]
+fn agent_notices_carry_the_identity_until_the_agent_is_deleted() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Rodrigo", "avatar_text": "RD", "avatar_color": "#1F9D55"}), None, None).unwrap()["id"].as_str().unwrap().to_string();
+    let db = cx.db().unwrap();
+    let notice = runtime::agent_notice(&db, &id, &direct_id(&id), "Fatto".into(), "report").unwrap().unwrap();
+    assert_eq!((notice.name.as_str(), notice.avatar_text.as_str(), notice.avatar_color.as_str()), ("Rodrigo", "RD", "#1F9D55"));
+    assert_eq!((notice.conversation_id, notice.body.as_str(), notice.kind.as_str(), notice.via), (direct_id(&id), "Fatto", "report", None));
+    agents::delete(&cx, &Actor::User, &Grant::User, &id, None).unwrap();
+    assert!(runtime::agent_notice(&db, &id, &direct_id(&id), "Fatto".into(), "message").unwrap().is_none());
+}
