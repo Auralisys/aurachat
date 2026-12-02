@@ -133,9 +133,9 @@ function questionIconButton(glyph, label, className = '') {
   return button;
 }
 
-function questionSummary(questions, answers, index, step) {
-  if (step) return `${questionCount('grill.questions', step.total)} · ${questionCount('grill.answers', step.current - 1)}`;
-  if (questions.length < 2) return '';
+function questionSummary(questions, answers, index, step, batch) {
+  if (!step) return '';
+  if (!batch) return `${questionCount('grill.questions', step.total)} · ${questionCount('grill.answers', step.current - 1)}`;
   return `${questionCount('grill.questions', questions.length)} · ${questionCount('grill.answers', answers.filter((answer, i) => i !== index && questionFilled(answer)).length)}`;
 }
 
@@ -145,16 +145,17 @@ function questionStepLabel(question, number, round) {
   return title || questionText('grill.step_fallback', {n:number});
 }
 
-function questionSteps(questions, answers, index, step, round) {
-  const total = step ? step.total : questions.length, current = step ? step.current - 1 : index;
+function questionSteps(questions, answers, index, step, round, batch) {
+  const total = step.total, current = step.current - 1;
   const steps = questionElement('div', 'steps');steps.style.setProperty('--n', total);
   steps.setAttribute('role', 'progressbar');steps.setAttribute('aria-label', t('grill.progress'));
   steps.setAttribute('aria-valuemin', '1');steps.setAttribute('aria-valuemax', String(total));steps.setAttribute('aria-valuenow', String(current + 1));
   steps.setAttribute('aria-valuetext', questionText(round ? 'grill.round_of' : 'grill.question_of', {current:current + 1, total}));
   for (let i = 0; i < total; i++) {
-    const question = step ? (i === current ? questions[0] : null) : questions[i];
+    // Dependent steps arrive one at a time, so only the current one has a title to show.
+    const question = batch ? questions[i] : i === current ? questions[0] : null;
     const segment = questionElement('span', '', questionStepLabel(question, i + 1, round));
-    if (i < current) segment.className = !step && answers[i]?.action === 'skip' ? 'skip' : 'done';
+    if (i < current) segment.className = batch && answers[i]?.action === 'skip' ? 'skip' : 'done';
     if (i === current) segment.className = 'now';
     steps.append(segment);
   }
@@ -226,7 +227,7 @@ function questionCard(item) {
   form.dataset.index = index;form.classList.toggle('is-round', !!round);
   const header = questionElement('div', 'grill__head');
   const title = questionElement('span', 't', round ? questionText('grill.round', {n:round}) : t(step ? 'grill.questions_title' : 'questions.title'));
-  const summary = questionElement('span', 's', questionSummary(questions, item.draft.answers, index, step));
+  const summary = questionElement('span', 's', questionSummary(questions, item.draft.answers, index, step, batch));
   header.append(title, summary);
   if (questions.some(q => q.recommended?.trim())) {
     const accept = questionElement('button', 'btn ghost grill-accept');accept.type = 'button';
@@ -238,7 +239,7 @@ function questionCard(item) {
   if (nav) header.append(nav);
   const close = questionIconButton('x', t('questions.close'));
   header.append(close);form.append(header);
-  if (step) form.append(questionSteps(questions, item.draft.answers, index, step, round));
+  if (step) form.append(questionSteps(questions, item.draft.answers, index, step, round, batch));
   const fieldset = document.createElement('fieldset');
   const legend = questionElement('legend', 'q');legend.tabIndex = -1;
   if (step) legend.append(questionElement('small', 'question-step', questionText(round ? 'grill.round_of' : 'grill.question_of', step)));
