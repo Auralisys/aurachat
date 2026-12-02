@@ -1721,8 +1721,8 @@ pub fn run() {
                 }
             })?;
             companion::start(app.handle());
-            // v3:agents — Super agent timers (report cadences, waits).
-            super_agents::timers::start(app.handle().clone());
+            // v3:agents — Super agent timers (report cadences) and waits of their turns.
+            super_agents::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

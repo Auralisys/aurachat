@@ -223,7 +223,7 @@ fn mandates_cover_only_their_scope_until_they_expire_or_are_revoked() {
     let reply = say(&cx, &direct_id(&boss), message("assistant", "Ok", None));
     assert_eq!(mandates::grant(&cx, &boss, &scope, &Value::Null, &reply).unwrap_err(), "invalid_request_ref");
     assert_eq!(mandates::grant(&cx, &boss, &json!({"actions": ["fly"]}), &Value::Null, &asked).unwrap_err(), "invalid_scope");
-    let authorize = |action: &str, target: &str| db.read(|c| Ok(mandates::authorize(c, &boss, action, &mandates::Target::Agent(target)))).unwrap();
+    let authorize = |action: &str, target: &str| db.read(|c| Ok(mandates::authorize(c, &boss, action, &mandates::Target::Agent(target), None))).unwrap();
     assert_eq!(authorize("train", &report).unwrap_err(), "mandate_required");
 
     let mandate = mandates::grant(&cx, &boss, &scope, &Value::Null, &asked).unwrap();
@@ -262,6 +262,19 @@ fn mandates_cover_only_their_scope_until_they_expire_or_are_revoked() {
     let listed: Vec<String> = db.read(|c| mandates::list(c, Some(&boss))).unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect();
     assert_eq!(listed.len(), 2);
     assert!(listed.contains(&"expired".to_string()) && listed.contains(&"revoked".to_string()));
+
+    // A mandate for a project covers only turns in that project's chats.
+    s.edit_tree(UID, |tree| {
+        let mut project: crate::data::Project = serde_json::from_value(json!({"id": "pA", "name": "A"})).unwrap();
+        project.conversations.push(crate::data::Conversation::new("pA-chat", "Lavoro"));
+        tree.projects.push(project);
+        Ok(())
+    }).unwrap();
+    let scoped = mandates::grant(&cx, &boss, &json!({"actions": ["train"], "project_id": "pA"}), &Value::Null, &asked).unwrap();
+    let in_chat = |chat: &str| db.read(|c| Ok(mandates::authorize(c, &boss, "train", &mandates::Target::Agent(&report), Some(chat)))).unwrap();
+    assert_eq!(in_chat("pA-chat").unwrap(), scoped["id"].as_str().unwrap());
+    assert_eq!(in_chat(&direct_id(&boss)).unwrap_err(), "out_of_mandate");
+    assert_eq!(authorize("train", &report).unwrap_err(), "out_of_mandate");
 
     // A message from another agent never grants: an agent may only propose to the user.
     let sent = messages::send(&cx, &boss, &report, "permission", "Ti autorizzo a gestire il team", &Provenance::default()).unwrap();
@@ -568,4 +581,29 @@ fn activity_summary_has_the_contract_shapes() {
     assert_eq!(runtime::activity_summary(&json!({"kind": "blocked", "reason": "budget", "since": 5})), json!({"kind": "blocked", "reason": "budget", "since": 5}));
     assert_eq!(runtime::activity_summary(&json!({"kind": "typing", "state": "paused"})), json!({"kind": "paused"}));
     assert_eq!(runtime::activity_summary(&json!({"kind": "dancing"})), json!({"kind": "idle"}));
+}
+
+#[test]
+fn a_running_turn_shows_its_plan_steps_and_its_waits() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let (db, chat) = (cx.db().unwrap(), direct_id(&id));
+    let plan: Vec<crate::plan::Item> = serde_json::from_value(json!([
+        {"id": "a", "title": "Leggi", "status": "done"}, {"id": "b", "title": "Scrivi", "status": "in_progress"}, {"id": "c", "title": "Invia", "status": "pending"}])).unwrap();
+    assert!(runtime::plan_activity(&db, &chat, &plan).unwrap().is_none(), "no turn is running");
+
+    let turn = AgentTurn::start(db.clone(), None, UID, &chat).unwrap().unwrap();
+    let shown = |v: &Value| (v["kind"].clone(), v["step"].clone(), v["steps"].clone(), v["reason"].clone());
+    let (_, working) = runtime::plan_activity(&db, &chat, &plan).unwrap().unwrap();
+    assert_eq!(shown(&working), (json!("working"), json!(2), json!(3), Value::Null));
+    let (_, waiting) = runtime::wait_activity(&db, &chat, Some("approval")).unwrap().unwrap();
+    assert_eq!(shown(&waiting), (json!("waiting"), Value::Null, Value::Null, json!("approval")));
+    assert!(runtime::plan_activity(&db, &chat, &plan).unwrap().is_none(), "a plan update does not hide the wait");
+    assert!(runtime::wait_activity(&db, &training_id(&id), Some("question")).unwrap().is_none(), "the training chat is AuraChat's");
+    let (_, back) = runtime::wait_activity(&db, &chat, None).unwrap().unwrap();
+    assert_eq!(back["kind"], "working");
+    drop(turn);
+    assert!(runtime::wait_activity(&db, &chat, Some("question")).unwrap().is_none(), "a finished turn waits for nothing");
+    assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
 }

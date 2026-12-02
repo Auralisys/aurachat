@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Listener, Manager};
 
 const KINDS: [&str; 7] = ["idle", "typing", "working", "queued", "waiting", "blocked", "paused"];
 const REASONS: [&str; 5] = ["approval", "question", "usage_limit", "budget", "error"];
@@ -69,6 +69,74 @@ pub(crate) fn set_activity(db: &LocalDb, agent: &str, activity: Value) -> Result
 
 pub(crate) fn emit_activity(app: &tauri::AppHandle, agent: &str, activity: &Value) {
     let _ = app.emit("super-agent-activity", json!({"id": agent, "activity": activity}));
+}
+
+/// The agent whose turn is running in `conversation` (its own chat), with its current activity.
+fn working_in(db: &LocalDb, conversation: &str) -> Result<Option<(String, Value)>, String> {
+    let Some(Seat::Agent(agent)) = db.read(|c| seat(c, conversation))? else { return Ok(None) };
+    let activity = db.read(|c| current(c, &agent))?;
+    let busy = matches!(activity["kind"].as_str(), Some("working" | "waiting")) && activity["conversation_id"] == conversation;
+    Ok(busy.then_some((agent, activity)))
+}
+
+/// "Step N of M" from the chat's plan: the first unfinished item counted after the finished ones.
+pub(crate) fn plan_steps(plan: &[crate::plan::Item]) -> Option<(i64, i64)> {
+    if plan.is_empty() { return None; }
+    let done = plan.iter().filter(|item| item.status == crate::plan::Status::Done).count() as i64;
+    Some(((done + 1).min(plan.len() as i64), plan.len() as i64))
+}
+
+/// A working agent shows the progress of the plan its turn keeps with `update_plan`.
+pub(crate) fn plan_activity(db: &LocalDb, conversation: &str, plan: &[crate::plan::Item]) -> Result<Option<(String, Value)>, String> {
+    let Some((agent, activity)) = working_in(db, conversation)? else { return Ok(None) };
+    if activity["kind"] != "working" { return Ok(None); }
+    let mut next = json!({"kind": "working", "conversation_id": conversation, "since": activity["since"]});
+    if let Some((step, steps)) = plan_steps(plan) { next["step"] = json!(step); next["steps"] = json!(steps); }
+    Ok(Some((agent.clone(), set_activity(db, &agent, next)?)))
+}
+
+/// `llm.rs` hook after each `update_plan` of a turn.
+pub fn plan_progress(runtime: &crate::agent_runs::Runtime, plan: &[crate::plan::Item]) {
+    let Ok(db) = runtime.app.state::<crate::AppState>().store.db(&runtime.owner) else { return };
+    match plan_activity(&db, &runtime.conversation, plan) {
+        Ok(Some((agent, activity))) => emit_activity(&runtime.app, &agent, &activity),
+        Ok(None) => {}
+        Err(error) => eprintln!("Super agent activity: {error}"),
+    }
+}
+
+/// While the agent's turn waits for the user (`approval` or `question`) it is shown waiting; it is
+/// working again when nothing is pending.
+pub(crate) fn wait_activity(db: &LocalDb, conversation: &str, pending: Option<&str>) -> Result<Option<(String, Value)>, String> {
+    let Some((agent, activity)) = working_in(db, conversation)? else { return Ok(None) };
+    let next = match pending {
+        Some(reason) if activity["kind"] != "waiting" || activity["reason"] != reason => json!({"kind": "waiting", "reason": reason, "conversation_id": conversation, "since": now()}),
+        None if activity["kind"] == "waiting" => json!({"kind": "working", "conversation_id": conversation, "since": now()}),
+        _ => return Ok(None),
+    };
+    Ok(Some((agent.clone(), set_activity(db, &agent, next)?)))
+}
+
+/// Follows the approvals and questions of the running turns (read through their public registries).
+pub(crate) fn watch(app: &tauri::AppHandle) {
+    for name in ["approval-activity", "question-activity"] {
+        let app_handle = app.clone();
+        app.listen(name, move |event| {
+            let Ok(payload) = serde_json::from_str::<Value>(event.payload()) else { return };
+            let Some(conversation) = payload["conversation_id"].as_str() else { return };
+            let state = app_handle.state::<crate::AppState>();
+            let Some(owner) = state.firestore.uid() else { return };
+            let reason = if app_handle.state::<crate::approvals::Approvals>().list(&owner, conversation).iter().any(|a| a.status == "pending") { Some("approval") }
+                else if app_handle.state::<crate::questions::Questions>().list(&owner, conversation).iter().any(|q| q.status == "pending") { Some("question") }
+                else { None };
+            let Ok(db) = state.store.db(&owner) else { return };
+            match wait_activity(&db, conversation, reason) {
+                Ok(Some((agent, activity))) => emit_activity(&app_handle, &agent, &activity),
+                Ok(None) => {}
+                Err(error) => eprintln!("Super agent activity: {error}"),
+            }
+        });
+    }
 }
 
 /// Tokens used today and cost of the current month.

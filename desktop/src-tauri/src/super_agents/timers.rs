@@ -119,7 +119,8 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
                 }
             }
         }
-        // v3:merge pm timers — `pm_retry` / `pm_wait` belong to the registry worker: pm::fire_timer(app, owner, timer).
+        // v3:merge pm timers — `pm_retry` / `pm_wait` belong to the registry worker: pm::fire_timer(app, owner, timer),
+        // which deletes or moves the row. Until then the row stays due and this arm is a no-op each tick.
         "pm_retry" | "pm_wait" => Ok(()),
         _ => db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&timer.id])).map(|_| ())),
     }

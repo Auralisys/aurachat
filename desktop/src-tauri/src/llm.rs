@@ -1521,6 +1521,7 @@ impl Completion<'_> {
                             Ok((updated,notes)) => {
                                 tool_event["plan"] = serde_json::json!(updated);
                                 let summary = crate::plan::summary(&updated,&notes);
+                                if let Some(runtime) = &self.runtime { crate::super_agents::runtime::plan_progress(runtime,&updated); } // v3:agents
                                 plan = Some(updated);
                                 summary
                             }

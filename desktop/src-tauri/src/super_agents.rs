@@ -121,6 +121,7 @@ impl Actor {
         match self { Actor::User => "user".into(), Actor::Model { agent: Some(id), .. } => format!("agent:{id}"), Actor::Model { agent: None, .. } => "aurachat".into() }
     }
     pub fn agent(&self) -> Option<&str> { match self { Actor::Model { agent: Some(id), .. } => Some(id), _ => None } }
+    pub fn conversation(&self) -> Option<&str> { match self { Actor::Model { conversation, .. } => Some(conversation), Actor::User => None } }
 }
 
 /// What authorizes a write besides the actor: the user's own action, a package or proposal the user
@@ -208,6 +209,12 @@ pub fn ensure_running(app: &tauri::AppHandle, owner: &str, agent: &str) -> Resul
     let state = app.state::<crate::AppState>();
     let db = state.store.db(owner)?;
     running_state(&db, agent)
+}
+
+/// App setup: the timer scheduler and the waits (approvals, questions) of the agents' turns.
+pub fn start(app: tauri::AppHandle) {
+    runtime::watch(&app);
+    timers::start(app);
 }
 
 /// Outbox kinds owned by this module. Only identity documents (`users/{uid}/agents/{id}`) go to

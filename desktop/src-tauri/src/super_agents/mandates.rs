@@ -121,10 +121,11 @@ fn role_ok(filter: &Value, role: &str) -> bool {
     filter.as_array().is_none_or(|roles| roles.iter().filter_map(Value::as_str).any(|r| r.eq_ignore_ascii_case(role.trim())))
 }
 
-/// Whether `m` lets `grantee` do `action` on `target`.
-fn covers(c: &Connection, org: &Org, grantee: &str, m: &Value, action: &str, target: &Target) -> rusqlite::Result<bool> {
+/// Whether `m` lets `grantee` do `action` on `target`, from a turn in a chat of `project`.
+fn covers(c: &Connection, org: &Org, grantee: &str, m: &Value, action: &str, target: &Target, project: Option<&str>) -> rusqlite::Result<bool> {
     let scope = &m["scope"];
     if !scope["actions"].as_array().is_some_and(|a| a.iter().any(|x| x == action)) { return Ok(false); }
+    if scope["project_id"].as_str().is_some_and(|p| project != Some(p)) { return Ok(false); }
     let under = |id: &str| org.is_above(grantee, id);
     let boss_ok = |boss: Option<&str>| boss.is_some_and(|b| b == grantee || under(b));
     let role_of = |id: &str| -> rusqlite::Result<String> { c.query_row("SELECT role FROM agents WHERE id=?1", [id], |r| r.get(0)) };
@@ -143,14 +144,19 @@ fn covers(c: &Connection, org: &Org, grantee: &str, m: &Value, action: &str, tar
     })
 }
 
-/// The active mandate of `grantee` that covers the change: `mandate_required` without any active
-/// mandate, `out_of_mandate` when none covers it.
-pub(crate) fn authorize(c: &Connection, grantee: &str, action: &str, target: &Target) -> Result<String, String> {
+/// The active mandate of `grantee` that covers the change requested in `conversation` (a mandate
+/// scoped to a project covers only turns in that project's chats): `mandate_required` without any
+/// active mandate, `out_of_mandate` when none covers it.
+pub(crate) fn authorize(c: &Connection, grantee: &str, action: &str, target: &Target, conversation: Option<&str>) -> Result<String, String> {
     let mandates = sql(active(c, grantee, now()))?;
     if mandates.is_empty() { return Err("mandate_required".into()); }
     let org = sql(Org::load(c))?;
+    let project: Option<String> = match conversation {
+        Some(id) => sql(c.query_row("SELECT project_id FROM conversations WHERE id=?1", [id], |r| r.get(0)).optional())?.flatten(),
+        None => None,
+    };
     for m in &mandates {
-        if sql(covers(c, &org, grantee, m, action, target))? { return Ok(m["id"].as_str().unwrap_or_default().to_string()); }
+        if sql(covers(c, &org, grantee, m, action, target, project.as_deref()))? { return Ok(m["id"].as_str().unwrap_or_default().to_string()); }
     }
     Err("out_of_mandate".into())
 }

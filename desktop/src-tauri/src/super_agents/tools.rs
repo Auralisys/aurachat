@@ -252,7 +252,7 @@ pub(crate) fn train(cx: &Ctx, actor: &Actor, seat_agent: Option<&str>, training_
         match actor.agent() {
             None => result["note"] = json!("Only the user applies this proposal, from its card."),
             Some(me) => {
-                let applied = db.read(|c| Ok(mandates::authorize(c, me, "train", &Target::Agent(&agent))))?
+                let applied = db.read(|c| Ok(mandates::authorize(c, me, "train", &Target::Agent(&agent), actor.conversation())))?
                     .and_then(|mandate| profile::apply(cx, actor, &Grant::Mandate(mandate), &agent, &version_id, request));
                 match applied {
                     Ok(v) => { version = v; result["status"] = json!("applied"); }
@@ -293,10 +293,10 @@ impl Check {
     }
 }
 
-fn authorize_change(c: &Connection, me: &str, change: &Value, boss_of: &dyn Fn(&Value) -> Option<String>) -> Result<String, String> {
+fn authorize_change(c: &Connection, me: &str, conversation: &str, change: &Value, boss_of: &dyn Fn(&Value) -> Option<String>) -> Result<String, String> {
     let mut mandate = None;
     for (action, check) in checks(change, boss_of) {
-        let id = mandates::authorize(c, me, action, &check.target())?;
+        let id = mandates::authorize(c, me, action, &check.target(), Some(conversation))?;
         mandate.get_or_insert(id);
     }
     mandate.ok_or_else(|| "invalid_change".into())
@@ -334,7 +334,7 @@ pub(crate) fn manage(cx: &Ctx, actor: &Actor, conversation: &str, args: &Value, 
             None => result["note"] = json!("Only the user applies this package, from its card."),
             Some(me) => {
                 let planned = |value: &Value| planned_boss(value, &changes);
-                let covered = db.read(|c| Ok(changes.iter().try_for_each(|change| authorize_change(c, me, change, &planned).map(|_| ()))))?;
+                let covered = db.read(|c| Ok(changes.iter().try_for_each(|change| authorize_change(c, me, conversation, change, &planned).map(|_| ()))))?;
                 match covered {
                     Err(error) => { result["error"] = json!(error); result["note"] = json!("Not covered by your mandates: the user decides from the card."); }
                     Ok(()) => {
@@ -343,7 +343,7 @@ pub(crate) fn manage(cx: &Ctx, actor: &Actor, conversation: &str, args: &Value, 
                                 Some(b) => Some(b.strip_prefix("ref:").and_then(|r| created.get(r).cloned()).unwrap_or_else(|| b.to_string())),
                                 None => None,
                             };
-                            db.read(|c| Ok(authorize_change(c, me, change, &boss_of)))?.map(Grant::Mandate)
+                            db.read(|c| Ok(authorize_change(c, me, conversation, change, &boss_of)))?.map(Grant::Mandate)
                         };
                         let (applied, touched) = packages::apply_as(cx, &id, actor, &grant_for)?;
                         ids.extend(touched);
