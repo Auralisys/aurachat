@@ -1945,7 +1945,11 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
 - `search_chats` cerca in tutte le chat AuraChat dell'account (FTS5 di
   `aurachat.db`) e restituisce per ogni risultato il riferimento al messaggio
   (`conversation_id`, `message_index`), più le sessioni esterne; per queste la
-  ricerca copre titolo, richieste e cartella, non le trascrizioni intere;
+  ricerca copre titolo, cartella e il testo recente della conversazione
+  (richieste e risposte, gli ultimi 256 KB per sessione, tabella `ext_text`),
+  con il passaggio trovato tra parentesi quadre. Le sessioni note solo dal
+  database dello strumento e la parte centrale non letta delle trascrizioni
+  oltre 8 MB restano cercabili solo per titolo, cartella e richieste;
 - `chat_dossier` fa il percorso inverso: riassume ciò che è stato fatto in una
   chat AuraChat (dopo il dossier di partenza, se la chat era stata importata) in
   un file di passaggio per Codex o Claude Code. Lo strumento predefinito è

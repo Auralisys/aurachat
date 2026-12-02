@@ -272,7 +272,8 @@ differenze corrette, scostamenti della base elencati in [[Problemi noti]].
 Unito anche `v3-registry`: registro in sola lettura delle sessioni Codex,
 Claude Code e Copilot, dossier di ripresa e agente PM, collegato agli agenti
 con `follow_chat` e timer salvati in `aurachat.db`. Il PM cerca anche tra
-tutte le chat AuraChat (`search_chats`) e prepara il dossier inverso, da una
+tutte le chat AuraChat e nel testo recente delle sessioni esterne
+(`search_chats`) e prepara il dossier inverso, da una
 chat AuraChat a Codex o Claude Code (`chat_dossier`). Avvisa quando il limite
 settimanale di Codex arriva al 90% e, prima di modificare un progetto, segnala
 se un altro strumento ci sta già lavorando. Tutti e cinque i rami di
