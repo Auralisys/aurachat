@@ -243,24 +243,4 @@
 
 @media (prefers-reduced-motion:reduce) { .activity-dot--running { animation:none; } }
 
-/* ===== Plan: the chat's to-do list, kept by the model ===== */
-.plan-count { flex:none; font-variant-numeric:tabular-nums; }
-.plan-mark { flex:none; display:inline-grid; place-items:center; box-sizing:border-box; width:15px; height:15px; border:1.5px solid var(--c-soft-border); border-radius:50%; color:var(--c-surface); }
-.plan-mark .ui-icon { width:10px; height:10px; stroke-width:3; }
-.plan-mark[data-status="pending"] { border:1.5px dashed var(--c-text-muted); }
-.plan-mark[data-status="in_progress"] { border-top-color:var(--c-glow); animation:turn-agent-spin 900ms linear infinite; }
-.plan-mark[data-status="done"] { border:0; background:#3ee880; }
-.plan-mark[data-status="blocked"] { border:0; background:var(--c-chat-warning); }
-.is-backgrounded .plan-mark[data-status="in_progress"] { animation-play-state:paused; }
-.activity-row--plan { gap:10px; }
-.plan-summary { margin:0 0 12px; color:var(--c-text-muted); font-size:12px; font-variant-numeric:tabular-nums; }
-.plan-list { display:flex; flex-direction:column; padding:0 13px; }
-.plan-row { position:relative; display:flex; align-items:flex-start; gap:12px; min-height:28px; padding:4px 0; font-size:13px; line-height:20px; }
-.plan-row .plan-mark { margin-top:3px; }
-.plan-title { min-width:0; }
-.plan-row[data-status="done"] .plan-title { color:var(--c-text-muted); }
-/* Each box border a line crosses adds 11px: padding 4 + border 1 + margin 6. */
-.plan-group { margin:6px -13px; padding:4px 12px; border:1px solid var(--c-soft-border); border-radius:var(--radius-lg); }
-.plan-row.is-linked::after { content:""; position:absolute; left:7px; top:25px; bottom:calc(-4px - var(--plan-cross, 0) * 11px); width:1px; background:var(--c-soft-border); }
-.plan-row.is-linked-done::after { background:rgba(62,232,128,.55); }
-@media (prefers-reduced-motion:reduce) { .plan-mark[data-status="in_progress"] { animation:none; } }
+/* ===== Plan: drawn in grill.css (v3:grill) ===== */

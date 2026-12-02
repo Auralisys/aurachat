@@ -146,3 +146,49 @@
   .grill-ui .ring,.grill .rec::before { animation:none; }
   .grill .opt,.grill-ui .btn,.grill-ui .icon-btn,.grill .free { transition:none; }
 }
+
+/* ===== Plan (piano §9): flat list in normal chats, map grouped by assignee for Super agents ===== */
+.activity-panel__content:has(> .plan-panel) { padding:6px 16px 20px; }
+.plan-panel { display:flex; flex-direction:column; gap:20px; }
+.plan-head { display:grid; gap:8px; }
+.plan-head .sum { display:flex; justify-content:space-between; gap:12px; font-size:12.5px; color:var(--c-quiet); font-variant-numeric:tabular-nums; }
+.plan-head .sum b { color:var(--c-text); font-weight:560; }
+.grill-ui .plist { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; font-size:13px; }
+.grill-ui .map { display:grid; grid-template-columns:minmax(0,1fr); gap:1px; font-size:13px; }
+.grill-ui .prow,.grill-ui .node { position:relative; display:flex; align-items:center; gap:8px; min-height:30px; padding:3px 8px; margin:0 -8px; border-radius:var(--radius-md); }
+.grill-ui .prow .grow,.grill-ui .node .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.grill-ui .prow small,.grill-ui .node small { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; color:var(--c-quiet); font-size:11.5px; white-space:nowrap; }
+.grill-ui .prow.is-now,.grill-ui .node.is-now { background:rgba(139,63,224,.16); }
+.grill-ui .prow.is-done .grow { color:var(--c-muted); }
+.grill-ui .prow.is-warn small,.grill-ui .node.is-warn small { color:var(--c-warning); }
+.grill-ui .plan-mark { display:inline-grid; place-items:center; flex:none; }
+.is-backgrounded .grill-ui .plan-mark.ring { animation-play-state:paused; }
+.grill-ui .prow.link::after { content:""; position:absolute; left:15.25px; top:25px; width:1.5px; height:12px; border-radius:1px; background:var(--c-soft-border); }
+.grill-ui .prow.link.ok::after,.grill-ui .pgroup.link.ok::after { background:rgba(134,217,160,.55); }
+.grill-ui .prow.link.to-box::after { height:11px; }
+.grill-ui .pgroup { position:relative; display:grid; gap:2px; margin:4px -8px; padding:2px 7px 4px; border:1px solid var(--c-card-border); border-radius:var(--radius-lg); }
+.grill-ui .pgroup > small { font-size:11.5px; color:var(--c-quiet); padding-top:2px; }
+.grill-ui .pgroup .prow { margin:0 -7px; padding-left:7px; padding-right:7px; }
+.grill-ui .pgroup.link::after { content:""; position:absolute; left:14.25px; top:100%; width:1.5px; height:10px; border-radius:1px; background:var(--c-soft-border); }
+.plan-branch,.plan-branch__items { display:grid; grid-template-columns:minmax(0,1fr); gap:1px; }
+.grill-ui .node.child { padding-left:28px; }
+.grill-ui .node.child::before { content:""; position:absolute; left:15px; top:0; bottom:50%; width:8px; border-left:1px solid var(--c-soft-border); border-bottom:1px solid var(--c-soft-border); border-bottom-left-radius:5px; }
+.grill-ui .node.parent { width:calc(100% + 16px); margin-top:6px; font:inherit; font-size:13px; font-weight:600; color:#ddd; text-align:left; transition:background-color 120ms ease-out; }
+.grill-ui .node.parent:hover { background:var(--c-hover); }
+.grill-ui .node.parent.is-closed { color:var(--c-muted); }
+.grill-ui .node.parent small { font-weight:400; }
+.grill-ui .plan-chev { display:inline-grid; place-items:center; width:16px; flex:none; }
+.grill-ui .gi.chev { width:14px; height:14px; color:var(--c-quiet); }
+.grill-ui .link-btn { flex:none; font-size:12px; line-height:1.6; color:var(--c-muted); padding:2px 8px; border-radius:var(--radius-sm); transition:background-color 120ms ease-out,color 120ms ease-out; }
+.grill-ui .link-btn:hover { background:var(--c-hover); color:var(--c-text); }
+/* Dock above the composer: lives in the activity card, drawn like the prototype's .dock. */
+.activity-card .plan-dock { display:grid; gap:1px; }
+.activity-card .plan-dock__head { min-height:26px; gap:8px; }
+.activity-card .plan-dock .activity-group__title { flex:1; width:auto; min-height:26px; margin:0 -6px; padding:0 6px; justify-content:flex-start; gap:8px; font-size:12.5px; color:var(--c-quiet); font-variant-numeric:tabular-nums; }
+.activity-card .plan-dock .activity-group__title b { color:var(--c-text); font-weight:600; }
+.activity-card .plan-dock .activity-row.prow { width:calc(100% + 12px); min-height:28px; margin:0 -6px; padding:2px 6px; gap:8px; align-items:center; font-size:14px; }
+.activity-card .plan-dock .activity-row.prow:not(:hover):not(:focus-visible).is-now { background:rgba(139,63,224,.16); }
+.activity-card .plan-dock .activity-row__title { font-size:14px; font-weight:400; }
+@media (prefers-reduced-motion:reduce) {
+  .grill-ui .node.parent,.grill-ui .link-btn { transition:none; }
+}
