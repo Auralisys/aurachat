@@ -92,6 +92,15 @@
 .sa-mhead time { color:var(--c-quiet); font-size:12px; font-variant-numeric:tabular-nums; }
 .sa-typing { display:flex; align-items:center; gap:8px; font-size:13px; line-height:1.6; color:var(--c-glow); }
 .sa-typing .agent-dots { margin-left:0; }
+/* Day pill and the time under your messages, in every chat (prototype .day and .umsg__meta). */
+.msg > .sa-day { align-self:center; margin-bottom:18px; font-size:12px; line-height:1.6; color:var(--c-quiet); background:var(--c-raised); padding:2px 10px; border-radius:999px; }
+.sa-umeta { display:inline-flex; align-items:center; gap:6px; margin-left:4px; padding-right:6px; font-size:12px; color:var(--c-quiet); font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Work running in the chat (prototype .work-row): «Titolo · passo N di M: …» and the elapsed time. */
+.sa-work { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:var(--radius-lg); background:var(--c-raised); font-size:13.5px; line-height:1.6; color:var(--c-muted); }
+.sa-work strong { color:var(--c-text); font-weight:560; }
+.sa-work__text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-work time { font-variant-numeric:tabular-nums; }
+.sa-work .agent-spin { vertical-align:0; }
 
 /* «Tutti i Super agents» page */
 .sa-page { flex-direction:row !important; overflow:hidden; background:var(--c-conversation); }

@@ -644,7 +644,7 @@ async fn chat(
     edit_index: Option<usize>,
 ) -> Result<ChatResponse, String> {
     // Writing from this computer means the user is here: stop phone pushes for the chat.
-    companion::unfollow(&conversation_id);
+    companion::unfollow(&app,&conversation_id);
     run_chat(app,state,conversation_id,content,attachments,llm::parse_pastes(pastes),retry,edit_index,None).await
 }
 

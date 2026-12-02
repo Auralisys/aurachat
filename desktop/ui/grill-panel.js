@@ -172,6 +172,7 @@ function grillPanelInputs(section) {
   if (!agent) return inputs;
   if (section.startsWith('ctx:')) {
     inputs.detail = grillPanelView(grillPanelData(`agent:${id}`, 'agent_get', {id}));
+    inputs.phone = Number(inputs.detail.value?.phone_watch?.until) > Date.now(); // the box leaves when the window closes
     inputs.working = findConversation(agent.activity?.conversation_id)?.conversation?.title || '';
   } else {
     inputs.nodes = grillPanelView(grillPanelData(`nodes:${id}`, 'grill_nodes', {agent_id:id}));
@@ -265,7 +266,30 @@ function grillTeamOrder(agents) {
   return order;
 }
 
+// The same second line as the sidebar and «Tutti» (agents.js `line(agent, 'member')`), drawn with the panel classes.
+function grillSharedStatus(status) {
+  const line = grillPanelEl('span', 'cm__st');
+  const text = grillPanelEl('span', 'txt');
+  line.classList.toggle('st-typing', status.tone === 'sa-st-typing' || status.tone === 'sa-st-work');
+  line.classList.toggle('st-wait', status.tone === 'sa-st-wait');
+  line.classList.toggle('st-err', status.tone === 'sa-st-stop');
+  if (status.ticks) {
+    const ticks = grillPanelEl('span', `ticks${status.ticks === 'done' ? ' is-done' : ''}`);
+    ticks.append(agentGlyph(status.ticks === 'sent' ? 'check' : 'checks', 'ui-icon gi'));
+    line.append(ticks);
+  } else if (status.spin) line.append(grillPanelEl('span', 'spin'));
+  else if (status.glyph) line.append(agentGlyph(status.glyph, 'gi'));
+  text.textContent = status.text;
+  if (status.typing) {
+    const dots = grillPanelEl('span', 'agent-dots');dots.append(grillPanelEl('i'), grillPanelEl('i'), grillPanelEl('i'));text.append(dots);
+  }
+  line.append(text);
+  return line;
+}
+
 function grillTeamStatus(agent) {
+  const shared = window.saAgents?.ui?.line?.(agent, 'member');
+  if (shared) return grillSharedStatus(shared);
   const status = agentStatus(agent), last = agent.last_message;
   const line = grillPanelEl('span', 'cm__st');
   const text = grillPanelEl('span', 'txt');
@@ -463,6 +487,19 @@ function grillFollowDot(stateName) {
   return dot;
 }
 
+// The phone box disappears when its window closes, without waiting for another change of the agent.
+const grillPhoneTimers = new Map();
+function grillPhoneExpiry(id, until) {
+  if (grillPhoneTimers.get(id)?.until === until) return;
+  clearTimeout(grillPhoneTimers.get(id)?.timer);
+  const timer = setTimeout(() => {
+    grillPhoneTimers.delete(id);
+    grillPanelInvalidate(key => key === `agent:${id}`);
+    renderActivity();
+  }, Math.min(Math.max(0, until - Date.now()) + 1000, 2 ** 31 - 1));
+  grillPhoneTimers.set(id, {until, timer});
+}
+
 function grillCtxPane(pane, agent, inputs) {
   const conversation = findConversation(state.activeConversationId)?.conversation;
   const own = conversation?.agent_id === agent.id && (conversation.type || 'chat') === 'chat';
@@ -491,19 +528,31 @@ function grillCtxPane(pane, agent, inputs) {
     followSection.append(rows);
   }
   pane.append(followSection);
-  const queue = (Array.isArray(data.tasks) ? data.tasks : []).filter(task => ['queued', 'running'].includes(task.state));
+  // Running work is drawn in the chat as the «passo N di M» row; here only what waits its turn.
+  const queue = (Array.isArray(data.tasks) ? data.tasks : []).filter(task => task.state === 'queued');
   const queueSection = grillSection(t('panel.ctx.queue'), queue.length);
   if (queue.length) {
     const rows = grillPanelEl('div', 'rows');
     for (const task of queue) {
       const row = grillPanelEl('div', 'row');row.title = task.title;
-      row.append(task.state === 'running' ? grillPanelEl('span', 'spin') : grillIcon('clock', 'gi s-todo'), grillPanelEl('span', 'grow', task.title));
+      row.append(grillIcon('clock', 'gi s-todo'), grillPanelEl('span', 'grow', task.title));
       if (task.note) row.append(grillPanelEl('small', '', task.note));
       rows.append(row);
     }
     queueSection.append(rows);
   }
   pane.append(queueSection);
+  const phone = data.phone_watch;
+  if (phone && Number(phone.until) > Date.now()) {
+    // The phone window of this agent (piano §9): pushes go to the phone until it closes.
+    const watch = grillSection(t('panel.ctx.phone'));
+    const box = grillPanelEl('div', 'box'), strong = grillPanelEl('strong');
+    strong.append(grillIcon('phone', 'gi s-open'), planText('panel.ctx.phone_until', {time:grillPanelTime(phone.until)}));
+    const here = Array.isArray(phone.chats) && phone.chats.includes(state.activeConversationId);
+    box.append(strong, grillPanelEl('span', '', planText(here ? 'panel.ctx.phone_here' : 'panel.ctx.phone_opened', {time:grillPanelTime(phone.opened_at)})));
+    watch.append(box);pane.append(watch);
+    grillPhoneExpiry(agent.id, phone.until);
+  }
   if (own) {
     // As in the prototype, only the agent's own chat shows its permission mode; other chats show «Adesso» instead.
     const mode = ['ask', 'auto', 'full'].includes(data.permission_mode) ? data.permission_mode : 'ask';

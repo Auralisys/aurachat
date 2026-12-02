@@ -70,7 +70,11 @@
     if (isYesterday(ms)) return tx('agents.time.yesterday_at', {time:hm(ms)});
     return tx('agents.time.day_at', {day:shortDay(ms), time:hm(ms)});
   }
-  const msgTime = ms => isToday(ms) ? hm(ms) : `${shortDay(ms)}, ${hm(ms)}`;
+  function dayLabel(ms) {
+    if (isToday(ms)) return tx('agents.day.today');
+    const sameYear = new Date(ms).getFullYear() === new Date().getFullYear();
+    return sameYear ? longDay(ms) : new Intl.DateTimeFormat(loc(), {day:'numeric', month:'long', year:'numeric'}).format(ms);
+  }
 
   function listJoin(names) {
     if (names.length < 2) return names.join('');
@@ -150,7 +154,10 @@
     on('super-agent-activity', ({payload}) => {
       const agent = byId(payload?.id);
       if (!agent) {scheduleReload();return;}
+      const before = agent.activity?.kind;
       agent.activity = payload.activity || {kind:'idle'};
+      // A turn that starts or ends moves tasks between queued/running/done: reread them.
+      if ((before === 'working') !== (agent.activity.kind === 'working')) S.details.delete(agent.id);
       queueRender();
     });
     on('agent-message', ({payload}) => {invalidate(payload?.id ? [payload.id] : null);scheduleReload();});
@@ -195,9 +202,12 @@
     return msg?.text ? {text:msg.text} : dailyLine() || {text:agent.role || tx('agents.line.idle')};
   }
 
+  const ticksEl = state => h('span', {class:`sa-ticks${state === 'done' ? ' is-done' : ''}`, role:'img', 'aria-label':tx(`agents.ticks.${state}`)},
+    ic(state === 'sent' ? 'check' : 'checks'));
+
   function statusEl(tag, cls, st) {
     const el = h(tag, {class:[cls, st.tone].filter(Boolean).join(' ')});
-    if (st.ticks) el.append(h('span', {class:`sa-ticks${st.ticks === 'done' ? ' is-done' : ''}`, role:'img', 'aria-label':tx(`agents.ticks.${st.ticks}`)}, ic(st.ticks === 'sent' ? 'check' : 'checks')));
+    if (st.ticks) el.append(ticksEl(st.ticks));
     else if (st.glyph) el.append(ic(st.glyph));
     else if (st.spin) el.append(h('span', {class:'agent-spin', 'aria-hidden':'true'}));
     const text = h('span', {class:'sa-txt', text:st.text});
@@ -368,7 +378,9 @@
     view.classList.toggle('sa-agent-chat', !!owner);
     renderChatHead(owner);
     decorateMessages(owner);
+    decorateTimeline(owner, conv);
     typingRow(owner, conv);
+    workRow();
     syncPlaceholder();
     const key = conv?.id ?? null;
     if (key !== S.activeKey) {S.activeKey = key;renderSidebarSection();}
@@ -431,10 +443,62 @@
         agentAvatar(agent, {size:'sm', presence:false}),
         h('strong', {text:agent.name}),
         via.length ? h('small', {text:tx('agents.msg.via', {names:listJoin(via)})}) : null,
-        at ? h('time', {datetime:new Date(at).toISOString(), text:msgTime(at)}) : null);
+        at ? h('time', {datetime:new Date(at).toISOString(), text:hm(at)}) : null);
       if (head) head.replaceWith(next); else article.prepend(next);
       article.setAttribute('aria-label', agent.name);
       article.dataset.saAuthor = agent.id;
+    }
+  }
+
+  // Your unanswered messages in an agent's direct chat: ✓ queued, ✓✓ grey taken, ✓✓ violet done.
+  function tailTicks(agent, conv, messages) {
+    const out = new Map();
+    const reply = messages.findLastIndex(message => message.role === 'assistant');
+    const tail = [];
+    for (let index = reply + 1; index < messages.length; index++) if (messages[index].role === 'user') tail.push(index);
+    if (!tail.length) return out;
+    const act = agent.activity || {};
+    const here = !act.conversation_id || act.conversation_id === conv?.id;
+    const last = agent.last_message;
+    let state = last?.from === 'user' && last.ticks ? last.ticks
+      : app()?.busy || here && (act.kind === 'typing' || act.kind === 'working') ? 'taken' : 'sent';
+    for (let k = tail.length - 1; k >= 0; k--) {
+      out.set(tail[k], state);
+      if (state !== 'sent') state = 'done';
+    }
+    return out;
+  }
+
+  // Every chat: a day pill where a new day starts and the time (plus ticks) under your messages.
+  function decorateTimeline(owner, conv) {
+    const box = $id('messages');
+    const st = app();
+    if (!box || !st) return;
+    const messages = st.messages || [];
+    const ticks = owner?.kind === 'direct' ? tailTicks(owner.agent, conv, messages) : new Map();
+    let previous = null;
+    for (const article of box.querySelectorAll(':scope > article.msg[data-message-index]:not(.msg--queued)')) {
+      const index = Number(article.dataset.messageIndex);
+      const at = typeof messages[index]?.created_at === 'number' ? messages[index].created_at : 0;
+      const label = at && dayKey(at) !== previous ? dayLabel(at) : '';
+      if (at) previous = dayKey(at);
+      let pill = article.querySelector(':scope > .sa-day');
+      if (!label) pill?.remove();
+      else {
+        pill ||= h('span', {class:'sa-day'});
+        if (pill.textContent !== label) pill.textContent = label;
+        if (article.firstElementChild !== pill) article.prepend(pill);
+      }
+      if (!article.classList.contains('msg--user')) continue;
+      const row = article.querySelector(':scope > .msg-actions');
+      const meta = row?.querySelector(':scope > .sa-umeta');
+      if (!at || !row) {meta?.remove();continue;}
+      const tick = ticks.get(index) || '';
+      const sig = JSON.stringify([at, tick, loc()]);
+      if (meta?.dataset.sig === sig) {if (row.lastElementChild !== meta) row.append(meta);continue;}
+      const next = h('span', {class:'sa-umeta', dataset:{sig}},
+        h('time', {datetime:new Date(at).toISOString(), text:hm(at)}), tick ? ticksEl(tick) : null);
+      if (meta) meta.replaceWith(next); else row.append(next);
     }
   }
 
@@ -454,6 +518,85 @@
       row = h('div', {class:'sa-typing', role:'status', dataset:{sig}}, agentAvatar(owner.agent, {size:'sm', presence:false}), h('span', {text}), dots());
     }
     if (box.lastElementChild !== row) {box.append(row);S.typingMoved = true;}
+  }
+
+  // «Spalletta e ganci · passo 3 di 7: rileggo le foto dal telefono   2:14» while work runs in the open chat:
+  // the agent's running task in its direct chat, or the running turn of a normal chat that keeps a plan.
+  function workInfo() {
+    const st = app();
+    const conv = activeConv();
+    if (!st || !conv) return null;
+    const owner = chatAgent(conv);
+    const plan = typeof planItems === 'function' ? planItems() : [];
+    const current = plan.find(item => item.status === 'in_progress') || plan.find(item => item.status !== 'done') || null;
+    let title, since, step = 0, steps = 0, note = '';
+    if (current) {steps = plan.length;step = Math.min(plan.filter(item => item.status === 'done').length + 1, steps);}
+    if (owner) {
+      if (owner.kind !== 'direct') return null;
+      const task = (detail(owner.agent.id)?.tasks || [])
+        .filter(item => item.state === 'running' && (!item.conversation_id || item.conversation_id === conv.id))
+        .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))[0];
+      if (!task) return null;
+      title = task.title || '';since = task.updated_at || task.created_at || 0;note = task.note || '';
+      const act = owner.agent.activity || {};
+      if (act.kind === 'working' && act.conversation_id === conv.id && act.steps) {step = act.step || 1;steps = act.steps;}
+    } else {
+      const run = st.runs?.get(conv.id);
+      if (!run?.pending || !current) return null;
+      title = conv.title || '';since = run.since || 0;
+    }
+    const label = current?.title || note;
+    let text = steps ? tx('agents.line.step', {step, steps}) : '';
+    if (label) text = text ? `${text}: ${label}` : label;
+    return {title, text, since};
+  }
+
+  function elapsed(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const hours = Math.floor(s / 3600), minutes = Math.floor(s / 60) % 60, seconds = String(s % 60).padStart(2, '0');
+    return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+  }
+
+  function workRow() {
+    const box = $id('messages');
+    if (!box) return;
+    const info = workInfo();
+    let row = box.querySelector(':scope > .sa-work');
+    // While a turn runs the plan can arrive without a full render: keep checking every second.
+    if (!info && !app()?.busy) {if (S.workTimer) {clearInterval(S.workTimer);S.workTimer = 0;}}
+    else S.workTimer ||= setInterval(() => {
+      S.typingMoved = false;
+      workRow();
+      if (S.typingMoved && typeof chatScroll === 'object') chatScroll.sync();
+      S.typingMoved = false;
+    }, 1000);
+    if (!info) {
+      if (row) {row.remove();S.typingMoved = true;}
+      return;
+    }
+    const sig = JSON.stringify([info.title, info.text]);
+    if (row?.dataset.sig !== sig) {
+      const next = h('div', {class:'sa-work', dataset:{sig}},
+        h('span', {class:'agent-spin', 'aria-hidden':'true'}),
+        h('span', {class:'sa-work__text'}, h('strong', {text:info.title}), info.text ? ` · ${info.text}` : null),
+        h('time'));
+      if (row) row.replaceWith(next);
+      row = next;
+    }
+    const time = row.querySelector(':scope > time');
+    const value = elapsed(Date.now() - info.since);
+    if (time.textContent !== value) time.textContent = value;
+    // Right after your message that started the work; later messages and «sta scrivendo» follow it.
+    const messages = app()?.messages || [];
+    let anchor = null;
+    for (const article of box.querySelectorAll(':scope > article.msg--user[data-message-index]:not(.msg--queued)')) {
+      const at = messages[Number(article.dataset.messageIndex)]?.created_at;
+      if (typeof at === 'number' && at <= info.since + 1000) anchor = article;
+    }
+    const typing = box.querySelector(':scope > .sa-typing');
+    if (anchor) {if (anchor.nextElementSibling !== row) {anchor.after(row);S.typingMoved = true;}}
+    else if (typing) {if (typing.previousElementSibling !== row) {typing.before(row);S.typingMoved = true;}}
+    else if (box.lastElementChild !== row) {box.append(row);S.typingMoved = true;}
   }
 
   // The composer addresses the agent: «Scrivi a Rodrigo…», «Insegna qualcosa a Rodrigo…».
@@ -1356,7 +1499,7 @@
     isAgentChat:conv => !!conv && (!!conv.agent_id || conv.type === 'training' || conv.type === 'team_management'),
     // Shared helpers for agent-cards.js.
     ui:{
-      h, ic, tx, count, call, errMsg, byId, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById,
+      h, ic, tx, count, call, errMsg, byId, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
       activeConversationId:() => app()?.activeConversationId ?? null,
       projectName:id => app()?.data?.projects?.find(project => project.id === id)?.name || '',
     },

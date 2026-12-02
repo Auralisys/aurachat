@@ -129,7 +129,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#activity-panel-content .plan-panel .activity-empty').textContent(), locales['plan.empty'], 'A chat without a plan says how one appears');
     assert.equal(await dockGroup.count(), 0);
     const live = (id, extra) => page.evaluate(({id, extra}) => __emit('chat-progress', {conversation_id:'two', kind:'__activity', text:JSON.stringify({kind:'tool', id, action:'update_plan', ...extra})}), {id, extra});
-    await page.evaluate(() => {window.__send = requestChat({conversation_id:'two', content:'Pianifica il lavoro.'});});
+    await page.evaluate(() => {window.__send = dispatchMessage('two', {content:'Pianifica il lavoro.', attachments:[], edit_index:null});});
     await page.waitForFunction(() => state.runs.get('two')?.pending);
     await live('q1', {status:'running'});
     await settle();
@@ -141,10 +141,17 @@ const assert = require('node:assert/strict');
     assert.equal(await panelRows.count(), 3);
     assert.equal(await page.locator('#activity-panel-content .plan-group, #activity-panel-content .is-linked').count(), 0, 'A list without prerequisites is plain');
     assert.equal(await dockGroup.locator('[data-activity-focus="all:plan"]').count(), 0, 'Three items fit the card');
+    // While the turn runs the chat shows where the plan is, under the message that started it.
+    const work = page.locator('#messages > .sa-work');
+    await page.waitForFunction(() => /passo 2 di 3/.test(document.querySelector('#messages > .sa-work')?.textContent || ''));
+    assert.equal(await work.locator('.sa-work__text').textContent(), 'Chat two · passo 2 di 3: Scrivere il codice');
+    assert.match(await work.locator('time').textContent(), /^0:0\d$/);
+    assert.equal(await work.evaluate(row => row.previousElementSibling?.querySelector('.msg__text')?.textContent), 'Pianifica il lavoro.');
     await live('q1', {status:'completed', plan:first.map(item => ({...item, status:item.id === 'z' ? 'in_progress' : 'done'}))});
     await settle();
     assert.equal(await dockGroup.locator('.plan-count').textContent(), '2 di 3', 'Later updates replace the list in place');
     assert.equal(await page.locator('#activity-panel-content .plan-summary').textContent(), '2 di 3 completati');
+    await page.waitForFunction(() => /passo 3 di 3: Provare/.test(document.querySelector('#messages > .sa-work')?.textContent || ''));
 
     // The finished turn keeps it, and a newer empty list clears it.
     await page.evaluate(() => {
@@ -153,6 +160,7 @@ const assert = require('node:assert/strict');
     });
     await page.waitForFunction(() => !state.busy);
     await settle();
+    assert.equal(await work.count(), 0, 'The row leaves with the turn');
     assert.equal(await dockGroup.locator('.plan-count').textContent(), '2 di 3', 'The saved turn is the source after the run');
     await page.evaluate(() => {
       state.messages.push({role:'assistant', content:'Piano chiuso.', activity:[{kind:'tool', id:'q2', action:'update_plan', status:'completed', plan:[]}]});

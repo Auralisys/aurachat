@@ -44,6 +44,7 @@ pub fn agent_get(state: State<'_, AppState>, id: String) -> Res<Value> {
     let db = crate::account_db(&state, &owner)?;
     let mut detail = db.read(|c| Ok(agents::detail(c, &id)))??;
     detail["permission_mode"] = json!(state.permissions.lock().unwrap().get_scope(&owner, &Permissions::agent_scope(&id)));
+    detail["phone_watch"] = crate::companion::agent_watch(&id);
     Ok(detail)
 }
 

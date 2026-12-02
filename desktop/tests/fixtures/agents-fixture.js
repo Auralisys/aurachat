@@ -251,11 +251,13 @@
       request_ref:{conversation_id:'team-chat', message_index:0}, created_at:now - 60 * minute, expires_at:Date.UTC(2026, 11, 8, 18, 0), revoked_at:null},
   ];
   const modes = {};
+  // Phone windows per agent (piano §9): set by alignPrototype() or a test through x.phone.
+  const phone = fx.phone = {};
   const sameBoss = (a, b) => (a.reports_to ?? null) === (b.reports_to ?? null);
   const pathUp = id => {const out = [];let node = agents.find(a => a.id === id);while (node) {out.push(node.id);node = agents.find(a => a.id === node.reports_to);}return out;};
   const extra = {
     agent_get:async ({id}) => {const info = await quiet('agent_get', {id});
-      return {...info, mandates:clone(mandates.filter(m => m.grantee === id)), permission_mode:modes[id] || info.permission_mode || 'ask'};},
+      return {...info, mandates:clone(mandates.filter(m => m.grantee === id)), permission_mode:modes[id] || info.permission_mode || 'ask', phone_watch:clone(phone[id] ?? null)};},
     agent_permission_mode:({id}) => {find(id);return modes[id] || 'ask';},
     set_agent_permission_mode:({id, mode}) => {find(id);if (!['ask', 'auto', 'full'].includes(mode)) throw 'invalid_mode';modes[id] = mode;changed([id]);return mode;},
     agent_mandate_revoke:({id}) => {const m = mandates.find(item => item.id === id);if (!m) throw 'mandate_not_found';
@@ -297,11 +299,14 @@
     Object.assign(get('olga'), {activity:{kind:'idle'}, report_cadence:'daily@18:00', last_used_at:at(18, 0, -1),
       last_message:{text:'Riepilogo di ieri: 3 attività chiuse, 1 decisione per te.', at:at(18, 0, -1), from:'agent'}});
     Object.assign(get('rodrigo'), {follows:4});
+    phone.rodrigo = {until:at(12, 20), opened_at:at(11, 50), chats:['chat-rodrigo']};
     Object.assign(get('greta'), {last_used_at:at(11, 40), last_message:{...get('greta').last_message, at:at(11, 40)}});
     Object.assign(get('bruno'), {last_used_at:at(10, 15)});
     Object.assign(get('lia'), {last_used_at:at(9, 30), last_message:{text:'2 domande sulla palette', at:at(9, 30), from:'agent'}});
     Object.assign(get('ettore'), {activity:{kind:'paused', since:Date.UTC(2026, 10, 24, 9, 0)}});
     tasks.rodrigo = [
+      // The work row of the direct chat: started with the 11:50 message, «passo 3 di 7» from the chat's plan.
+      {id:'t-r0', agent_id:'rodrigo', from_agent:null, title:'Spalletta e ganci', state:'running', project_id:null, conversation_id:'chat-rodrigo', note:'rileggo le foto dal telefono', created_at:at(11, 50), updated_at:at(11, 50)},
       {id:'t-r1', agent_id:'rodrigo', from_agent:null, title:'Avvisarti quando Codex si azzera', state:'queued', project_id:null, conversation_id:'chat-rodrigo', note:null, created_at:now, updated_at:now},
       {id:'t-r2', agent_id:'rodrigo', from_agent:null, title:'Riepilogo settimanale dei progetti', state:'queued', project_id:null, conversation_id:null, note:null, created_at:now, updated_at:now}];
     tasks.lia = [{id:'t-l1', agent_id:'lia', from_agent:'rodrigo', title:'Palette della pagina prezzi', state:'running', project_id:null, conversation_id:null, note:null, created_at:now, updated_at:now}];

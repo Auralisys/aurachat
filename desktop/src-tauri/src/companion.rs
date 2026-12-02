@@ -128,9 +128,20 @@ impl PushWatches {
             for agent in agents { if !opened.contains(agent) { opened.push(agent.clone()); } }
         }
     }
-    fn unfollow(&mut self, conversation: &str) {
+    /// Returns the agents whose window closed with the chat.
+    fn unfollow(&mut self, conversation: &str) -> Vec<String> {
         self.until.remove(conversation);
-        for agent in self.opened_by.remove(conversation).unwrap_or_default() { self.until.remove(&agent_key(&agent)); }
+        let agents = self.opened_by.remove(conversation).unwrap_or_default();
+        for agent in &agents { self.until.remove(&agent_key(agent)); }
+        agents
+    }
+    /// The open window of an agent, for its context tab: its end and the chats it was opened through.
+    fn agent_window(&self, agent: &str, now: u64) -> Option<(u64, Vec<String>)> {
+        let until = *self.until.get(&agent_key(agent))?;
+        if until < now { return None; }
+        let mut chats: Vec<String> = self.opened_by.iter().filter(|(_, agents)| agents.iter().any(|known| known == agent)).map(|(chat, _)| chat.clone()).collect();
+        chats.sort();
+        Some((until, chats))
     }
     fn turn_started(&mut self, conversation: &str, now: u64) { self.turns.insert(conversation.into(), TurnSpan { started: now, finished: None }); }
     fn turn_finished(&mut self, conversation: &str, now: u64) {
@@ -159,7 +170,20 @@ fn watches() -> &'static Mutex<PushWatches> {
 }
 
 /// The user is at a computer: stop pushing this chat, and the agents opened through it, to phones.
-pub fn unfollow(conversation: &str) { watches().lock().unwrap().unfollow(conversation); }
+pub fn unfollow(app: &tauri::AppHandle, conversation: &str) {
+    let agents = watches().lock().unwrap().unfollow(conversation);
+    if !agents.is_empty() { let _ = app.emit("agents-changed", json!({"ids":agents})); }
+}
+
+/// The phone window of an agent while it is open (`null` otherwise), shown in its context tab:
+/// `until` its end, `opened_at` the last phone opening, `chats` the chats it was opened through.
+pub fn agent_watch(agent: &str) -> Value {
+    let now = data::now_millis();
+    match watches().lock().unwrap().agent_window(agent, now) {
+        Some((until, chats)) => json!({"until":until,"opened_at":until.saturating_sub(PUSH_WATCH_MS),"chats":chats}),
+        None => Value::Null,
+    }
+}
 
 /// For work that reports to a chat without a `live-turn` there (e.g. a task of a Super agent):
 /// a task given while the chat or its agent was followed still notifies its end.
@@ -587,7 +611,7 @@ fn open_chat_window(app: &tauri::AppHandle, conversation: &str) {
 pub async fn reply_from_desktop(app: &tauri::AppHandle, conversation: &str, text: &str) -> Result<(), String> {
     data::valid_id(conversation)?;
     let Some((auth, uid)) = session(app).await? else { return Err("login_required".into()) };
-    unfollow(conversation);
+    unfollow(app, conversation);
     let running = app.state::<AppState>().running_chats.lock().unwrap().contains(conversation);
     let request = json!({"conversation_id":conversation,"action":if running {"steer"} else {"chat"},"content":text,
         "created_at":data::now_millis(),"origin":"desktop","new_conversation":false});
@@ -1009,6 +1033,7 @@ async fn poll(app:&tauri::AppHandle,boot_time:u64,recovered:&mut Option<String>)
             if fresh {mark_hot(now);}
             if fresh && request["notify"]!=false && !from_desktop && (conversation.is_some() || !agents.is_empty()) {
                 watches().lock().unwrap().follow(conversation.as_deref(),&agents,now);
+                if !agents.is_empty() {let _=app.emit("agents-changed",json!({"ids":agents}));}
             }
             if let Err(e)=state.firestore.relay_delete(&auth,&path).await {
                 eprintln!("Watch cleanup failed: {e}");
@@ -1022,8 +1047,11 @@ async fn poll(app:&tauri::AppHandle,boot_time:u64,recovered:&mut Option<String>)
         request["status"]=json!("running");request["started_at"]=json!(now);
         if state.firestore.relay_put(&auth,&path,&request,Some(&revision)).await.is_err(){continue;}
         if let Some(id)=&conversation {
-            if !from_desktop {watches().lock().unwrap().follow(Some(id),&agents,now);}
-            else if matches!(request["action"].as_str().unwrap_or("chat"),"chat"|"steer") {unfollow(id);}
+            if !from_desktop {
+                watches().lock().unwrap().follow(Some(id),&agents,now);
+                if !agents.is_empty() {let _=app.emit("agents-changed",json!({"ids":agents}));}
+            }
+            else if matches!(request["action"].as_str().unwrap_or("chat"),"chat"|"steer") {unfollow(app,id);}
         }
         // A claimed request is processed once. Ambiguous outcomes require a new user action.
         let app=app.clone();let uid=uid.clone();let auth=auth.clone();
@@ -1571,12 +1599,18 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         // Writing to Rodrigo from the computer closes the agent window opened through his chat.
         watches.follow(Some("direct"),&rodrigo,2*w);
         watches.follow(Some("other"),&[],2*w);
-        watches.unfollow("direct");
+        // His context tab shows the open window, the time it was opened and the chat it came from.
+        assert_eq!(watches.agent_window("rodrigo",2*w+1),Some((3*w,vec!["direct".to_string()])));
+        assert_eq!(watches.agent_window("lia",2*w+1),None);
+        assert_eq!(watches.unfollow("direct"),rodrigo);
+        assert_eq!(watches.agent_window("rodrigo",2*w+1),None);
         assert!(watches.proof("message","project",&rodrigo,2*w+1).is_none());
         assert!(watches.proof("message","other",&[],2*w+1).is_some());
         // An agent-only signal opens the agent window without a chat.
         watches.follow(None,&["lia".to_string()],3*w);
         assert!(watches.proof("question","anywhere",&["lia".to_string()],3*w+1).is_some());
+        assert_eq!(watches.agent_window("lia",3*w+1),Some((4*w,vec![])));
+        assert_eq!(watches.agent_window("lia",4*w+1),None);
     }
     #[test]fn expired_watches_are_pruned(){
         let mut watches=PushWatches::default();
