@@ -21,6 +21,28 @@ pub struct ChatMessage {
     /// reach a provider request and Rust never slices `content` by them.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_pastes")]
     pub pastes: Vec<PasteRange>,
+    /// Super agent that wrote this message; absent means AuraChat (or the user, on user messages).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_author")]
+    pub author: Option<MessageAuthor>,
+    /// Version of the Super agent's profile that was active when this assistant turn ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_version: Option<i64>,
+}
+
+/// Super agent behind a message: set when it writes outside its direct chat or a message is relayed
+/// through the org chart (`via`, the agents in between).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageAuthor {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_behalf_of_user: bool,
+}
+
+/// An author of another shape (written by a newer version) must not make the chat unreadable.
+fn lenient_author<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<MessageAuthor>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).ok())
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -428,7 +450,7 @@ pub fn prepare_turn(messages:&[ChatMessage], content:String, attachments:Vec<Att
     } else { messages.len() };
     let user = if retry { messages[keep].clone() }
         else { let pastes=valid_pastes(&content,pastes);
-            ChatMessage {role:"user".into(),content,attachments,feedback:None,activity:vec![],created_at:Some(crate::data::now_millis()),pastes} };
+            ChatMessage {author:None,profile_version:None,role:"user".into(),content,attachments,feedback:None,activity:vec![],created_at:Some(crate::data::now_millis()),pastes} };
     validate_attachments(&user.attachments)?;
     let mut history = messages[..keep].to_vec();history.push(user.clone());
     Ok((history,user,keep))
@@ -1524,7 +1546,7 @@ impl Completion<'_> {
                     finish_tool_event(&mut tool_event, &result);tool_progress(&tool_event);
                     if name == "ask_user" && agent.is_none() {
                         if let Some(summary) = crate::questions::summary(&result) {
-                            let message = ChatMessage {role:"user".into(),content:summary,attachments:vec![],feedback:None,activity:vec![],created_at:Some(crate::data::now_millis()),pastes:vec![]};
+                            let message = ChatMessage {author:None,profile_version:None,role:"user".into(),content:summary,attachments:vec![],feedback:None,activity:vec![],created_at:Some(crate::data::now_millis()),pastes:vec![]};
                             (self.activity)("__question_summary",&serde_json::to_string(&message).map_err(|error|error.to_string())?);
                             reply.clear();
                         }
@@ -2068,7 +2090,7 @@ mod tests {
             if let Some((uid,refresh))=cloud.session(){config.uid=uid;config.refresh_token=refresh;config.save(&dir)?;}
             let model=user.models.get(&user.active_model).ok_or("no active model")?;
             println!("Active model: {}",model.model);
-            let messages=vec![ChatMessage{role:"user".into(),content:"Transcribe the text visible in the attached image and name the colour of the circle. Reply briefly.".into(),attachments:vec![image],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+            let messages=vec![ChatMessage{author:None,profile_version:None,role:"user".into(),content:"Transcribe the text visible in the attached image and name the colour of the circle. Reply briefly.".into(),attachments:vec![image],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
             chat_completion(&reqwest::Client::new(),&model.base_url,&model.model,user.model_key(model),&messages,None,None,
                 |kind,text|if kind=="__activity" && text.contains("read_image") {reads.lock().unwrap().push(text.to_string());},|_|{}).await
         });
@@ -2115,7 +2137,7 @@ mod tests {
             let runner=Completion{client:&client,url:url.clone(),model:"deepseek-v4-pro",api_key:"test",vision:Some(VISION_MODEL),project:None,runtime:None,guidance:None,meter:Some(&meter),plan:None,anchor:0,activity:&activity,agents:&agents};
             tauri::async_runtime::block_on(runner.run(api_messages(messages),true,None))
         };
-        let user=|text:&str,image:Option<String>|ChatMessage{role:"user".into(),content:text.into(),
+        let user=|text:&str,image:Option<String>|ChatMessage{author:None,profile_version:None,role:"user".into(),content:text.into(),
             attachments:image.map(|data|vec![Attachment::image("probe.png","image/png",data)])            .unwrap_or_default(),feedback:None,activity:vec![],created_at:None,pastes:vec![]};
         let mut messages=vec![user("What does it say?",Some(png(4093,17)))];
         assert_eq!(run(&messages).unwrap().0,"It says AURA 7319");
@@ -2125,7 +2147,7 @@ mod tests {
                 [("read_image","probe.png","running"),("read_image","probe.png","completed")]);
             assert!(events[1]["output"].as_str().unwrap().contains("AURA 7319"));
         }
-        messages.push(ChatMessage{role:"assistant".into(),content:"It says AURA 7319".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]});
+        messages.push(ChatMessage{author:None,profile_version:None,role:"assistant".into(),content:"It says AURA 7319".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]});
         messages.push(user("Read it again",None));
         run(&messages).unwrap();
         assert_eq!(events.lock().unwrap().len(),2);
@@ -2349,9 +2371,9 @@ mod tests {
             assert!(third*3<first);
             respond(socket,"200 OK",&ok);
         });
-        let mut messages:Vec<ChatMessage>=(0..40).map(|index|ChatMessage{role:(if index%2==0 {"user"} else {"assistant"}).into(),
+        let mut messages:Vec<ChatMessage>=(0..40).map(|index|ChatMessage{author:None,profile_version:None,role:(if index%2==0 {"user"} else {"assistant"}).into(),
             content:format!("old-{index} {}",            "x".repeat(5000)),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]}).collect();
-                    messages.push(ChatMessage{role:"user".into(),content:"latest question".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]});
+                    messages.push(ChatMessage{author:None,profile_version:None,role:"user".into(),content:"latest question".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]});
         let url=format!("http://{address}");
         let failed=std::sync::Mutex::new(0);
         for _ in 0..2 {
@@ -2395,7 +2417,7 @@ mod tests {
             assert_eq!(sent[1..],["latest question","first answer","second question"]);
             respond(socket,"200 OK",&answer("second answer"));
         });
-        let message=|role:&str,content:&str,activity:Vec<serde_json::Value>|ChatMessage{role:role.into(),content:content.into(),attachments:vec![],feedback:None,activity,created_at:None,pastes:vec![]};
+        let message=|role:&str,content:&str,activity:Vec<serde_json::Value>|ChatMessage{author:None,profile_version:None,role:role.into(),content:content.into(),attachments:vec![],feedback:None,activity,created_at:None,pastes:vec![]};
         let mut messages:Vec<ChatMessage>=(0..8).map(|index|message(if index%2==0 {"user"} else {"assistant"},&format!("old-{index} {}","x".repeat(2990)),vec![])).collect();
         messages.push(message("user","latest question",vec![]));
         let events=std::sync::Mutex::new(Vec::<serde_json::Value>::new());
@@ -2446,7 +2468,7 @@ mod tests {
         let mut with_image=link.clone();with_image.data=Some(png(2,2));with_image.mime_type=Some("image/png".into());
         assert!(validate_attachments(&[with_content]).is_err());assert!(validate_attachments(&[with_image]).is_err());
         assert_eq!(serde_json::to_value(&link).unwrap(),serde_json::json!({"name":"report.pdf","content":"","path":path}));
-        let payload=api_messages(&[ChatMessage {role:"user".into(),content:"Summarize".into(),attachments:vec![link,Attachment::text("a.txt","note")],feedback:None,activity:vec![],created_at:None,pastes:vec![]}]);
+        let payload=api_messages(&[ChatMessage {author:None,profile_version:None,role:"user".into(),content:"Summarize".into(),attachments:vec![link,Attachment::text("a.txt","note")],feedback:None,activity:vec![],created_at:None,pastes:vec![]}]);
         let text=payload[0]["content"].as_str().unwrap();
         assert!(text.contains(&format!("[Linked file: {path}]")) && text.contains("[Attached text file: a.txt]"));
         assert!(!text.contains("Attached text file: report.pdf"));
@@ -2458,7 +2480,7 @@ mod tests {
         assert!(validate_attachments(&files).is_ok());
         assert!(validate_attachments(&vec![files[0].clone();5]).is_err());
         assert!(validate_attachments(&[Attachment::text("large.txt","x".repeat(131073))]).is_err());
-        let messages = [ChatMessage {role:"user".into(),content:"Summarize".into(),attachments:files,feedback:Some(true),activity:vec![],created_at:None,pastes:vec![]}];
+        let messages = [ChatMessage {author:None,profile_version:None,role:"user".into(),content:"Summarize".into(),attachments:files,feedback:Some(true),activity:vec![],created_at:None,pastes:vec![]}];
         let payload = api_messages(&messages);
         assert_eq!(payload[0].as_object().unwrap().len(),2);
         assert!(payload[0]["content"].as_str().unwrap().contains("notes.md"));
@@ -2469,9 +2491,9 @@ mod tests {
         assert_eq!(serde_json::to_value(&legacy).unwrap(),serde_json::json!({"name":"a.txt","content":"text"}));
         let image = Attachment::image("shot.png","image/png",png(4,3));
         assert_eq!(serde_json::to_value(&image).unwrap()["content"],"");
-        let messages = [ChatMessage {role:"user".into(),content:"Describe".into(),                attachments:vec![image.clone(),Attachment::text("a.txt","note")],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
-                            ChatMessage {role:"user".into(),content:" ".into(),attachments:vec![image.clone()],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
-                            ChatMessage {role:"assistant".into(),content:"Seen".into(),attachments:vec![image.clone()],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+        let messages = [ChatMessage {author:None,profile_version:None,role:"user".into(),content:"Describe".into(),                attachments:vec![image.clone(),Attachment::text("a.txt","note")],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
+                            ChatMessage {author:None,profile_version:None,role:"user".into(),content:" ".into(),attachments:vec![image.clone()],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
+                            ChatMessage {author:None,profile_version:None,role:"assistant".into(),content:"Seen".into(),attachments:vec![image.clone()],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
         let payload = api_messages(&messages);
         let parts = payload[0]["content"].as_array().unwrap();
         assert_eq!(parts.len(),3);
@@ -2494,7 +2516,7 @@ mod tests {
         assert_eq!(image_data_len(&files),2*poster.len());
         let restored:Vec<Attachment>=serde_json::from_value(serde_json::to_value(&files).unwrap()).unwrap();
         assert_eq!(restored[0].video.as_ref().unwrap().poster,poster);
-        let messages=[ChatMessage{role:"user".into(),content:"Find the transition".into(),attachments:restored,feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+        let messages=[ChatMessage{author:None,profile_version:None,role:"user".into(),content:"Find the transition".into(),attachments:restored,feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
         let payload=api_messages(&messages);
         let parts=payload[0]["content"].as_array().unwrap();
         assert_eq!(parts.iter().filter(|part|part["type"]=="image_url").count(),1);
@@ -2610,7 +2632,7 @@ mod tests {
         let saved:Attachment=serde_json::from_value(serde_json::to_value(annotated(browser.clone())).unwrap()).unwrap();
         assert_eq!(saved.annotation.as_ref(),Some(&browser));assert_eq!(saved.id.as_deref(),Some("img-1"));
 
-        let messages=[ChatMessage{role:"user".into(),content:"Fix these".into(),attachments:vec![annotated(browser)],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+        let messages=[ChatMessage{author:None,profile_version:None,role:"user".into(),content:"Fix these".into(),attachments:vec![annotated(browser)],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
         let payload=api_messages(&messages);
         let parts=payload[0]["content"].as_array().unwrap();
         assert_eq!(parts.len(),4);
@@ -2622,7 +2644,7 @@ mod tests {
         assert_eq!(parts[3]["text"],"Fix these");
         assert_eq!(image_focus(parts,1).as_deref(),Some(notes));
         assert_eq!(image_name(parts,1),"page.png");
-        assert!(image_focus(&api_messages(&[ChatMessage{role:"user".into(),content:"x".into(),
+        assert!(image_focus(&api_messages(&[ChatMessage{author:None,profile_version:None,role:"user".into(),content:"x".into(),
             attachments:vec![Attachment::image("a.png","image/png",png(2,2))],feedback:None,activity:vec![],created_at:None,pastes:vec![]}])[0]["content"].as_array().unwrap(),1).is_none());
     }
 
@@ -2655,7 +2677,7 @@ mod tests {
         assert_eq!(keys,["rect","selector","tag"],"Empty parts are not saved");
         assert_eq!(serde_json::from_value::<AnnotationElement>(saved).unwrap(),plain);
 
-        let messages=[ChatMessage{role:"user".into(),content:"Fix".into(),attachments:vec![annotated("browser",Some(element(&|e|{e.text="Say \"hi\"".into();e.role="combobox".into();})))],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+        let messages=[ChatMessage{author:None,profile_version:None,role:"user".into(),content:"Fix".into(),attachments:vec![annotated("browser",Some(element(&|e|{e.text="Say \"hi\"".into();e.role="combobox".into();})))],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
         let payload=api_messages(&messages);
         let notes=payload[0]["content"][2]["text"].as_str().unwrap();
         assert!(notes.contains("\nA comment with an Element line points at that page element."),"{notes}");
@@ -2766,9 +2788,9 @@ mod tests {
             listener
         });
         let image=Attachment::image("old.png","image/png",png(2,2));
-        let mut messages=vec![ChatMessage{role:"user".into(),                content:"What is this?".into(),attachments:vec![image],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
-                            ChatMessage{role:"assistant".into(),content:"A square".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
-                            ChatMessage{role:"user".into(),content:"Thanks".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
+        let mut messages=vec![ChatMessage{author:None,profile_version:None,role:"user".into(),                content:"What is this?".into(),attachments:vec![image],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
+                            ChatMessage{author:None,profile_version:None,role:"assistant".into(),content:"A square".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]},
+                            ChatMessage{author:None,profile_version:None,role:"user".into(),content:"Thanks".into(),attachments:vec![],feedback:None,activity:vec![],created_at:None,pastes:vec![]}];
         let url=format!("http://{address}");
         let (reply,_)=tauri::async_runtime::block_on(chat_completion(&reqwest::Client::new(),&url,"text-only","test",&messages,None,None,|_,_|{},|_|{})).unwrap();
         assert_eq!(reply,"text reply");
@@ -2851,14 +2873,14 @@ mod tests {
         assert!(second.get("plan").is_none(),"A rejected call must not leave a plan behind");
         assert_eq!((&third["plan"][0]["status"],&third["plan"][1]["status"]),(&json!("done"),&json!("in_progress")));
         // The event as it is saved with the message is what the next turn starts from.
-        let saved=vec![ChatMessage{role:"assistant".into(),content:"Planned".into(),attachments:vec![],feedback:None,activity:vec![first,second,third],created_at:None,pastes:vec![]}];
+        let saved=vec![ChatMessage{author:None,profile_version:None,role:"assistant".into(),content:"Planned".into(),attachments:vec![],feedback:None,activity:vec![first,second,third],created_at:None,pastes:vec![]}];
         let plan=crate::plan::current(&saved);
         assert_eq!(plan.iter().map(|item|(item.id.as_str(),item.status)).collect::<Vec<_>>(),[("read",crate::plan::Status::Done),("write",crate::plan::Status::InProgress)]);
     }
 
     #[test]
     fn a_consult_reads_the_saved_chat_without_images_and_ends_with_the_question() {
-        let message=|role:&str,content:&str,attachments:Vec<Attachment>|ChatMessage{role:role.into(),content:content.into(),attachments,feedback:None,activity:vec![],created_at:None,pastes:vec![]};
+        let message=|role:&str,content:&str,attachments:Vec<Attachment>|ChatMessage{author:None,profile_version:None,role:role.into(),content:content.into(),attachments,feedback:None,activity:vec![],created_at:None,pastes:vec![]};
         let saved=vec![message("user","Fix the login",vec![Attachment::image("shot.png","image/png",png(2,2))]),message("assistant","Done in auth.rs",vec![])];
         let history=consult_history(&saved,"Which file changed?");
         assert_eq!(history.len(),4);

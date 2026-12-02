@@ -87,10 +87,11 @@ CREATE TABLE IF NOT EXISTS agent_packages(
   state TEXT NOT NULL DEFAULT 'proposed', errors TEXT NOT NULL DEFAULT '[]', request_ref TEXT,
   author TEXT NOT NULL DEFAULT 'aurachat', created_at INTEGER NOT NULL, decided_at INTEGER);
 CREATE TABLE IF NOT EXISTS grill_nodes(
-  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, parent_id TEXT, question TEXT NOT NULL, title TEXT,
-  recommended TEXT, why TEXT, answer TEXT, state TEXT NOT NULL DEFAULT 'open', round INTEGER NOT NULL DEFAULT 1,
-  source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, agent_id TEXT, parent_id TEXT, question TEXT NOT NULL, title TEXT,
+  options TEXT NOT NULL DEFAULT '[]', recommended TEXT, why TEXT, answer TEXT, state TEXT NOT NULL DEFAULT 'open',
+  round INTEGER NOT NULL DEFAULT 1, source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS grill_nodes_chat ON grill_nodes(chat_id, round);
+CREATE INDEX IF NOT EXISTS grill_nodes_agent ON grill_nodes(agent_id);
 "#;
 
 /// Deepest level of the org chart: an agent directly under the user has depth 1.
@@ -99,10 +100,12 @@ pub const MAX_DEPTH: usize = 4;
 pub const MAX_HOPS: i64 = 3;
 
 /// Store and account every service works on; tests use `Store::memory`.
-pub(crate) struct Ctx<'a> { pub store: &'a crate::store::Store, pub uid: &'a str }
+/// `models` are the configured model keys an agent may use (`None` = not checked, e.g. in tests).
+pub(crate) struct Ctx<'a> { pub store: &'a crate::store::Store, pub uid: &'a str, pub models: Option<std::collections::BTreeSet<String>> }
 
 impl<'a> Ctx<'a> {
-    pub fn new(store: &'a crate::store::Store, uid: &'a str) -> Self { Self { store, uid } }
+    pub fn new(store: &'a crate::store::Store, uid: &'a str) -> Self { Self { store, uid, models: None } }
+    pub fn with_models(mut self, models: impl IntoIterator<Item = String>) -> Self { self.models = Some(models.into_iter().collect()); self }
     pub fn db(&self) -> Result<std::sync::Arc<crate::localdb::LocalDb>, String> { self.store.db(self.uid) }
 }
 
@@ -117,6 +120,51 @@ impl Actor {
     }
     pub fn agent(&self) -> Option<&str> { match self { Actor::Model { agent: Some(id), .. } => Some(id), _ => None } }
 }
+
+/// What authorizes a write besides the actor: the user's own action, a package or proposal the user
+/// applied, or a mandate the user granted. Model turns never produce `User` or `Package` by themselves.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Grant { User, Package(String), Mandate(String) }
+
+impl Grant {
+    pub fn label(&self) -> String {
+        match self { Grant::User => "user".into(), Grant::Package(id) => format!("package:{id}"), Grant::Mandate(id) => format!("mandate:{id}") }
+    }
+    pub fn mandate(&self) -> Option<&str> { if let Grant::Mandate(id) = self { Some(id) } else { None } }
+}
+
+/// One `agent_journal` row, written inside the transaction of the change it records.
+pub(crate) struct Entry<'a> {
+    pub agent: &'a str, pub actor: String, pub action: &'a str, pub request_ref: Option<&'a serde_json::Value>,
+    pub grant: Option<&'a Grant>, pub before: Option<i64>, pub after: Option<i64>, pub outcome: &'a str, pub detail: serde_json::Value,
+}
+
+pub(crate) fn journal(tx: &rusqlite::Connection, e: Entry) -> Result<(), String> {
+    crate::localdb::sql(tx.execute("INSERT INTO agent_journal(agent_id,actor,action,request_ref,authorization,before_version,after_version,outcome,detail,created_at)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", rusqlite::params![e.agent, e.actor, e.action, e.request_ref.filter(|r| !r.is_null()).map(|r| r.to_string()),
+        e.grant.map(Grant::label), e.before, e.after, e.outcome, e.detail.to_string(), now()])).map(|_| ())
+}
+
+/// Result stored for an idempotency key of one operation, if the operation already ran.
+pub(crate) fn remembered(c: &rusqlite::Connection, operation: &str, key: Option<&str>) -> Result<Option<serde_json::Value>, String> {
+    let Some(key) = key.filter(|k| !k.is_empty()) else { return Ok(None) };
+    if key.len() > 200 { return Err("invalid_idempotency_key".into()); }
+    let stored: Option<String> = crate::localdb::sql(c.query_row("SELECT result FROM agent_idempotency WHERE key=?1",
+        [format!("{operation}:{key}")], |r| r.get(0)).optional())?;
+    Ok(stored.map(|s| parse_json(&s)))
+}
+
+pub(crate) fn remember(tx: &rusqlite::Connection, operation: &str, key: Option<&str>, result: &serde_json::Value) -> Result<(), String> {
+    let Some(key) = key.filter(|k| !k.is_empty()) else { return Ok(()) };
+    crate::localdb::sql(tx.execute("INSERT OR REPLACE INTO agent_idempotency(key,result,created_at) VALUES(?1,?2,?3)",
+        rusqlite::params![format!("{operation}:{key}"), result.to_string(), now()])).map(|_| ())
+}
+
+/// Queues the identity document of an agent for Firestore.
+pub(crate) fn enqueue_agent(tx: &rusqlite::Connection, id: &str) -> Result<(), String> { crate::localdb::enqueue(tx, &format!("agent:{id}")) }
+
+/// Local calendar day (`YYYY-MM-DD`) used by daily budgets and usage rows.
+pub(crate) fn today() -> String { chrono::Local::now().format("%Y-%m-%d").to_string() }
 
 pub(crate) fn now() -> i64 { crate::data::now_millis() as i64 }
 

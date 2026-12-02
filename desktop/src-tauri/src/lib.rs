@@ -796,7 +796,7 @@ async fn chat_inner(
                 let activity=std::mem::take(&mut *events);
                 let mut segments=segments.lock().unwrap();
                 if !content.is_empty() || !activity.is_empty() {
-                    segments.push(ChatMessage{role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
+                    segments.push(ChatMessage{author:None,profile_version:None,role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
                 }
                 segments.push(message);
                 content_offset.store(0,std::sync::atomic::Ordering::Relaxed);
@@ -902,7 +902,7 @@ async fn chat_inner(
         conv.messages.push(user_message);
         conv.messages.extend(segments.into_inner().unwrap());
         if !reply.trim().is_empty() || !turn_activity.is_empty() {
-            conv.messages.push(ChatMessage { role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] });
+            conv.messages.push(ChatMessage { author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] });
         }
         conv.updated_at = data::now_millis();
         if usage.total_tokens > 0 { conv.context_tokens = usage.total_tokens; }
@@ -1196,7 +1196,7 @@ fn steer_chat(app:tauri::AppHandle, state: tauri::State<'_, AppState>, conversat
     let owner=state.firestore.uid().ok_or("login_required")?;
     let content=clean(&content);
     let pastes=llm::valid_pastes(&content,llm::parse_pastes(pastes));
-    let message=ChatMessage{role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
+    let message=ChatMessage{author:None,profile_version:None,role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
     let id=queue_guidance(&app,&state,&owner,&conversation_id,message)?;
     Ok(serde_json::json!({"id":id}))
 }
