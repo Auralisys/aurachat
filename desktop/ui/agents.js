@@ -38,7 +38,7 @@
 
   function ic(name) {
     const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'sa-i');
+    svg.setAttribute('class', 'ui-icon sa-i');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('focusable', 'false');
@@ -660,7 +660,12 @@
       if ('reports_to' in patch) invalidate();
       renderAll();
     };
-    if (transition && document.startViewTransition && !reducedMotion()) document.startViewTransition(apply); else apply();
+    if (transition && document.startViewTransition && !reducedMotion()) {
+      // The timing rules in agents.css apply only while .sa-vt is set, so other view transitions keep theirs.
+      const root = document.documentElement;
+      root.classList.add('sa-vt');
+      document.startViewTransition(apply).finished.finally(() => root.classList.remove('sa-vt'));
+    } else apply();
     flashSaved();
     return updated;
   }
