@@ -1532,7 +1532,7 @@ function updateComposerControls() {
   const notReady = state.preparing || state.loadingConversation || state.changingModel || activeConversation()?.conversation.messages_loaded === false;
   const busy = state.busy, run = state.runs.get(state.activeConversationId);
   const input = composerEl(), placeholderKey = busy ? 'chat.placeholder_steer' : 'chat.placeholder';
-  const placeholder = t(placeholderKey);
+  const placeholder = (!busy && window.saAgents?.placeholder()) || t(placeholderKey); // v3:ui-a: agent chats address the agent
   input.dataset.i18nPlaceholder = placeholderKey;
   input.dataset.placeholder = placeholder;
   input.setAttribute('aria-placeholder', placeholder);

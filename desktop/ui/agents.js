@@ -180,7 +180,7 @@
     if (act.kind === 'working') {
       const steps = act.steps ? act : null;
       return {tone:'sa-st-work', spin:true, text:steps
-        ? tx(node ? 'agents.line.step' : 'agents.status.working_step', {step:act.step ?? 1, steps:act.steps})
+        ? tx('agents.line.step', {step:act.step ?? 1, steps:act.steps})
         : tx('agents.status.working')};
     }
     if (act.kind === 'queued') return {glyph:'clock', text:node ? tx('agents.line.queued_short') : tx('agents.status.queued', {queued:act.queued ?? 1})};
@@ -238,7 +238,7 @@
               h('input', {id:'sa-search', type:'search', autocomplete:'off', spellcheck:'false',
                 oninput:event => {S.query = event.target.value;renderPage();},
                 onkeydown:event => {if (event.key === 'Escape' && event.target.value) {event.stopPropagation();event.target.value = '';S.query = '';renderPage();}}})),
-            h('button', {type:'button', class:'sa-btn ghost', id:'sa-team', onclick:() => openTeamChat()}, ic('users'), h('span', {'data-i18n':'agents.team'})),
+            h('button', {type:'button', class:'sa-btn ghost', id:'sa-team', 'data-i18n-title':'agents.team', 'data-i18n-aria-label':'agents.team', onclick:() => openTeamChat()}, ic('users'), h('span', {'data-i18n':'agents.team'})),
             h('button', {type:'button', class:'sa-btn primary', id:'sa-create', onclick:() => openCreate()}, ic('plus'), h('span', {'data-i18n':'agents.new'}))),
           h('div', {class:'sa-roster__bar', id:'sa-bar'}),
           h('div', {class:'sa-roster__body', id:'sa-body'})),
@@ -368,6 +368,8 @@
     view.classList.toggle('sa-agent-chat', !!owner);
     renderChatHead(owner);
     decorateMessages(owner);
+    typingRow(owner, conv);
+    syncPlaceholder();
     const key = conv?.id ?? null;
     if (key !== S.activeKey) {S.activeKey = key;renderSidebarSection();}
   }
@@ -434,6 +436,40 @@
       article.setAttribute('aria-label', agent.name);
       article.dataset.saAuthor = agent.id;
     }
+  }
+
+  // «Rodrigo sta scrivendo» under the last message while the agent composes in this very chat.
+  function typingRow(owner, conv) {
+    const box = $id('messages');
+    if (!box) return;
+    const act = owner?.agent.activity;
+    const show = act?.kind === 'typing' && (!act.conversation_id || act.conversation_id === conv?.id)
+      && !app()?.busy && !box.querySelector(':scope > .empty');
+    let row = box.querySelector(':scope > .sa-typing');
+    if (!show) {if (row) {row.remove();S.typingMoved = true;}return;}
+    const text = tx('agents.chat.typing', {name:owner.agent.name});
+    const sig = JSON.stringify([owner.agent.id, text, owner.agent.avatar_text, owner.agent.avatar_color]);
+    if (row?.dataset.sig !== sig) {
+      row?.remove();
+      row = h('div', {class:'sa-typing', role:'status', dataset:{sig}}, agentAvatar(owner.agent, {size:'sm', presence:false}), h('span', {text}), dots());
+    }
+    if (box.lastElementChild !== row) {box.append(row);S.typingMoved = true;}
+  }
+
+  // The composer addresses the agent: «Scrivi a Rodrigo…», «Insegna qualcosa a Rodrigo…».
+  function placeholder() {
+    const owner = chatAgent(activeConv());
+    if (!owner) return null;
+    return tx(owner.kind === 'training' ? 'agents.chat.placeholder_training' : 'agents.chat.placeholder', {name:owner.agent.name});
+  }
+
+  function syncPlaceholder() {
+    const input = $id('composer-input');
+    if (!input || app()?.busy) return;
+    const text = placeholder() || t(input.dataset.i18nPlaceholder || 'chat.placeholder');
+    if (input.dataset.placeholder === text) return;
+    input.dataset.placeholder = text;
+    input.setAttribute('aria-placeholder', text);
   }
 
   // ===== «Tutti i Super agents» page =====
@@ -1288,7 +1324,12 @@
   function renderAll() {
     renderSidebarSection();
     renderPage();
-    if (!S.page) afterRender();
+    if (!S.page) {
+      afterRender();
+      // Outside renderMessages the chat keeps following the bottom when the typing row appears or leaves.
+      if (S.typingMoved && typeof chatScroll === 'object') chatScroll.sync();
+    }
+    S.typingMoved = false;
     refreshCards();
   }
 
@@ -1299,7 +1340,7 @@
 
   mount();
   window.saAgents = {
-    renderSidebar, afterRender, closePage, openPage, openAgentChat, openCreate, refresh,
+    renderSidebar, afterRender, closePage, openPage, openAgentChat, openCreate, refresh, placeholder,
     isAgentChat:conv => !!conv && (!!conv.agent_id || conv.type === 'training' || conv.type === 'team_management'),
     // Shared helpers for agent-cards.js.
     ui:{

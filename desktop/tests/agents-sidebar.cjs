@@ -62,8 +62,17 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
   await author.first().waitFor();
   assert.equal(await author.first().locator('strong').textContent(), 'Rodrigo');
   assert.equal(await page.locator('#messages article.msg--assistant').first().getAttribute('aria-label'), 'Rodrigo');
+  // Rodrigo is typing in this chat: the row sits under the last message; the composer addresses him.
+  const typing = page.locator('#messages > .sa-typing');
+  await typing.waitFor();
+  assert.equal(await typing.textContent(), 'RRodrigo sta scrivendo');
+  assert.equal(await page.evaluate(() => document.querySelector('#messages').lastElementChild.classList.contains('sa-typing')), true);
+  assert.equal(await page.locator('#composer-input').getAttribute('data-placeholder'), 'Scrivi a Rodrigo…');
+  await page.evaluate(() => window.__emit('super-agent-activity', {id:'rodrigo', activity:{kind:'idle'}}));
+  await page.waitForFunction(() => !document.querySelector('#messages > .sa-typing'));
   await head.locator('[data-sa-key="head-chip"]').click();
   await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Addestramento · Rodrigo');
+  assert.equal(await page.locator('#composer-input').getAttribute('data-placeholder'), 'Insegna qualcosa a Rodrigo…');
   assert.equal(await head.locator('[data-sa-key="head-chip"]').textContent(), locales['agents.chat.back']);
   assert.equal(await row('rodrigo').getAttribute('aria-current'), 'page', 'the training chat belongs to the same agent');
   await head.locator('[data-sa-key="head-chip"]').click();
@@ -75,6 +84,7 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
   assert.equal(await author.first().locator('strong').textContent(), 'Greta');
   assert.equal(await author.first().locator('small').textContent(), 'via Rodrigo');
   assert.equal(await row('rodrigo').getAttribute('aria-current'), null);
+  assert.equal(await page.locator('#composer-input').getAttribute('data-placeholder'), locales['chat.placeholder']);
 
   // The + of Recenti opens a new empty chat.
   await page.click('#btn-new-chat');

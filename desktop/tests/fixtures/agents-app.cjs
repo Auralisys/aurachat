@@ -53,8 +53,8 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
   }, {locales, messages, sidebarWidth, align, setup:setup ? `(${setup})()` : null});
   await page.goto(pathToFileURL(resolve(ui, 'index.html')).href);
   await page.locator('#boot-splash').waitFor({state:'hidden'});
-  if (ready) await page.locator('#sa-agent-list .sa-agent').first().waitFor();
-  else await page.locator('#sa-agent-list[aria-busy="false"]').waitFor({state:'attached'});
+  if (ready === true) await page.locator('#sa-agent-list .sa-agent').first().waitFor();
+  else if (ready !== 'none') await page.locator('#sa-agent-list[aria-busy="false"]').waitFor({state:'attached'});
   return {browser, context, page, errors, locales};
 }
 

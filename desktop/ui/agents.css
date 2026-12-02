@@ -86,18 +86,22 @@
 .sa-who span { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sa-who span.sa-st-typing { color:var(--c-glow); }
 .sa-chat-head .sa-chip { flex:none; }
-.sa-mhead { display:flex; align-items:center; gap:8px; margin:0 0 6px; font-size:13px; line-height:1.6; }
+.sa-mhead { display:flex; align-items:center; gap:8px; margin:0 0 6px; font-size:13px; line-height:1.65; }
 .sa-mhead strong { font-weight:600; }
 .sa-mhead small { font-size:11.5px; color:var(--c-quiet); }
 .sa-mhead time { color:var(--c-quiet); font-size:12px; font-variant-numeric:tabular-nums; }
+.sa-typing { display:flex; align-items:center; gap:8px; font-size:13px; line-height:1.6; color:var(--c-glow); }
+.sa-typing .agent-dots { margin-left:0; }
 
 /* «Tutti i Super agents» page */
 .sa-page { flex-direction:row !important; overflow:hidden; background:var(--c-conversation); }
-.sa-roster { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; gap:16px; padding:22px 28px 28px; overflow:auto; }
+.sa-roster { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; gap:16px; padding:22px 28px 28px; overflow:auto; container-type:inline-size; }
 .sa-roster__head { display:flex; align-items:center; gap:8px; }
-.sa-roster__title { flex:1; min-width:0; display:grid; gap:2px; }
-.sa-roster__title h3 { margin:0; font-size:20px; line-height:1.25; font-weight:620; letter-spacing:-.01em; }
-.sa-roster__title span { font-size:12.5px; color:var(--c-quiet); }
+.sa-roster__title { flex:1; min-width:max-content; display:grid; gap:2px; }
+.sa-roster__title h3 { margin:0; font-size:20px; line-height:1.25; font-weight:620; letter-spacing:-.01em; white-space:nowrap; }
+.sa-roster__title span { font-size:12.5px; color:var(--c-quiet); white-space:nowrap; }
+/* «Gestisci squadra» is not in the prototype header: it folds to its icon before the prototype's controls shrink. */
+@container (max-width:700px) { #sa-team > span { display:none; } #sa-team { width:32px; padding:0; justify-content:center; } }
 .sa-roster__bar { display:flex; align-items:center; gap:12px; min-height:30px; }
 .sa-filters { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:6px; }
 .sa-roster__list { display:grid; gap:4px; }
@@ -141,7 +145,7 @@
 .sa-input input.sa-hex { font-variant-numeric:tabular-nums; letter-spacing:.02em; text-transform:uppercase; }
 .sa-input > .sa-i { color:var(--c-quiet); }
 .sa-input .sa-icon-btn { width:28px; height:28px; }
-.sa-search { width:200px; flex:none; }
+.sa-search { width:200px; flex:0 1 auto; min-width:150px; }
 .sa-textarea { height:auto; min-height:64px; padding:8px 10px; align-items:stretch; }
 .sa-textarea textarea { resize:vertical; min-height:48px; line-height:1.5; }
 .sa-input.sa-select { padding-right:0; }
@@ -243,7 +247,7 @@ button.sa-onode:hover { background:#272633 !important; }
 :root.sa-vt::view-transition-group(*) { animation-duration:340ms; animation-timing-function:cubic-bezier(.16,1,.3,1); }
 
 /* Cards inside the chat flow */
-.sa-card { background:var(--c-raised); border-radius:var(--radius-xl,14px); padding:16px; display:grid; gap:12px; font-size:14px; line-height:1.6; margin:8px 0; color:var(--c-text); }
+.sa-card { background:var(--c-raised); border-radius:var(--radius-xl,14px); padding:16px; display:grid; gap:12px; font-size:14px; line-height:1.65; margin:6px 0 0; color:var(--c-text); }
 .sa-card .sa-pc-head { display:flex; align-items:center; gap:10px; }
 .sa-tool-tag { font-size:11.5px; font-weight:600; padding:1px 7px; border-radius:6px; background:#2f2e3d; color:#ddd; letter-spacing:.01em; }
 .sa-pc-title { font-weight:600; font-size:15px; flex:1; min-width:0; }
