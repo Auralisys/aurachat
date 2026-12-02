@@ -269,6 +269,10 @@ pannello; barra laterale, pagina Tutti, impostazioni, organigramma e chat
 dell'agente. Revisione grafica fatta contro le 8 schermate del prototipo:
 differenze corrette, scostamenti della base elencati in [[Problemi noti]].
 
-Ancora da unire: `v3-registry` (registro delle sessioni esterne, dossier e
-agente PM). Restano non fatti, per scelta: migrazione dei dati reali, deploy
-di regole e Functions, prova su telefoni reali e iOS.
+Unito anche `v3-registry`: registro in sola lettura delle sessioni Codex,
+Claude Code e Copilot, dossier di ripresa e agente PM, collegato agli agenti
+con `follow_chat` e timer salvati in `aurachat.db`. Tutti e cinque i rami di
+lavoro sono ora nel branch di integrazione. La preparazione della migrazione
+(prove di migrazione e rollback su fixture) procede in una sessione separata.
+Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
+Functions, prova su telefoni reali e iOS.

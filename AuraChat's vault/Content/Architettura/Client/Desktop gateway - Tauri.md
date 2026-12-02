@@ -1914,3 +1914,44 @@ della base (barra dei menu, intestazioni e azioni dei messaggi, composer,
 pannello) elencati in [[Problemi noti]]. Le notifiche (schermata 8) sono del
 sistema operativo: verificate sull'XML del toast e sulle immagini generate, non
 fotografate.
+
+### Registro delle sessioni esterne e agente PM — 2 dicembre 2026
+
+Registro in sola lettura delle sessioni di Codex, Claude Code e Copilot CLI
+trovate sul computer (`registry.rs`, `registry/`), nelle tabelle `ext_` di
+`aurachat.db`. Le righe derivano dai file degli strumenti, che vengono solo
+letti: il registro si può cancellare e ricostruire (`ext_registry_rebuild`).
+Le trascrizioni si leggono in modo incrementale, solo i byte aggiunti dall'ultima
+scansione; stato, errori e limiti d'uso vengono dal parsing, senza modello. Un
+watcher guarda le cartelle e scansiona al massimo ogni 5 s dopo una modifica,
+più una volta al minuto. Le quote di Copilot sono sempre «sconosciute»
+(`verified:false`), mai stimate. `AURACHAT_EXT_REGISTRY=0` spegne tutto.
+
+Comandi: `ext_sessions` (ricerca per testo, strumento, progetto e stato),
+`ext_session_dossier`, `ext_quotas`, `ext_registry_rebuild`, `pm_continue`.
+Il dossier di ripresa raccoglie richieste, decisioni, lavoro fatto, errori e
+file toccati. `pm_continue` lo porta avanti in tre modi: nuova chat AuraChat
+nel progetto della sessione, file di passaggio per Claude Code (il comando viene
+restituito, non eseguito) oppure attesa fino al ripristino del limite.
+
+Agente PM (`pm.rs`), collegato ai Super agents all'unione:
+
+- un agente diventa PM seguendo `ext:registry` con il tool `follow_chat`,
+  ammesso solo quando la richiesta in corso è dell'utente (non di un altro
+  agente); segue e smette di seguire con una voce nel diario;
+- solo gli agenti che seguono il registro, con il registro acceso, ricevono i
+  tool `find_sessions`, `session_dossier` e `set_timer`;
+- quando una sessione si blocca per un limite d'uso, la scansione scrive un
+  avviso con la card del dossier nella chat diretta di ogni PM e lo notifica
+  con nome e avatar dell'agente;
+- i timer di ripresa e attesa stanno in `agent_timers` e li esegue lo
+  scheduler degli agenti: se l'agente è in pausa o fermo il timer aspetta, se è
+  eliminato il timer viene scartato;
+- nel dettaglio dell'agente la riga `ext:registry` diventa l'elenco delle
+  sessioni esterne recenti (bloccate, interrotte o in corso negli ultimi 7
+  giorni, massimo 5), con strumento e stato.
+
+Non collegato: nessuna vista dell'interfaccia ascolta `ext-sessions-changed`;
+le sessioni compaiono nella card del dossier e nel pannello dell'agente, che si
+aggiorna con `agents-changed`. Verifiche: suite Rust 293 passati, 0 falliti,
+16 ignorati.
