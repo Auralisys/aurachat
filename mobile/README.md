@@ -98,8 +98,12 @@ Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
 chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
 Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,
 con glifo chiaro #F5F0FF come l'occhio della password nel login. Invio, stop e
-invio della dettatura sono un disco bianco #F5F0FF con glifo #1B191F (invio
-disabilitato: #3A3542 con glifo #9D97A6), come nel prototipo approvato. Il login
+conferma della dettatura sono un disco bianco #F5F0FF con glifo #1B191F (invio
+disabilitato: #3A3542 con glifo #9D97A6), come nel prototipo approvato. Mentre
+si detta, testo e strumenti sono sostituiti da onda orchidea, X e ✓: X
+(`cancelDictation`) annulla la registrazione senza trascriverla né inviarla,
+✓ (`finishDictation`) trascrive e aggiunge il testo alla bozza senza inviare;
+anche il timeout di 60 s finisce nella bozza. Il login
 mostra il logo ufficiale (`assets/logo.svg` = `desktop/ui/assets/logo-auralisys.svg`). Anche l'icona
 Skill gia presente nella sidebar, i medaglioni degli allegati e i badge dei
 commenti usano il glass. Pannelli e bolle restano opachi. PC/progetto sono testo

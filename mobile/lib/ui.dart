@@ -16,8 +16,11 @@ const ink = Color(0xff1b191f),
     orchid = Color(0xffbb93fb),
     textColor = Color(0xfff5f0ff),
     muted = Color(0xffb4aebd),
-    raised = Color(0xff3a3542), // Prototype --hi: disabled send disc.
-    faint = Color(0xff9d97a6); // Prototype --t3: disabled send glyph.
+    // Prototype --hi and --t3: disabled send disc and its glyph.
+    raised = Color(
+      0xff3a3542,
+    ),
+    faint = Color(0xff9d97a6);
 
 ThemeData auraTheme() => ThemeData(
   useMaterial3: true,
@@ -300,13 +303,15 @@ class _ComposerButton extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.glyph,
-    this.foregroundColor = textColor,
-  }) : backgroundColor = Colors.transparent;
+    this.size = 20,
+  }) : foregroundColor = textColor,
+       backgroundColor = Colors.transparent;
 
   const _ComposerButton.disc({
     required this.icon,
     required this.label,
     this.onPressed,
+    this.size = 20,
   }) : glyph = null,
        foregroundColor = ink,
        backgroundColor = textColor;
@@ -315,6 +320,7 @@ class _ComposerButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final Widget? glyph;
+  final double size;
   final Color foregroundColor, backgroundColor;
 
   @override
@@ -337,7 +343,7 @@ class _ComposerButton extends StatelessWidget {
       tapTargetSize: MaterialTapTargetSize.padded,
       shape: const CircleBorder(),
     ),
-    icon: glyph ?? Icon(icon, size: 20),
+    icon: glyph ?? Icon(icon, size: size),
   );
 }
 
@@ -699,6 +705,7 @@ class AuraComposer extends StatelessWidget {
     this.micActive = false,
     this.micBusy = false,
     this.onMic,
+    this.onMicCancel,
     this.allowQueue = false,
     this.showControls = true,
   });
@@ -717,23 +724,22 @@ class AuraComposer extends StatelessWidget {
   final List<ComposerChoice> models, permissions;
   final String? selectedModel, selectedPermission;
   final VoidCallback onSend, onStop, onAttach;
-  final VoidCallback? onMic;
+
+  /// While [micActive], ✓ calls [onMic] (transcript into the draft, no send)
+  /// and X calls [onMicCancel] (recording discarded).
+  final VoidCallback? onMic, onMicCancel;
   final ValueChanged<String>? onModelSelected, onPermissionSelected;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, focusNode]),
     builder: (context, _) {
-      // While dictating, send means "stop recording and send the transcript".
       final ready =
           online &&
-          (micActive ||
-              !preparing &&
-                  (controller.text.trim().isNotEmpty || hasAttachments));
+          !preparing &&
+          (controller.text.trim().isNotEmpty || hasAttachments);
       final send = _ComposerButton.disc(
         label: micBusy
             ? 'Trascrizione in corso'
-            : micActive
-            ? 'Invia dettatura'
             : preparing
             ? 'Preparazione immagini…'
             : busy
@@ -774,107 +780,220 @@ class AuraComposer extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ?attachments,
-              TextField(
-                key: const ValueKey('chat-composer'),
-                controller: controller,
-                focusNode: focusNode,
-                minLines: 1,
-                maxLines: 4,
-                maxLength: 25000,
-                textCapitalization: TextCapitalization.sentences,
-                keyboardType: TextInputType.multiline,
-                cursorColor: orchid,
-                style: const TextStyle(fontSize: 16, height: 1.4),
-                decoration: const InputDecoration(
-                  hintText: 'Chiedi ad AuraChat',
-                  counterText: '',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
-                ),
-                onTapOutside: (_) => focusNode.unfocus(),
-              ),
-              // Wrap the two groups only when stop + queued send cannot fit.
-              Wrap(
-                key: const ValueKey('composer-toolbar'),
-                alignment: WrapAlignment.spaceBetween,
-                runAlignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _ComposerButton(
-                        label: 'Allega',
-                        onPressed: onAttach,
-                        icon: Icons.add_rounded,
-                      ),
-                      if (showControls)
-                        ComposerDropdown(
-                          key: const ValueKey('composer-permissions'),
-                          icon: Icons.shield_outlined,
-                          label: permissionLabel,
-                          choices: permissions,
-                          selected: selectedPermission,
-                          enabled: !busy,
-                          onSelected: (value) =>
-                              onPermissionSelected?.call(value),
-                        ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showControls)
-                        ComposerDropdown(
-                          key: const ValueKey('composer-model'),
-                          icon: Icons.auto_awesome_rounded,
-                          label: 'Modello: $modelName',
-                          choices: models,
-                          selected: selectedModel,
-                          enabled: online && !busy,
-                          onSelected: (value) => onModelSelected?.call(value),
-                        ),
-                      if (showMic)
+              // Dictation replaces the text row and the toolbar, as in the
+              // prototype; the draft text is kept and the transcript added.
+              if (micActive)
+                ConstrainedBox(
+                  key: const ValueKey('composer-dictation'),
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    child: Row(
+                      children: [
+                        const Expanded(child: DictationWave()),
+                        const SizedBox(width: 12),
                         _ComposerButton(
-                          foregroundColor: micActive ? orchid : textColor,
-                          label: micBusy
-                              ? 'Trascrizione in corso'
-                              : micActive
-                              ? 'Ferma dettatura'
-                              : 'Dettatura',
-                          onPressed: micBusy ? null : onMic,
-                          icon: micActive
-                              ? Icons.stop_rounded
-                              : Icons.mic_none_rounded,
-                          glyph: micBusy
-                              ? const SizedBox.square(
-                                  dimension: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : null,
+                          label: 'Annulla la dettatura',
+                          onPressed: onMicCancel,
+                          icon: Icons.close_rounded,
+                          size: 22,
                         ),
-                      // Stop stays available while a draft is ready to queue.
-                      if (busy) ...[
-                        stop,
-                        if (allowQueue && ready) send,
-                      ] else
-                        send,
-                    ],
+                        const SizedBox(width: 12),
+                        _ComposerButton.disc(
+                          label: 'Usa il testo detto',
+                          onPressed: onMic,
+                          icon: Icons.check_rounded,
+                          size: 22,
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
+                )
+              else ...[
+                TextField(
+                  key: const ValueKey('chat-composer'),
+                  controller: controller,
+                  focusNode: focusNode,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 25000,
+                  textCapitalization: TextCapitalization.sentences,
+                  keyboardType: TextInputType.multiline,
+                  cursorColor: orchid,
+                  style: const TextStyle(fontSize: 16, height: 1.4),
+                  decoration: const InputDecoration(
+                    hintText: 'Chiedi ad AuraChat',
+                    counterText: '',
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
+                  ),
+                  onTapOutside: (_) => focusNode.unfocus(),
+                ),
+                // Wrap the two groups only when stop + queued send cannot fit.
+                Wrap(
+                  key: const ValueKey('composer-toolbar'),
+                  alignment: WrapAlignment.spaceBetween,
+                  runAlignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ComposerButton(
+                          label: 'Allega',
+                          onPressed: onAttach,
+                          icon: Icons.add_rounded,
+                        ),
+                        if (showControls)
+                          ComposerDropdown(
+                            key: const ValueKey('composer-permissions'),
+                            icon: Icons.shield_outlined,
+                            label: permissionLabel,
+                            choices: permissions,
+                            selected: selectedPermission,
+                            enabled: !busy,
+                            onSelected: (value) =>
+                                onPermissionSelected?.call(value),
+                          ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showControls)
+                          ComposerDropdown(
+                            key: const ValueKey('composer-model'),
+                            icon: Icons.auto_awesome_rounded,
+                            label: 'Modello: $modelName',
+                            choices: models,
+                            selected: selectedModel,
+                            enabled: online && !busy,
+                            onSelected: (value) => onModelSelected?.call(value),
+                          ),
+                        if (showMic)
+                          _ComposerButton(
+                            label: micBusy
+                                ? 'Trascrizione in corso'
+                                : 'Dettatura',
+                            onPressed: micBusy ? null : onMic,
+                            icon: Icons.mic_none_rounded,
+                            glyph: micBusy
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        // Stop stays available while a draft is ready to queue.
+                        if (busy) ...[
+                          stop,
+                          if (allowQueue && ready) send,
+                        ] else
+                          send,
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
       );
     },
   );
+}
+
+/// Orchid level bars of the dictation row: 36 bars rising to 26 px in turn,
+/// still when the system asks for reduced motion.
+class DictationWave extends StatefulWidget {
+  const DictationWave({super.key});
+
+  @override
+  State<DictationWave> createState() => _DictationWaveState();
+}
+
+class _DictationWaveState extends State<DictationWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _beat = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = MediaQuery.disableAnimationsOf(context);
+    if (_still) {
+      _beat.stop();
+    } else if (!_beat.isAnimating) {
+      _beat.repeat();
+    }
+  }
+
+  bool _still = false;
+
+  @override
+  void dispose() {
+    _beat.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    liveRegion: true,
+    label: 'Sto ascoltando',
+    child: SizedBox(
+      height: 32,
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _WavePainter(_still ? null : _beat),
+      ),
+    ),
+  );
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.beat) : super(repaint: beat);
+  final Animation<double>? beat;
+  static const bars = 36;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = ((size.width - (bars - 1) * 2) / bars).clamp(1.0, 4.0);
+    final step = (size.width - width) / (bars - 1);
+    final paint = Paint()..color = orchid;
+    for (var k = 0; k < bars; k++) {
+      final rest = 6.0 + (k * 7) % 20;
+      var height = rest;
+      if (beat case final beat?) {
+        // Same stagger as the prototype: bar k starts (k*70)%900 ms later.
+        final phase = (beat.value + 1 - ((k * 70) % 900) / 1000) % 1;
+        final rise = phase < .5 ? phase * 2 : 2 - phase * 2;
+        height += (26 - rest) * Curves.easeInOut.transform(rise);
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(k * step + width / 2, size.height / 2),
+            width: width,
+            height: height,
+          ),
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.beat != beat;
 }
 
 /// Two compact lines for the navigation bar: chat title above, project and PC

@@ -41,11 +41,13 @@ void main() {
     );
     final focus = FocusNode();
     final accessible = ValueNotifier(false);
+    final dictating = ValueNotifier(false);
     addTearDown(controller.dispose);
     addTearDown(focus.dispose);
     addTearDown(accessible.dispose);
+    addTearDown(dictating.dispose);
     final scaffold = GlobalKey<ScaffoldState>();
-    var sent = 0;
+    var sent = 0, cancelled = 0;
     String? selectedModel, selectedPermission;
     AttachmentPick? attachment;
 
@@ -189,37 +191,54 @@ void main() {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(12),
-                      child: AuraComposer(
-                        controller: controller,
-                        focusNode: focus,
-                        online: true,
-                        busy: false,
-                        onSend: () => sent++,
-                        onStop: () {},
-                        onAttach: () async {
-                          attachment = await showAttachmentSheet(
-                            context,
-                            imageRoom: 3,
-                          );
-                        },
-                        onMic: () {},
-                        models: const [
-                          ComposerChoice(value: 'a', label: 'Modello di prova'),
-                          ComposerChoice(value: 'b', label: 'Altro modello'),
-                        ],
-                        onModelSelected: (value) => selectedModel = value,
-                        permissions: const [
-                          ComposerChoice(
-                            value: 'ask',
-                            label: 'Richiedi approvazione',
-                          ),
-                          ComposerChoice(
-                            value: 'auto',
-                            label: 'Approva per me',
-                          ),
-                        ],
-                        onPermissionSelected: (value) =>
-                            selectedPermission = value,
+                      child: ValueListenableBuilder(
+                        valueListenable: dictating,
+                        builder: (context, recording, _) => AuraComposer(
+                          controller: controller,
+                          focusNode: focus,
+                          online: true,
+                          busy: false,
+                          onSend: () => sent++,
+                          onStop: () {},
+                          onAttach: () async {
+                            attachment = await showAttachmentSheet(
+                              context,
+                              imageRoom: 3,
+                            );
+                          },
+                          micActive: recording,
+                          // ✓ adds the transcript to the draft; X drops it.
+                          onMic: () {
+                            if (recording) {
+                              controller.text += ' Testo detto.';
+                            }
+                            dictating.value = !recording;
+                          },
+                          onMicCancel: () {
+                            cancelled++;
+                            dictating.value = false;
+                          },
+                          models: const [
+                            ComposerChoice(
+                              value: 'a',
+                              label: 'Modello di prova',
+                            ),
+                            ComposerChoice(value: 'b', label: 'Altro modello'),
+                          ],
+                          onModelSelected: (value) => selectedModel = value,
+                          permissions: const [
+                            ComposerChoice(
+                              value: 'ask',
+                              label: 'Richiedi approvazione',
+                            ),
+                            ComposerChoice(
+                              value: 'auto',
+                              label: 'Approva per me',
+                            ),
+                          ],
+                          onPermissionSelected: (value) =>
+                              selectedPermission = value,
+                        ),
                       ),
                     ),
                   ],
@@ -249,6 +268,22 @@ void main() {
     await tester.tap(find.byTooltip('Invia messaggio'));
     expect(sent, 1);
     await capture(tester, 'android-glass-controls');
+    final draft = controller.text;
+    await tester.tap(find.byTooltip('Dettatura'));
+    // The wave never settles while recording: pump a fixed time instead.
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byKey(const ValueKey('composer-dictation')), findsOneWidget);
+    await capture(tester, 'android-glass-dictation');
+    await tester.tap(find.byTooltip('Annulla la dettatura'));
+    await tester.pumpAndSettle();
+    expect((cancelled, sent, controller.text), (1, 1, draft));
+    await tester.tap(find.byTooltip('Dettatura'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byTooltip('Usa il testo detto'));
+    await tester.pumpAndSettle();
+    expect((cancelled, sent), (1, 1));
+    expect(controller.text, '$draft Testo detto.');
+    expect(find.byKey(const ValueKey('composer-dictation')), findsNothing);
     await tester.tap(find.byTooltip('Allega'));
     await tester.pumpAndSettle();
     await capture(tester, 'android-glass-attachments');

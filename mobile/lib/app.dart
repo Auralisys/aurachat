@@ -1022,11 +1022,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   Future<void> send() async {
     if (pendingEditIndex != null && busy) return;
-    // Same as desktop: sending while dictating stops, transcribes, then sends.
-    if (micActive) {
-      await finishDictation(true);
-      return;
-    }
+    // Sending never ends a dictation: ✓ puts the transcript in the draft.
+    if (micActive) return;
     final text = composer.text.trim();
     if ((text.isEmpty && attachments.isEmpty) || !online) {
       return;
@@ -1984,7 +1981,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Future<void> toggleMic() async {
     if (micTranscribing) return;
     if (micActive) {
-      await finishDictation(false);
+      await finishDictation();
       return;
     }
     if (!online) return;
@@ -2034,7 +2031,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       micTimer?.cancel();
       // The desktop model accepts up to two minutes; keep the upload small.
       micTimer = Timer(const Duration(seconds: 60), () {
-        if (micActive) unawaited(finishDictation(false));
+        if (micActive) unawaited(finishDictation());
       });
       if (mounted) setState(() => micActive = true);
     } catch (_) {
@@ -2044,7 +2041,17 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> finishDictation(bool sendAfter) async {
+  /// X while dictating: the recording is discarded, never uploaded or sent.
+  void cancelDictation() {
+    if (!micActive || micTranscribing) return;
+    micTimer?.cancel();
+    micPath = null;
+    unawaited(recorder.cancel().catchError(fail));
+    setState(() => micActive = false);
+  }
+
+  /// ✓ while dictating: the transcript joins the draft without sending.
+  Future<void> finishDictation() async {
     if (!micActive || micTranscribing) return;
     final version = loadVersion;
     final target = deviceId;
@@ -2081,7 +2088,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         selection: TextSelection.collapsed(offset: merged.length),
       );
       composerFocus.requestFocus();
-      if (sendAfter) await send();
     } catch (failure) {
       if (mounted && version == loadVersion) {
         setState(() => error = dictationError(failure));
@@ -2994,6 +3000,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             onMic: online && !micTranscribing
                                 ? toggleMic
                                 : null,
+                            onMicCancel: cancelDictation,
                           ),
                         ),
                       ],

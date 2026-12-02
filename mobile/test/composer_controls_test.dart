@@ -243,14 +243,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dictation turns the mic into stop and enables send', (
+  testWidgets('dictation row: X discards, check fills the draft, never sends', (
     tester,
   ) async {
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: 'Bozza');
     final focus = FocusNode();
     addTearDown(controller.dispose);
     addTearDown(focus.dispose);
-    var sent = 0, mic = 0;
+    var sent = 0, mic = 0, cancel = 0;
     Future<void> render({required bool active, required bool busy}) =>
         tester.pumpWidget(
           host(
@@ -265,24 +265,50 @@ void main() {
               micActive: active,
               micBusy: busy,
               onMic: () => mic++,
+              onMicCancel: () => cancel++,
             ),
           ),
         );
     await render(active: true, busy: false);
-    expect(find.byTooltip('Ferma dettatura'), findsOneWidget);
-    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
-    // Send is usable with an empty composer because it ends the dictation.
-    await tester.tap(find.byTooltip('Invia dettatura'));
-    expect(sent, 1);
+    // The row replaces text and toolbar: no send, no other tools.
+    expect(find.byKey(const ValueKey('composer-dictation')), findsOneWidget);
+    expect(find.bySemanticsLabel('Sto ascoltando'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byTooltip('Invia messaggio'), findsNothing);
+    expect(find.byTooltip('Allega'), findsNothing);
+    final discard = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.close_rounded),
+    );
+    expect(discard.style!.backgroundColor!.resolve({}), Colors.transparent);
+    expect(discard.style!.foregroundColor!.resolve({}), textColor);
+    final confirm = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.check_rounded),
+    );
+    expect(confirm.style!.backgroundColor!.resolve({}), textColor);
+    expect(confirm.style!.foregroundColor!.resolve({}), ink);
+    expect(tester.getSize(find.byTooltip('Usa il testo detto')).width, 40);
+    expect(
+      tester.getSize(find.widgetWithIcon(IconButton, Icons.check_rounded)),
+      const Size(48, 48),
+    );
+
+    await tester.tap(find.byTooltip('Annulla la dettatura'));
+    expect((cancel, mic, sent), (1, 0, 0));
+    await tester.tap(find.byTooltip('Usa il testo detto'));
+    expect((cancel, mic, sent), (1, 1, 0));
+    expect(controller.text, 'Bozza');
+
     await render(active: false, busy: false);
+    expect(find.byType(TextField), findsOneWidget);
     await tester.tap(find.byTooltip('Dettatura'));
-    expect(mic, 1);
+    expect(mic, 2);
     await render(active: false, busy: true);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     final send = tester.widget<IconButton>(
       find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
     );
     expect(send.onPressed, isNull);
+    expect(sent, 0);
     expect(tester.takeException(), isNull);
   });
 

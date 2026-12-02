@@ -55,7 +55,12 @@ permessi, modello e dettatura sono icone semplici chiare (#F5F0FF), senza
 dischi o bordi. Invio, stop e conferma della dettatura sono l'unico disco
 bianco (#F5F0FF, glifo #1B191F), come nel prototipo approvato; l'invio
 disabilitato usa #3A3542 con glifo #9D97A6. L'occhio della password resta
-un'icona semplice chiara. Il login usa gia il logo ufficiale
+un'icona semplice chiara. Durante la dettatura, come nella scena `dict` del
+prototipo, testo e barra strumenti lasciano il posto a un'onda di 36 barre
+orchidea (ferma con animazioni ridotte), a X semplice («Annulla la dettatura»:
+registrazione scartata, nessun upload) e al disco ✓ («Usa il testo detto»:
+trascrizione aggiunta alla bozza, senza invio). L'invio non chiude piu una
+dettatura in corso. Il login usa gia il logo ufficiale
 (`mobile/assets/logo.svg`, identico a `desktop/ui/assets/logo-auralisys.svg`).
 `GlassSurface` e `RoundButton` danno vetro satinato ai controlli flottanti di
 navigazione e a Nuova chat, con sfondo sfocato, tinta neutra e bordo discreto.
