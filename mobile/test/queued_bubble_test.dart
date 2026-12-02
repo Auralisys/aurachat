@@ -123,6 +123,20 @@ void main() {
     },
   );
 
+  test('a draft with mentions is never guidance: send now moves it first', () {
+    final lane = ConversationQueue('d', 'c', null);
+    final plain = QueuedDraft('1', 'ciao');
+    final mention = QueuedDraft('2', '@Marco ciao', const [], const ['marco']);
+    lane.drafts.addAll([plain, mention]);
+    lane.observeLive({'status': 'running', 'turn_id': 't1'});
+    expect(lane.begin(mention, asGuide: true), isFalse);
+    expect(lane.operation, isNull);
+    expect(lane.promote(mention), isTrue);
+    expect(lane.drafts, [mention, plain]);
+    expect(lane.begin(plain, asGuide: true), isTrue);
+    expect(lane.promote(mention), isFalse);
+  });
+
   test('pending guides stay until read, withdrawn or the turn ends', () {
     final guides = PendingGuides();
     Map<String, dynamic> live(

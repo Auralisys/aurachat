@@ -1435,6 +1435,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       return;
     }
     if (liveTurnRunning(liveTurns[lane.conversation])) {
+      if (!draft.canGuide) {
+        setState(() => lane.promote(draft));
+        return;
+      }
       await dispatchQueued(lane, draft, guide: true);
       return;
     }
