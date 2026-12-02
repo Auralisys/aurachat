@@ -2,6 +2,7 @@
    measures (super-agent-anteprima.html). Shared primitives live under `.grill-ui` so they never leak into the
    rest of the app, whose `.btn`/`.icon-button` keep their own look. */
 .grill-ui { --g-ease:cubic-bezier(.16,1,.3,1); }
+.grill-ui [hidden] { display:none !important; }
 .grill-ui :focus-visible { outline:2px solid var(--c-glow); outline-offset:2px; }
 .grill-ui .gi { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
 .grill-ui .grow { flex:1; min-width:0; }
@@ -73,7 +74,10 @@
 .grill .steps .skip { color:var(--c-quiet); text-decoration:line-through; text-decoration-color:rgba(153,153,153,.6); }
 .grill .steps .skip::before { background:repeating-linear-gradient(90deg,var(--c-soft-border) 0 4px,transparent 4px 7px); }
 .grill .question-content { display:flex; flex-direction:column; gap:14px; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin:-4px; padding:4px; scrollbar-width:thin; scrollbar-color:rgba(187,147,251,.28) transparent; }
-.grill .q { font-size:15.5px; font-weight:600; line-height:1.45; overflow-wrap:anywhere; }
+.grill fieldset { display:flex; flex-direction:column; gap:14px; min-width:0; margin:0; padding:0; border:0; }
+.grill fieldset:disabled .opt { cursor:default; }
+/* A floated legend stops being the fieldset's rendered legend and becomes an ordinary flex item. */
+.grill .q { float:left; width:100%; padding:0; font-size:15.5px; font-weight:600; line-height:1.45; overflow-wrap:anywhere; }
 .grill .q:focus { outline:0; }
 .grill .q small { display:block; font-size:12px; font-weight:400; line-height:1.6; color:var(--c-quiet); margin-bottom:2px; font-variant-numeric:tabular-nums; }
 .grill .hint { margin-top:-8px; font-size:12.5px; color:var(--c-quiet); }
@@ -85,7 +89,7 @@
 .grill .opt.is-on { background:rgba(139,63,224,.16); }
 .grill .opt:has(input:focus-visible) { outline:2px solid var(--c-glow); outline-offset:2px; }
 .grill .opt:has(input:disabled) { cursor:default; }
-.grill .opt input { position:absolute; width:1px; height:1px; margin:0; opacity:0; pointer-events:none; }
+.grill .opt input { position:absolute; inset:0; z-index:1; width:100%; height:100%; margin:0; opacity:0; cursor:inherit; }
 .grill .opt .grow { flex:1; min-width:0; }
 .grill .opt .radio { width:16px; height:16px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 1.6px var(--c-soft-border); }
 .grill .opt.is-on .radio { box-shadow:inset 0 0 0 1.6px var(--c-glow), inset 0 0 0 4.5px var(--c-raised), inset 0 0 0 9px var(--c-glow); }
@@ -102,6 +106,7 @@
 .grill .why.is-open .why__text { display:block; -webkit-line-clamp:unset; }
 .grill .why__more { display:inline; height:auto; padding:0; border-radius:4px; color:var(--c-glow); font-size:13px; white-space:nowrap; background:transparent; }
 .grill .why__more:hover { background:transparent; text-decoration:underline; }
+.grill .why__more[hidden] { display:none; }
 .grill .free { display:flex; align-items:center; gap:4px; min-height:38px; padding:0 12px; border-radius:10px; box-shadow:inset 0 0 0 1px var(--c-soft-border); font-size:13.5px; transition:box-shadow 140ms ease-out; }
 .grill .free:focus-within { box-shadow:inset 0 0 0 1px var(--c-glow); }
 .grill .free textarea { flex:1; min-width:0; min-height:22px; max-height:120px; field-sizing:content; resize:none; margin:0; padding:8px 0; border:0; outline:0; background:transparent; color:var(--c-text); font:inherit; line-height:1.6; }
