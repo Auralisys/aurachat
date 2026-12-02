@@ -22,6 +22,8 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
     await page.click('#sa-all');
     const pageError = page.locator('#sa-body .sa-empty.is-error');
     await pageError.waitFor();
+    assert.equal(await pageError.locator('b').textContent(), locales['agents.error.load']);
+    assert.equal(await page.locator('#sa-bar .sa-num').count(), 0, 'no counts before the list has loaded');
     await page.click('[data-sa-key="page-retry"]');
     await page.locator('#sa-body .sa-member').first().waitFor();
     assert.equal(await page.locator('#sa-body .sa-member').count(), 6);

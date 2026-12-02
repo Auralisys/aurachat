@@ -596,7 +596,7 @@
       for (const key of ['all', 'active', 'waiting', 'paused']) {
         const on = S.filter === key;
         filters.append(h('button', {type:'button', role:'tab', class:`sa-chip${on ? ' is-on' : ''}`, 'aria-selected':String(on), tabindex:on ? '0' : '-1',
-          dataset:{saKey:`filter-${key}`, filter:key}, onclick:() => setFilter(key)}, tx(`agents.filter.${key}`), h('span', {class:'sa-num', text:String(c[key])})));
+          dataset:{saKey:`filter-${key}`, filter:key}, onclick:() => setFilter(key)}, tx(`agents.filter.${key}`), S.loaded ? h('span', {class:'sa-num', text:String(c[key])}) : null));
       }
       kids.push(filters);
     }
@@ -621,7 +621,7 @@
 
   function stateBox() {
     if (!S.loaded && S.error) {
-      return h('div', {class:'sa-empty is-error', role:'alert'}, h('span', {text:S.error}),
+      return h('div', {class:'sa-empty is-error', role:'alert'}, h('b', {text:tx('agents.error.load')}), h('span', {text:S.error}),
         h('button', {type:'button', class:'sa-btn secondary sm', dataset:{saKey:'page-retry'}, text:tx('agents.retry'), onclick:() => {S.error = '';renderAll();load();}}));
     }
     if (!S.loaded) return h('div', {class:'sa-loading', 'aria-busy':'true', 'aria-label':tx('agents.loading')}, h('i'), h('i'), h('i'), h('i'));
