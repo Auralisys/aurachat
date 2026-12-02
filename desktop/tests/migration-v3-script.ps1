@@ -52,8 +52,9 @@ param([string[]]`$TestArguments = @())
 `$seen = [ordered]@{ arguments = `$TestArguments }
 foreach (`$name in $list) { `$seen[`$name] = [Environment]::GetEnvironmentVariable(`$name) }
 `$seen | ConvertTo-Json | Set-Content (Join-Path `$PSScriptRoot 'seen.json')
-if (Test-Path (Join-Path `$PSScriptRoot 'fail')) { throw 'Native tests failed' }
-Write-Output 'AURACHAT-MIGRATION RESULT {"fake":true}'
+`$test = 'test migration_v3::rehearsal::operation ... '
+if (Test-Path (Join-Path `$PSScriptRoot 'fail')) { Write-Output (`$test + 'AURACHAT-MIGRATION ERROR fake_error_code'); throw 'Native tests failed' }
+Write-Output ('running 1 test'); Write-Output (`$test + 'AURACHAT-MIGRATION RESULT {"fake":true}')
 "@
     Set-Content -Path (Join-Path $bin 'firebase.cmd') -Encoding ASCII -Value @(
         '@echo off', 'set AURACHAT_MIGRATION_ > "%~dp0firebase-seen.txt" 2>nul', 'set FIRESTORE_EMULATOR_HOST >> "%~dp0firebase-seen.txt" 2>nul', 'exit /b 0')
@@ -88,6 +89,8 @@ try {
     $run = Invoke-Script @{ Mode = 'preflight' } $leftovers
     Check ($run.Exit -eq 0 -and $null -ne $run.Seen) 'preflight without flags runs the engine and exits 0'
     Check ($run.Seen.AURACHAT_MIGRATION_OP -eq 'preflight') 'the operation is the one asked for, not the leftover one'
+    # The real test binary writes the line right after "test <name> ... " (libtest, --nocapture), not at line start.
+    Check ($run.Output -match '"fake":\s*true') 'the result of the engine is printed even though libtest puts it after the test name'
     foreach ($name in $consents | Where-Object { $_ -ne 'AURACHAT_MIGRATION_OP' }) {
         Check ($null -eq $run.Seen.$name) "leftover $name does not reach the engine"
     }
@@ -129,6 +132,7 @@ try {
     Set-Content (Join-Path (Split-Path $runner) 'fail') 'x'
     $run = Invoke-Script @{ Mode = 'preflight'; AllowReal = $true } $leftovers
     Check ($run.Exit -eq 1 -and $run.Output -match 'FAILED') 'a failing engine run exits 1'
+    Check ($run.Output -match 'AURACHAT-MIGRATION ERROR fake_error_code') 'a failing engine run prints its error code'
     Check (Same-Environment $run.After $leftovers) 'a failing run restores the environment too'
 } finally {
     $env:PATH = $originalPath

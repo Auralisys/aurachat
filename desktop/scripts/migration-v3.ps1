@@ -123,8 +123,9 @@ try {
             if ($ConfigDir) { $env:AURACHAT_MIGRATION_CONFIG_DIR = $ConfigDir }
             $ok = Invoke-Native @("${tests}rehearsal::operation", '--ignored', '--exact', '--nocapture', '--test-threads=1') {
                 param($line)
-                if ($line -match '^AURACHAT-MIGRATION RESULT (.*)$') { $Matches[1] | ConvertFrom-Json | ConvertTo-Json -Depth 30 | Write-Host }
-                elseif ($line -match '^AURACHAT-MIGRATION ERROR ') { Write-Host $line }
+                # libtest writes the line right after "test <name> ... " with --nocapture, so it is not at line start.
+                if ($line -match 'AURACHAT-MIGRATION RESULT (.*)$') { $Matches[1] | ConvertFrom-Json | ConvertTo-Json -Depth 30 | Write-Host }
+                elseif ($line -match '(AURACHAT-MIGRATION ERROR .*)$') { Write-Host $Matches[1] }
             }
             exit ([int](-not $ok))
         }
