@@ -501,12 +501,15 @@ function grillCtxPane(pane, agent, inputs) {
     queueSection.append(rows);
   }
   pane.append(queueSection);
-  const mode = ['ask', 'auto', 'full'].includes(data.permission_mode) ? data.permission_mode : 'ask';
-  const permissions = grillSection(t('panel.ctx.permissions'));
-  const box = grillPanelEl('div', 'box'), strong = grillPanelEl('strong');
-  strong.append(grillIcon('shield', 'gi s-open'), t(`permissions.${mode}`));
-  box.append(strong, grillPanelEl('span', '', t(`panel.ctx.perm_${mode}`)));
-  permissions.append(box);pane.append(permissions);
+  if (own) {
+    // As in the prototype, only the agent's own chat shows its permission mode; other chats show «Adesso» instead.
+    const mode = ['ask', 'auto', 'full'].includes(data.permission_mode) ? data.permission_mode : 'ask';
+    const permissions = grillSection(t('panel.ctx.permissions'));
+    const box = grillPanelEl('div', 'box'), strong = grillPanelEl('strong');
+    strong.append(grillIcon('shield', 'gi s-open'), t(`permissions.${mode}`));
+    box.append(strong, grillPanelEl('span', '', t(`panel.ctx.perm_${mode}`)));
+    permissions.append(box);pane.append(permissions);
+  }
   pane.append(grillPanelEl('p', 'pane-note', planText('panel.ctx.note', {name:agent.name})));
 }
 

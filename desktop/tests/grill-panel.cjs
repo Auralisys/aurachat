@@ -81,6 +81,8 @@ const assert = require('node:assert/strict');
     // Agent tabs belong to the agent: they stay through a normal chat and never duplicate.
     await open('c1');
     assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
+    await ctx.locator('h4', {hasText:'Adesso'}).waitFor();
+    assert.deepEqual(await ctx.locator('h4').allTextContents(), ['Adesso', 'Chat che segue4', 'Attività in coda2'], 'in another chat «Adesso» replaces the permissions, as in screen-07');
     await open('chat-rodrigo');
     assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
 
