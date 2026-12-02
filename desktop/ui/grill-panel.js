@@ -135,12 +135,15 @@ async function grillPanelOpenChat(id, kind = 'direct') {
   try {conversationId = await invoke('agent_open_chat', {id, kind});}
   catch (error) {grillPanelFail(error);return;}
   if (!conversationId) return;
-  if (!findConversation(conversationId)) {
+  grillPanel.visited.add(conversationId);
+  const known = !!findConversation(conversationId), load = window.saAgents?.ui?.openConversationById;
+  if (!known && !load) {
     window.dispatchEvent(new CustomEvent('aurachat:agent-chat', {detail:{id, kind, conversation_id:conversationId}}));
     return;
   }
-  grillPanel.visited.add(conversationId);
-  await openConversation(conversationId);
+  // A chat created just now is not in the sidebar data yet: agents.js reloads it before opening.
+  try {await (known ? openConversation(conversationId) : load(conversationId));}
+  catch (error) {grillPanelFail(error);return;}
   const tab = grillPanelEnsureTab(`ctx:${id}`);
   if (kind === 'training') grillPanelEnsureTab(`dec:${id}`);
   selectPanelTab(kind === 'training' ? grillPanelEnsureTab(`dec:${id}`) : tab);

@@ -1,0 +1,133 @@
+// Super agents cards in the chat flow: dossier (pm_continue), report (opens the agent), agent_thread (opens
+// agent_messages), team_package (apply / reject / partial with per-change errors / retry) and mandate (revoke).
+// Snapshots are the last known state: live data comes from the backend and names repaint on agents-changed.
+const assert = require('node:assert/strict');
+const {openAgentsApp} = require('./fixtures/agents-app.cjs');
+
+const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.filter(([n]) => n === name).map(([, args]) => args), cmd);
+const at = (h, m) => Date.UTC(2026, 11, 1, h, m);
+const card = (id, body) => ({kind:'card', id, at:at(11, 52), card:body});
+const dossier = (id, session_id) => card(id, {type:'dossier', session_id, source:'codex', title:'Spalletta e ganci', status:'bloccata_limite',
+  quota:{source:'codex', window:'7d', used_percent:99, resets_at:Date.UTC(2026, 11, 2, 17, 47)}, text:'Spalletta e ganci è ferma'});
+
+const messages = {
+  'chat-rodrigo':[{role:'assistant', created_at:at(11, 48), content:'Ho preparato il passaggio:',
+    activity:[dossier('d-here', 'codex:spalletta'), dossier('d-wait', 'codex:spalletta'), dossier('d-claude', 'codex:spalletta'), dossier('d-gone', 'codex:gone')]}],
+  'chat-olga':[{role:'assistant', created_at:at(11, 52), content:'', activity:[
+    card('rep-1', {type:'report', agent_id:'rodrigo', to_agent:'olga', period:'day', title:'Resoconto per Olga', text:'3 righe',
+      rows:[{agent_id:'greta', done:'ha rivisto la PR #214.'}, {agent_id:'bruno', doing:'ha 2 test in coda.'}, {agent_id:'lia', blocked:'chiede una decisione sulla palette.'}]}),
+    card('th-1', {type:'agent_thread', from:'greta', to:'bruno', count:3, last_at:at(11, 31), title:'Greta ↔ Bruno', text:'3 messaggi'}),
+    card('pk-1', {type:'team_package', package_id:'pkg-1', state:'proposed', changes:[{op:'create', name:'Nadia', role:'Copy', reports_to:'rodrigo'}, {op:'update', agent_id:'bruno', reports_to:'greta'}], errors:[]}),
+    card('pk-2', {type:'team_package', package_id:'pkg-partial', state:'proposed', changes:[{op:'update', agent_id:'lia', reports_to:'olga'}, {op:'update', agent_id:'ettore', reports_to:'bruno'}], errors:[]}),
+    card('md-1', {type:'mandate', mandate_id:'md-1', grantee:'rodrigo', scope:{actions:['create', 'train'], roles:['Test']}, limits:{max_agents:2}, state:'active'}),
+  ]}],
+};
+
+(async () => {
+  const {browser, page, errors, locales} = await openAgentsApp({messages});
+  const cardBy = (type, n = 0) => page.locator(`#messages .sa-card[data-sa-card="${type}"]`).nth(n);
+
+  await page.evaluate(() => window.saAgents.ui.openAgentChat('olga', 'direct'));
+  await cardBy('mandate').waitFor();
+
+  // Report: one row per agent, the name opens the agent later on.
+  const report = cardBy('report');
+  assert.equal(await report.locator('.sa-pc-title').textContent(), 'Resoconto per Olga');
+  assert.deepEqual(await report.locator('.sa-rep li').evaluateAll(rows => rows.map(li => li.lastElementChild.textContent)),
+    ['Greta ha rivisto la PR #214.', 'Bruno ha 2 test in coda.', 'Lia chiede una decisione sulla palette.']);
+  assert.equal(await report.locator('.sa-pc-foot').textContent(), 'Riassume 3 resoconti · nessuna notifica per te');
+
+  // Thread: collapsed row, opens agent_messages between the two agents.
+  const thread = cardBy('agent_thread');
+  const toggle = thread.locator('[data-sa-key="thread"]');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.match(await toggle.textContent(), /Greta ↔ Bruno · 3 messaggi/);
+  assert.equal(await thread.locator('.sa-tmsg').count(), 0);
+  await toggle.click();
+  await thread.locator('.sa-tmsg').nth(2).waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await calls(page, 'agent_messages').then(list => list.filter(args => args.id === 'greta' && args.with === 'bruno')), [{id:'greta', with:'bruno', limit:50}]);
+  assert.deepEqual(await thread.locator('.sa-tmsg').first().locator('p').evaluate(p => [p.querySelector('b').textContent, p.lastChild.textContent]),
+    ['Greta', 'La PR #214 tocca il login: puoi rifare i test end-to-end?']);
+  assert.equal(await thread.locator('.sa-pc-foot').textContent(), locales['agents.card.thread.colleagues']);
+  await thread.locator('[data-sa-key="thread"]').click();
+  assert.equal(await thread.locator('.sa-tmsg').count(), 0);
+
+  // Packages: reject one; the other applies in part, shows the per-change error, then the retry applies it.
+  const pk1 = cardBy('team_package', 0);
+  assert.deepEqual(await pk1.locator('.sa-changes li').allTextContents(), ['Crea Nadia · Copy · Riporta a Rodrigo', 'Bruno riporta a Greta']);
+  assert.equal(await pk1.locator('.sa-pill').textContent(), 'Proposta');
+  await pk1.locator('[data-sa-key="agent_package_reject"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[0].querySelector('.sa-pill').textContent === 'Rifiutata');
+  assert.equal(await pk1.locator('button').count(), 0);
+  const pk2 = cardBy('team_package', 1);
+  await pk2.locator('[data-sa-key="agent_package_apply"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[1].querySelector('.sa-pill').textContent === 'Applicata in parte');
+  assert.equal(await pk2.locator('.sa-changes li').nth(1).locator('.sa-change-err').textContent(), locales['errors.agent_depth']);
+  assert.equal(await pk2.locator('.sa-changes li').nth(0).locator('.sa-sdot.ok').count(), 1);
+  assert.equal(await pk2.locator('.sa-changes li').nth(1).locator('.sa-sdot.err').count(), 1);
+  assert.equal(await pk2.locator('[data-sa-key="agent_package_apply"]').textContent(), locales['agents.card.package.retry']);
+  await pk2.locator('[data-sa-key="agent_package_apply"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[1].querySelector('.sa-pill').textContent === 'Applicata');
+  assert.equal(await pk2.locator('.sa-change-err').count(), 0);
+  assert.deepEqual([...await calls(page, 'agent_package_reject'), ...await calls(page, 'agent_package_apply')],
+    [{package_id:'pkg-1'}, {package_id:'pkg-partial'}, {package_id:'pkg-partial'}]);
+
+  // Mandate: live state from agent_get(grantee).mandates, then revoke.
+  const mandate = cardBy('mandate');
+  await page.waitForFunction(() => /8 dicembre/.test(document.querySelector('#messages .sa-card[data-sa-card="mandate"] .sa-facts').textContent));
+  assert.equal(await mandate.locator('.sa-pc-title').textContent(), locales['agents.card.mandate.title'].replace('{name}', 'Rodrigo'));
+  assert.equal(await mandate.locator('.sa-pill').textContent(), 'Attivo');
+  assert.match(await mandate.locator('.sa-facts').textContent(), /Ruolo Test|Test/);
+  await mandate.locator('[data-sa-key="mandate-revoke"]').click();
+  await page.waitForFunction(() => document.querySelector('#messages .sa-card[data-sa-card="mandate"] .sa-pill').textContent === 'Revocato');
+  assert.equal(await mandate.locator('[data-sa-key="mandate-revoke"]').count(), 0);
+  assert.deepEqual(await calls(page, 'agent_mandate_revoke'), [{id:'md-1'}]);
+
+  // Snapshots repaint with live names when agents change.
+  await page.evaluate(() => {
+    window.__agentsFixture.agents.find(agent => agent.id === 'greta').name = 'Greta B';
+    window.__emit('agents-changed', {ids:['greta']});
+  });
+  await page.waitForFunction(() => document.querySelector('#messages [data-sa-key="rep-greta"]')?.textContent === 'Greta B');
+  assert.match(await toggle.textContent(), /Greta B ↔ Bruno/);
+  await report.locator('[data-sa-key="rep-greta"]').click();
+  await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Greta B');
+
+  // Dossier: live session from ext_sessions, then each choice goes through pm_continue.
+  await page.evaluate(() => window.saAgents.ui.openAgentChat('rodrigo', 'direct'));
+  await cardBy('dossier', 3).waitFor();
+  const here = cardBy('dossier', 0), wait = cardBy('dossier', 1), claude = cardBy('dossier', 2), gone = cardBy('dossier', 3);
+  await page.waitForFunction(() => /Trascrizione/.test(document.querySelector('#messages .sa-card[data-sa-card="dossier"] .sa-facts')?.textContent || ''));
+  assert.equal(await here.locator('.sa-tool-tag').textContent(), 'Codex');
+  assert.equal(await here.locator('.sa-pill').textContent(), 'Ferma · limite d’uso');
+  assert.match(await here.locator('.sa-pc-sub').textContent(), /^Cartella Bambu studio · ultimo tentativo il /);
+  assert.deepEqual(await here.locator('.sa-facts dt').allTextContents(), ['Limite settimanale', 'Il tuo ultimo messaggio', 'Contesto']);
+  assert.match(await here.locator('.sa-facts dd').first().textContent(), /^99% · si azzera mer 2 dic alle 17:47$/);
+  assert.equal(await here.locator('.sa-facts dd').nth(1).textContent(), '«continua», senza risposta');
+  assert.equal(await here.locator('.sa-facts dd').nth(2).textContent(), 'Trascrizione di 4,1 MB');
+  assert.equal(await wait.locator('[data-sa-key="pm-wait"]').textContent(), 'Riprendi su Codex mercoledì alle 17:47');
+  assert.equal(await gone.locator('.sa-facts dt').count(), 1, 'an unknown session keeps the snapshot');
+
+  await here.locator('[data-sa-key="pm-aurachat"]').click();
+  await here.locator('.sa-decided').waitFor();
+  assert.equal(await here.locator('.sa-decided').textContent(), locales['agents.card.dossier.done_here']);
+  assert.equal(await here.locator('[data-sa-key="pm-open"]').count(), 0, 'already in the continuing chat');
+  await wait.locator('[data-sa-key="pm-wait"]').click();
+  await wait.locator('.sa-decided').waitFor();
+  assert.equal(await wait.locator('.sa-decided').textContent(), 'Riprende su Codex mercoledì alle 17:47');
+  await claude.locator('[data-sa-key="pm-claude"]').click();
+  await claude.locator('.sa-decided').waitFor();
+  assert.equal(await claude.locator('.sa-decided').textContent(), locales['agents.card.dossier.done_claude']);
+  await gone.locator('[data-sa-key="pm-aurachat"]').click();
+  await gone.locator('.sa-field-err').waitFor();
+  assert.match(await gone.locator('.sa-field-err').textContent(), /session_not_found/);
+  assert.equal(await gone.locator('[data-sa-key="pm-aurachat"]').isEnabled(), true, 'the choice stays available after an error');
+  assert.deepEqual(await calls(page, 'pm_continue'), [
+    {id:'codex:spalletta', target:'aurachat'}, {id:'codex:spalletta', target:'wait'}, {id:'codex:spalletta', target:'claude'}, {id:'codex:gone', target:'aurachat'}]);
+  assert.ok((await calls(page, 'ext_sessions')).every(args => args.query === 'Spalletta e ganci' && args.source === 'codex' && args.limit === 20));
+
+  assert.deepEqual(errors, []);
+  await browser.close();
+  console.log('PASS: Super agents cards render live dossier, report, thread, package and mandate cards and run their backend actions.');
+})().catch(error => {console.error(error);process.exit(1);});

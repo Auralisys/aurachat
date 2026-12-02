@@ -160,7 +160,10 @@
   const handlers = {
     agent_get:async args => {
       const detail = await base('agent_get', args);
-      return {...detail, follows:clone(follows[args.id] || detail.follows), tasks:[...detail.tasks, ...clone(queue[args.id] || [])], permission_mode:modes[args.id] || detail.permission_mode};
+      // alignPrototype() may already list the same queued tasks: keep one row per id, with the note the prototype shows.
+      const own = new Map(detail.tasks.map(task => [task.id, task]));
+      const queued = clone(queue[args.id] || []).map(task => own.has(task.id) ? {...own.get(task.id), note:own.get(task.id).note ?? task.note} : task);
+      return {...detail, follows:clone(follows[args.id] || detail.follows), tasks:[...detail.tasks.filter(task => !queued.some(item => item.id === task.id)), ...queued], permission_mode:modes[args.id] || detail.permission_mode};
     },
     grill_nodes:({agent_id, chat_id}) => {
       const list = window.__grillNodes || nodes;
@@ -208,5 +211,99 @@
     if (!Object.hasOwn(handlers, cmd)) return base(cmd, args);
     if (cmd !== 'agent_get') fixture.calls.push([cmd, clone(args)]); // agent_get logs itself through the base handler
     return Promise.resolve().then(() => handlers[cmd](args));
+  };
+})();
+
+// v3:ui-a (append-only): extra commands for the Super agents UI (cards, permissions, routes, messages) and
+// `alignPrototype()`, which makes the demo data match the approved prototype frames for screenshot comparison.
+(() => {
+  const fx = window.__agentsFixture;
+  if (!fx || fx.alignPrototype) return;
+  const {now, agents, tasks, calls} = fx;
+  const minute = 60_000;
+  const clone = value => structuredClone(value);
+  const find = id => {const found = agents.find(a => a.id === id);if (!found) throw 'agent_not_found';return found;};
+  const changed = ids => window.__emit?.('agents-changed', {ids});
+  const original = fx.handle.bind(fx);
+  // Delegating handlers must not log the inner call twice.
+  const quiet = (cmd, args) => {const mark = calls.length;const result = original(cmd, args);calls.splice(mark);return result;};
+  const at = (h, m, dayOffset = 0) => Date.UTC(2026, 11, 1 + dayOffset, h, m);
+  const msg = (id, from, to, kind, body, created, task_id = null) => ({id, from_agent:from, to_agent:to, kind, body, task_id, hop:0, chain:[from].filter(Boolean), created_at:created, read_at:null});
+  const messages = [
+    msg('m-olga-report', 'olga', null, 'report', 'Riepilogo di ieri: 3 attività chiuse, 1 decisione per te.', at(18, 0, -1)),
+    msg('m-greta-report', 'greta', 'rodrigo', 'report', 'Ho rivisto la PR #214: 2 commenti, nessun blocco.', at(11, 40)),
+    msg('m-rodrigo-report', 'rodrigo', 'olga', 'report', 'Resoconto della squadra: Greta, Bruno e Lia.', at(11, 52)),
+    msg('m-gb-1', 'greta', 'bruno', 'message', 'La PR #214 tocca il login: puoi rifare i test end-to-end?', at(11, 29)),
+    msg('m-gb-2', 'bruno', 'greta', 'message', 'Li metto in coda dopo quelli di Rodrigo.', at(11, 30)),
+    msg('m-gb-3', 'greta', 'bruno', 'message', 'Perfetto, lo scrivo nella revisione.', at(11, 31)),
+  ];
+  const sessions = [
+    {id:'codex:spalletta', source:'codex', title:'Spalletta e ganci', cwd:'C:\\Lavori\\Bambu studio', project_key:'C:/Lavori/Bambu studio', project_id:null,
+      started_at:Date.UTC(2026, 10, 20, 9, 0), updated_at:Date.UTC(2026, 10, 28, 16, 20), status:'bloccata_limite', last_user_text:'continua',
+      error:{code:'usage_limit', message:'Limite d’uso', resets_at:Date.UTC(2026, 11, 2, 17, 47)}, size_bytes:4_300_000},
+  ];
+  const packages = {
+    'pkg-1':{id:'pkg-1', state:'proposed', errors:[], changes:[{op:'create', name:'Nadia', role:'Copy', reports_to:'rodrigo'}, {op:'update', agent_id:'bruno', reports_to:'greta'}]},
+    'pkg-partial':{id:'pkg-partial', state:'proposed', errors:[], changes:[{op:'update', agent_id:'lia', reports_to:'olga'}, {op:'update', agent_id:'ettore', reports_to:'bruno'}]},
+  };
+  const mandates = [
+    {id:'md-1', grantee:'rodrigo', scope:{actions:['create', 'train'], roles:['Test']}, limits:{max_agents:2, expires_at:Date.UTC(2026, 11, 8, 18, 0)},
+      request_ref:{conversation_id:'team-chat', message_index:0}, created_at:now - 60 * minute, expires_at:Date.UTC(2026, 11, 8, 18, 0), revoked_at:null},
+  ];
+  const modes = {};
+  const sameBoss = (a, b) => (a.reports_to ?? null) === (b.reports_to ?? null);
+  const pathUp = id => {const out = [];let node = agents.find(a => a.id === id);while (node) {out.push(node.id);node = agents.find(a => a.id === node.reports_to);}return out;};
+  const extra = {
+    agent_get:async ({id}) => {const info = await quiet('agent_get', {id});
+      return {...info, mandates:clone(mandates.filter(m => m.grantee === id)), permission_mode:modes[id] || info.permission_mode || 'ask'};},
+    agent_permission_mode:({id}) => {find(id);return modes[id] || 'ask';},
+    set_agent_permission_mode:({id, mode}) => {find(id);if (!['ask', 'auto', 'full'].includes(mode)) throw 'invalid_mode';modes[id] = mode;changed([id]);return mode;},
+    agent_mandate_revoke:({id}) => {const m = mandates.find(item => item.id === id);if (!m) throw 'mandate_not_found';
+      m.revoked_at = now + minute;changed([m.grantee]);return clone(m);},
+    agent_route:({from, to}) => {
+      const a = find(from), b = find(to);
+      if (sameBoss(a, b) || a.reports_to === b.id || b.reports_to === a.id) return {from, to, via:[]};
+      const up = pathUp(from), down = pathUp(to), meet = up.find(id => down.includes(id));
+      const via = meet ? [...up.slice(1, up.indexOf(meet) + 1), ...down.slice(1, down.indexOf(meet)).reverse()] : [...up.slice(1), ...down.slice(1).reverse()];
+      return {from, to, via:via.filter(id => id !== from && id !== to)};
+    },
+    agent_messages:({id, with:other, limit = 50}) => clone(messages
+      .filter(m => (m.from_agent === id || m.to_agent === id) && (other === undefined || m.from_agent === other || m.to_agent === other))
+      .sort((x, y) => x.created_at - y.created_at).slice(-limit)),
+    ext_sessions:({query = '', source, status, limit = 50} = {}) => clone(sessions
+      .filter(s => (!source || s.source === source) && (!status || s.status === status) && (!query || s.title.toLowerCase().includes(String(query).toLowerCase())))
+      .slice(0, limit)),
+    pm_continue:({id, target}) => {const s = sessions.find(item => item.id === id);if (!s) throw 'session_not_found';
+      if (!['aurachat', 'claude', 'wait'].includes(target)) throw 'invalid_target';
+      return target === 'wait' ? {timer_id:'timer-1'} : target === 'aurachat' ? {conversation_id:'chat-rodrigo'} : {};},
+    agent_package_apply:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';
+      if (package_id === 'pkg-partial' && !p.retried) {p.retried = true;p.state = 'partial';p.errors = [{index:1, code:'agent_depth'}];}
+      else {p.state = 'applied';p.errors = [];}
+      return clone(p);},
+    agent_package_reject:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';p.state = 'rejected';return clone(p);},
+  };
+  fx.messages = messages;
+  fx.sessions = sessions;
+  fx.packages = packages;
+  fx.mandates = mandates;
+  fx.handle = (cmd, args = {}) => {
+    if (!Object.hasOwn(extra, cmd)) return original(cmd, args);
+    calls.push([cmd, clone(args)]);
+    return Promise.resolve().then(() => extra[cmd](args));
+  };
+  // Prototype frames: sidebar Rodrigo/Greta/Bruno, Olga's 18:00 summary, Lia's palette question, Ettore paused since 24 Nov.
+  fx.alignPrototype = () => {
+    const get = id => agents.find(a => a.id === id);
+    Object.assign(get('olga'), {activity:{kind:'idle'}, report_cadence:'daily@18:00', last_used_at:at(18, 0, -1),
+      last_message:{text:'Riepilogo di ieri: 3 attività chiuse, 1 decisione per te.', at:at(18, 0, -1), from:'agent'}});
+    Object.assign(get('rodrigo'), {follows:4});
+    Object.assign(get('greta'), {last_used_at:at(11, 40), last_message:{...get('greta').last_message, at:at(11, 40)}});
+    Object.assign(get('bruno'), {last_used_at:at(10, 15)});
+    Object.assign(get('lia'), {last_used_at:at(9, 30), last_message:{text:'2 domande sulla palette', at:at(9, 30), from:'agent'}});
+    Object.assign(get('ettore'), {activity:{kind:'paused', since:Date.UTC(2026, 10, 24, 9, 0)}});
+    tasks.rodrigo = [
+      {id:'t-r1', agent_id:'rodrigo', from_agent:null, title:'Avvisarti quando Codex si azzera', state:'queued', project_id:null, conversation_id:'chat-rodrigo', note:null, created_at:now, updated_at:now},
+      {id:'t-r2', agent_id:'rodrigo', from_agent:null, title:'Riepilogo settimanale dei progetti', state:'queued', project_id:null, conversation_id:null, note:null, created_at:now, updated_at:now}];
+    tasks.lia = [{id:'t-l1', agent_id:'lia', from_agent:'rodrigo', title:'Palette della pagina prezzi', state:'running', project_id:null, conversation_id:null, note:null, created_at:now, updated_at:now}];
   };
 })();

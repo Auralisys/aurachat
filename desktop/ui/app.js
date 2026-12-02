@@ -270,13 +270,15 @@ function renderSidebar() {
   const owners = new Map();
   for (const project of state.data.projects) for (const chat of project.conversations) owners.set(chat.id,project);
   recent.replaceChildren();
-  appendChatTree(recent,allConversations().sort((a,b) => b.updated_at-a.updated_at),'recents',chat => owners.get(chat.id),12);
+  // v3:ui-a: agent chats (direct, training, team management) live under «Super agents», not in Recenti.
+  appendChatTree(recent,allConversations().filter(c => !window.saAgents?.isAgentChat(c)).sort((a,b) => b.updated_at-a.updated_at),'recents',chat => owners.get(chat.id),12);
   if (!recent.children.length) {
     const create = document.createElement('button');create.className = 'tree-empty-action';create.textContent = t('sidebar.new_chat');create.onclick = () => newChat();
     recent.appendChild(create);
   }
   populateProjectMenu();
   refreshChatCards();
+  window.saAgents?.renderSidebar(); // v3:ui-a
 }
 
 const ICONS = {
@@ -537,8 +539,9 @@ function projectEl(project) {
   el.className = 'tree-project';el.dataset.projectId = project.id;
   el.appendChild(projectHeadEl(project));
   const chats = document.createElement('div');chats.className = 'tree-project__chats';
-  appendChatTree(chats, project.conversations, 'projects', () => project);
-  if (!project.conversations.length) {
+  const shown = project.conversations.filter(c => !window.saAgents?.isAgentChat(c)); // v3:ui-a
+  appendChatTree(chats, shown, 'projects', () => project);
+  if (!shown.length) {
     const empty = document.createElement('button');empty.className = 'tree-empty-action';
     empty.textContent = t('project.first_chat');empty.onclick = () => newChat(project.id);
     chats.appendChild(empty);
@@ -762,7 +765,7 @@ function setupSidebarSections() {
       ]);
     };
   }
-  $('#btn-new-recent-chat').onclick = e => {e.preventDefault();e.stopPropagation();newChat();};
+  $('#btn-new-chat').onclick = e => {e.preventDefault();e.stopPropagation();newChat();}; // v3:ui-a: «Nuova chat» is the + of Recenti
 }
 
 // ===== Mutazioni =====
@@ -816,6 +819,7 @@ function renameConversation(id, title) {
 }
 
 function clearChat() {
+  window.saAgents?.closePage(); // v3:ui-a
   releaseRemoteTurn(state.activeConversationId);
   saveChatDraft();
   state.conversationLoadEpoch++;state.loadingConversation=false;
@@ -858,6 +862,7 @@ function restoreConversationHistory(id, conversation) {
 }
 
 async function openConversation(id, refresh = true, section = null) {
+  window.saAgents?.closePage(); // v3:ui-a
   saveChatDraft();
   if (id !== state.activeConversationId) releaseRemoteTurn(state.activeConversationId);
   const epoch=++state.conversationLoadEpoch;
@@ -1363,6 +1368,7 @@ function renderMessages() {
   if (empty) {
     renderedMessages.entries = [];
     box.innerHTML = emptyHTML();
+    window.saAgents?.afterRender(); // v3:ui-a
     chatScroll.afterRender(reading);
     chatRail.refresh();
     return;
@@ -1385,6 +1391,7 @@ function renderMessages() {
   reconcileChildren(box,nodes);
   if (state.busy) updateLiveTurn();
   renderThinkingStatus();
+  window.saAgents?.afterRender(); // v3:ui-a: agent chat header and message authors
   chatScroll.afterRender(reading);
   chatRail.refresh();
   updateThinkingTimer();
@@ -1526,7 +1533,7 @@ function updateComposerControls() {
   const busy = state.busy, run = state.runs.get(state.activeConversationId);
   const input = composerEl(), placeholderKey = busy ? 'chat.placeholder_steer' : 'chat.placeholder';
   const trainingHint = typeof trainingComposerPlaceholder === 'function' ? trainingComposerPlaceholder() : null; // v3:grill
-  const placeholder = (!busy && trainingHint) || t(placeholderKey); // v3:grill
+  const placeholder = (!busy && (trainingHint || window.saAgents?.placeholder())) || t(placeholderKey); // v3:grill, v3:ui-a: agent chats address the agent
   input.dataset.i18nPlaceholder = placeholderKey;
   input.dataset.placeholder = placeholder;
   input.setAttribute('aria-placeholder', placeholder);
@@ -2213,6 +2220,7 @@ function closeUsagePanel(restoreFocus) {
 
 // ===== Viste / modal =====
 function showView(name) {
+  window.saAgents?.closePage(); // v3:ui-a
   $('#view-onboarding').hidden = name !== 'onboarding';
   $('#view-chat').hidden = name !== 'chat';
   $('#sidebar').hidden = name !== 'chat';
@@ -2395,7 +2403,7 @@ async function init() {
 
   // Sidebar
   $('#btn-new-project').addEventListener('click', newProject);
-  $('#btn-new-chat').addEventListener('click', () => newChat());
+  // v3:ui-a: #btn-new-chat is now the + of Recenti, bound with the section actions.
 
   // Composer
   setupComposerPastes();
@@ -2805,7 +2813,7 @@ function setupShell() {
     }
   });
   $('.sidebar').addEventListener('click', event => {
-    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn')) setSidebar(true);
+    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all')) setSidebar(true); // v3:ui-a
   });
   $('#nav-back').onclick = () => navigateHistory(-1);
   $('#nav-forward').onclick = () => navigateHistory(1);

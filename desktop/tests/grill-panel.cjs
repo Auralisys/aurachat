@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
       ]};
       const config = {firebase_email:'demo@example.com', firebase_auth_set:true, api_key_set:true, models:['demo'], active_model:'demo'};
       window.__emit = (name, payload) => window.__events[name]?.({payload});
+      window.__data = data;
       window.__TAURI__ = {window:{getCurrentWindow:() => ({minimize(){}, close(){}, async listen(name, fn) {const old = window.__events[name];window.__events[name] = event => {old?.(event);fn(event);};return () => {};}})},
         core:{invoke:async (cmd, args) => {
           const fixture = window.__agentsFixture.handle(cmd, args);
@@ -251,6 +252,32 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await ctx.locator('.actions .btn').allTextContents(), ['Apri chat', 'Decisioni']);
     assert.equal(await ctx.locator('h4').first().textContent(), 'Adesso');
     await page.screenshot({path:resolve(shots, 'ctx-rodrigo.png')});
+
+    // The panel hands off to the agents page (agents.js): «Vedi tutti», «Modifica tutto», and a chat created after the
+    // sidebar data was loaded, which is fetched before opening and keeps its context tab.
+    await page.evaluate(() => openPanelSection('team'));
+    await team.locator('.clist').waitFor();
+    await team.locator('[data-activity-focus="grill:all"]').click();
+    await page.locator('#view-agents').waitFor();
+    assert.equal(await page.locator('#view-chat').isHidden(), true);
+    await page.evaluate(() => saAgents.closePage());
+    await team.locator('.cm[data-id="ettore"]').hover();
+    await team.locator('.cm[data-id="ettore"] [aria-label="Impostazioni di Ettore"]').click();
+    await team.locator('[data-activity-focus="grill:edit:ettore"]').click();
+    await page.locator('#sa-side.is-settings').waitFor();
+    assert.equal(await page.locator('#sa-set-title').textContent(), 'Impostazioni di Ettore');
+    await page.evaluate(() => saAgents.closePage());
+    await page.evaluate(() => {
+      __agentsFixture.agents.find(agent => agent.id === 'bruno').direct_chat_id = 'chat-bruno';
+      __data.conversations.push({id:'chat-bruno', title:'Bruno', created_at:1, updated_at:1, context_tokens:0, type:'chat', agent_id:'bruno', messages:[{role:'user', content:'Ciao'}]});
+    });
+    assert.equal(await page.evaluate(() => !!findConversation('chat-bruno')), false);
+    await page.evaluate(() => openPanelSection('ctx:bruno'));
+    await pane('ctx:bruno').locator('[data-activity-focus="grill:ctx-chat:bruno"]').click();
+    await page.waitForFunction(() => state.activeConversationId === 'chat-bruno');
+    await settle();
+    assert.equal(await active(), 'ctx:bruno');
+    assert.equal((await sections()).filter(section => section === 'ctx:bruno').length, 1);
 
     assert.deepEqual(errors, []);
     console.log('PASS: Super agents tabs open per chat type, persist, dedup, answer to shortcuts and show context and decisions.');

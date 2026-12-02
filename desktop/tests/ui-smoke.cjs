@@ -40,7 +40,7 @@ const assert = require('node:assert/strict');
  assert.ok(importedGlyphs.every(glyph => glyph.viewBox && glyph.hidden === 'true'));
  assert.equal(importedGlyphs.find(glyph => glyph.name === 'compose').viewBox,'0 0 16 16');
  assert.equal(importedGlyphs.find(glyph => glyph.name === 'home').stroke,'none');
- assert.equal(await page.locator('#btn-new-chat svg').getAttribute('viewBox'),'0 0 16 16');
+ assert.deepEqual(await page.locator('#btn-new-chat').evaluate(b => [!!b.closest('.section-actions'), b.querySelector('svg').getAttribute('viewBox')]),[true,'0 0 24 24']); // v3:ui-a: «Nuova chat» is the + of Recenti
  assert.equal(await page.locator('#nav-home, #app-rail').count(),0);
  assert.equal(await page.locator('#sidebar .account-name').innerText(),'demo');
  const footer = async () => {
