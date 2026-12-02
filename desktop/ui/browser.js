@@ -123,6 +123,7 @@ function renderPanelTabs() {
     node.querySelector('.panel-tab__label').textContent = title;
     const grill = isGrillPanelSection(tab.section); // v3:grill
     node.classList.toggle('is-grill', grill);
+    node.classList.toggle('is-fit', tab.section === 'plan'); // v3:grill: the plan tab fits its label, as in the prototype
     if (grill) node.querySelector('.panel-tab__label').textContent = grillPanelLabel(tab);
     const glyphName = tab.terminal ? 'terminal' : tab.file ? tab.file.icon : tab.section === 'git' ? 'git' : {outputs:'file',sources:'sources',agents:'agents',shells:'terminal',plan:'plan'}[tab.section] || 'globe';
     const glyph = node.querySelector('.panel-tab__icon');
