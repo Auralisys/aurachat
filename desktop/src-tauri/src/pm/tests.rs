@@ -248,9 +248,10 @@ fn due_timers_report_or_resume() {
 #[test]
 fn pm_model_tools() {
     let Scanned { fx, db, .. } = scanned();
+    let config = TempDir::new("cfg");
     let timers = RefCell::new(Vec::new());
     let schedule = |timer: PmTimer| { timers.borrow_mut().push(timer); Ok(()) };
-    let run = |name: &str, args: Value| tool_in(&db, &fx.roots, name, &args, Some("pm1"), now(), &schedule);
+    let run = |name: &str, args: Value| tool_in(&db, &fx.roots, config.path(), "u", name, &args, Some("pm1"), now(), &schedule);
     let parsed = |name: &str, args: Value| serde_json::from_str::<Value>(&run(name, args).unwrap()).unwrap();
 
     let defs = tool_defs();
@@ -326,4 +327,81 @@ fn timers_are_stored_for_the_agents_scheduler() {
     store_timer(&db, &again, now()).unwrap();
     assert_eq!(db.read(|c| c.query_row("SELECT count(*), max(next_run_at) FROM agent_timers WHERE kind=?1", [RETRY],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))).unwrap(), (1, now() + 50));
+}
+fn said(role: &str, text: &str, at: i64) -> ChatMessage {
+    let mut message = assistant_message(text.into(), vec![], vec![], at);
+    message.role = role.into();
+    message
+}
+
+#[test]
+fn chats_are_searched_and_handed_back_to_codex_or_claude() {
+    let Scanned { fx, store, db } = scanned();
+    let config = TempDir::new("cfg");
+    let never = |_: PmTimer| -> Result<(), String> { panic!("no timer for these tools") };
+    let seeded = continue_in(&store, config.path(), "u", &fx.roots, CODEX_ID, Target::AuraChat, None, now(), &never).unwrap();
+    let id = seeded["conversation_id"].as_str().unwrap().to_string();
+    let spec = fx.spec.to_string_lossy().into_owned();
+    let mut chat = store.load_conversation("u", &id).unwrap();
+    chat.messages.push(said("user", "Aggiungi la validazione dello schema serde", now() + 1));
+    let mut answer = said("assistant", "Fatto.\nAbbiamo deciso di usare serde_json con uno schema rigido.", now() + 2);
+    answer.attachments = vec![Attachment::linked("spec.pdf", spec.clone()), Attachment::linked("spec.pdf", spec.clone()), Attachment::linked("x", "relative.txt")];
+    chat.messages.push(answer);
+    chat.messages.push(said("user", "Ora aggiungi i test sui casi limite", now() + 3));
+    store.save_conversation("u", &chat, &store.load_tree("u").unwrap()).unwrap();
+    store.edit_tree("u", |tree| { tree.conversations.insert(0, Conversation::new("chat-plain", "Appunti")); Ok(()) }).unwrap();
+    let before = snapshot(fx.dir.path());
+    let at = now() + 10;
+    let run = |name: &str, args: Value| tool_in(&db, &fx.roots, config.path(), "u", name, &args, Some("pm1"), at, &never);
+    let parsed = |name: &str, args: Value| serde_json::from_str::<Value>(&run(name, args).unwrap()).unwrap();
+
+    let found = parsed("search_chats", json!({"query": "schema rigido"}));
+    assert_eq!(found["chats"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["chats"][0]["ref"], json!({"conversation_id": id, "message_index": 2}), "the ref points at the message");
+    assert!(found["chats"][0]["snippet"].as_str().unwrap().contains("[rigido]"), "{found}");
+    assert_eq!(found["sessions"], json!([]));
+    let carrello = parsed("search_chats", json!({"query": "carrello", "limit": 500}));
+    assert_eq!(carrello["sessions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect::<Vec<_>>(), [CLAUDE_ID]);
+    assert_eq!(run("search_chats", json!({"query": "  "})).unwrap_err(), "query_required");
+
+    // Back to the tool the chat came from: Codex, limited until its verified reset.
+    let dossier = parsed("chat_dossier", json!({"conversation_id": id}));
+    assert_eq!((dossier["target"].as_str(), dossier["origin"].as_str()), (Some("codex"), Some(CODEX_ID)));
+    assert_eq!((dossier["available"].as_bool(), dossier["limited_until"].as_i64()), (Some(false), Some(codex_reset())));
+    assert_eq!(dossier["cwd"], r"C:\fixture-aurachat\widget");
+    let path = config.path().join("accounts").join("u").join("handoffs").join(format!("aurachat-{id}-{at}.md"));
+    assert_eq!(dossier["handoff_path"].as_str(), path.to_str());
+    let markdown = dossier["markdown"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), markdown);
+    let prompt = dossier["prompt"].as_str().unwrap();
+    assert!(prompt.contains(path.to_str().unwrap()));
+    assert_eq!(dossier["command"], json!(["codex", prompt]), "returned, never run");
+    assert!(markdown.starts_with("# Ripresa da AuraChat: Ripresa: Implementa il parser JSON\n"), "{markdown}");
+    assert_eq!(markdown.matches("imported_from:").count(), 1, "the seeded dossier is not repeated: {markdown}");
+    for part in ["## Obiettivo\n\n> Aggiungi la validazione dello schema serde", "- Abbiamo deciso di usare serde_json con uno schema rigido.",
+        "## Richiesta in sospeso\n\n> Ora aggiungi i test sui casi limite", "Cartella non trovata su questo computer", "- **Messaggi:** 4"] {
+        assert!(markdown.contains(part), "{part}: {markdown}");
+    }
+    assert_eq!(markdown.matches(&format!("- `{spec}`")).count(), 1, "valid linked files, once: {markdown}");
+    assert!(!markdown.contains("relative.txt"));
+    assert_eq!(dossier["sources"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["aurachat", "attachment"]);
+
+    let claude = parsed("chat_dossier", json!({"conversation_id": id, "target": "claude"}));
+    assert_eq!((claude["command"][0].as_str(), claude["limited_until"].as_i64()), (Some("claude"), Some(claude_reset(&db))));
+
+    // A chat started in AuraChat has no origin: the tool must be named.
+    assert_eq!(run("chat_dossier", json!({"conversation_id": "chat-plain"})).unwrap_err(), "target_required");
+    let plain = parsed("chat_dossier", json!({"conversation_id": "chat-plain", "target": "codex"}));
+    assert_eq!((&plain["origin"], &plain["cwd"]), (&Value::Null, &Value::Null));
+    let markdown = plain["markdown"].as_str().unwrap();
+    assert!(markdown.contains("Nessuna richiesta scritta in AuraChat.") && markdown.contains("Cartella di lavoro sconosciuta."), "{markdown}");
+    for (args, error) in [
+        (json!({}), "conversation_id_required"),
+        (json!({"conversation_id": "chat-none"}), "conversation_not_found"),
+        (json!({"conversation_id": "../x"}), "invalid_document_id"),
+        (json!({"conversation_id": id, "target": "copilot"}), "invalid_target"),
+    ] {
+        assert_eq!(run("chat_dossier", args.clone()).unwrap_err(), error, "{args}");
+    }
+    assert_eq!(snapshot(fx.dir.path()), before, "Claude's and Codex's files stay untouched");
 }

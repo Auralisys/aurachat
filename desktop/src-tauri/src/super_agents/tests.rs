@@ -648,7 +648,7 @@ fn following_the_registry_needs_the_user_and_gives_the_pm_tools() {
     let asked = json!({"conversation_id": direct_id(&pm), "message_index": 0});
     assert_eq!(tools::follow(&db, &actor, &pm, &json!({"conversation_id": "nope"}), Some(&asked)).unwrap_err(), "conversation_not_found");
     assert_eq!(tools::follow(&db, &actor, &pm, &follow, Some(&asked)).unwrap()["status"], "following");
-    assert_eq!(names(&Seat::Agent(pm.clone())), ["find_sessions", "session_dossier", "set_timer"]);
+    assert_eq!(names(&Seat::Agent(pm.clone())), ["find_sessions", "session_dossier", "set_timer", "search_chats", "chat_dossier"]);
     assert!(names(&Seat::Training(pm.clone())).is_empty() && names(&Seat::Team).is_empty(), "only the agent's own chats");
 
     // The registry is listed as the external sessions that need attention, with their tool.

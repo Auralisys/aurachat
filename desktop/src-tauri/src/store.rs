@@ -154,18 +154,22 @@ impl Store {
 
     /// Full-text search over every chat of the account, newest relevant matches first.
     pub fn search(&self, uid: &str, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
-        let terms: Vec<String> = query.split_whitespace().take(12).map(|t| format!("\"{}\"", t.replace('"', "\"\""))).collect();
-        if terms.is_empty() { return Ok(vec![]); }
-        let db = self.db(uid)?;
-        db.read(|c| {
-            let mut statement = c.prepare("SELECT f.conversation_id, c.title, f.seq, snippet(messages_fts, 0, '[', ']', '…', 12)
-                FROM messages_fts f JOIN conversations c ON c.id = f.conversation_id
-                WHERE messages_fts MATCH ?1 AND c.deleted_at IS NULL ORDER BY rank LIMIT ?2")?;
-            let rows = statement.query_map(params![terms.join(" "), limit.min(200) as i64], |r| Ok(SearchHit {
-                conversation_id: r.get(0)?, title: r.get(1)?, seq: r.get(2)?, snippet: r.get(3)? }))?;
-            rows.collect()
-        })
+        search_in(&*self.db(uid)?, query, limit)
     }
+}
+
+/// `Store::search` on an open database; `seq` is the index of the message in its chat.
+pub fn search_in(db: &LocalDb, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
+    let terms: Vec<String> = query.split_whitespace().take(12).map(|t| format!("\"{}\"", t.replace('"', "\"\""))).collect();
+    if terms.is_empty() { return Ok(vec![]); }
+    db.read(|c| {
+        let mut statement = c.prepare("SELECT f.conversation_id, c.title, f.seq, snippet(messages_fts, 0, '[', ']', '…', 12)
+            FROM messages_fts f JOIN conversations c ON c.id = f.conversation_id
+            WHERE messages_fts MATCH ?1 AND c.deleted_at IS NULL ORDER BY rank LIMIT ?2")?;
+        let rows = statement.query_map(params![terms.join(" "), limit.min(200) as i64], |r| Ok(SearchHit {
+            conversation_id: r.get(0)?, title: r.get(1)?, seq: r.get(2)?, snippet: r.get(3)? }))?;
+        rows.collect()
+    })
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Result<String, String> { serde_json::to_string(value).map_err(|e| e.to_string()) }

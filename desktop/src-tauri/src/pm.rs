@@ -19,7 +19,7 @@ use tauri::{Emitter, Manager};
 pub const FOLLOW: &str = "ext:registry";
 pub const RETRY: &str = "pm_retry";
 pub const WAIT: &str = "pm_wait";
-const TOOLS: [&str; 3] = ["find_sessions", "session_dossier", "set_timer"];
+const TOOLS: [&str; 5] = ["find_sessions", "session_dossier", "set_timer", "search_chats", "chat_dossier"];
 const MAX_TIMER_MS: i64 = 30 * registry::util::DAY_MS;
 
 /// A PM timer, stored as an `agent_timers` row and fired by the Super agents scheduler.
@@ -228,6 +228,119 @@ pub fn prepare_claude(config_dir: &Path, owner: &str, dossier: &Dossier, quotas:
     }))
 }
 
+/// The external session a chat was seeded from (`seed_conversation`): the dossier card of its first
+/// message, else the `imported_from:` line of the dossier text.
+fn imported_from(messages: &[ChatMessage]) -> Option<String> {
+    let first = messages.first().filter(|m| m.role == "assistant")?;
+    let card = first.activity.iter().find(|a| a["card"]["type"] == "dossier").and_then(|a| a["card"]["session_id"].as_str());
+    let id = card.map(str::to_string).or_else(|| {
+        let rest = &first.content[first.content.find("imported_from: ")? + "imported_from: ".len()..];
+        Some(rest[..rest.find(['`', '\n']).unwrap_or(rest.len())].trim().to_string())
+    })?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// Reverse dossier (plan §6, step 5): what was done in an AuraChat chat, written next to the other
+/// handoffs so the work can continue in Codex or Claude Code. The command is returned, never run.
+pub fn chat_dossier_in(db: &LocalDb, config_dir: &Path, owner: &str, id: &str, target: Option<&str>, now: i64) -> Result<Value, String> {
+    use registry::sources::{CLAUDE, CODEX};
+    crate::data::valid_id(owner)?;
+    crate::data::valid_id(id)?;
+    let (tree, messages) = db.read(|c| {
+        let tree = crate::store::read_tree(c)?;
+        if tree.find_conversation(id).is_none() { return Ok(None); }
+        let messages = crate::store::read_messages(c, id).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+        Ok(Some((tree, messages)))
+    })?.ok_or("conversation_not_found")?;
+    let chat = tree.find_conversation(id).ok_or("conversation_not_found")?;
+    let project = tree.project_of(id);
+    let origin_id = imported_from(&messages);
+    let origin = match origin_id.as_deref() { Some(s) => registry::get(db, s)?, None => None };
+    let origin_source = origin.as_ref().map(|s| s.source.clone()).or_else(|| origin_id.as_deref().and_then(|s| s.split(':').next()).map(str::to_string));
+    let target = match target.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => t.to_string(),
+        None => origin_source.clone().filter(|s| s == CODEX || s == CLAUDE).ok_or("target_required")?,
+    };
+    if target != CODEX && target != CLAUDE { return Err("invalid_target".into()); }
+    let folder = project.and_then(|p| p.source_folders.iter().find(|f| Path::new(f).is_dir()).cloned())
+        .or_else(|| origin.as_ref().map(|s| s.cwd.clone()).filter(|c| !c.is_empty()));
+
+    // The seeded dossier is the origin's history, already in the original tool: only what came after counts.
+    let skip = usize::from(origin_id.is_some());
+    let shown: Vec<&ChatMessage> = messages.iter().skip(skip)
+        .filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !m.content.trim().is_empty()).collect();
+    let turns: Vec<(&'static str, String, i64)> = shown.iter()
+        .map(|m| (if m.role == "user" { "user" } else { "assistant" }, m.content.clone(), m.created_at.unwrap_or(0) as i64)).collect();
+    let requests = turns.iter().filter(|t| t.0 == "user").count();
+    let mut attachments: Vec<String> = Vec::new();
+    for path in messages.iter().skip(skip).flat_map(|m| m.attachments.iter().filter_map(|a| a.path.clone())) {
+        if crate::llm::valid_link_path(&path) && !attachments.contains(&path) && attachments.len() < crate::llm::MAX_LINKED_FILES { attachments.push(path); }
+    }
+    let mut sources = vec![json!({"kind": "aurachat", "conversation_id": id, "messages": messages.len()})];
+    let (state, git) = dossier::real_state(folder.as_deref().unwrap_or(""), &[]);
+    if git { sources.push(json!({"kind": "git", "path": folder})); }
+    for path in &attachments { sources.push(json!({"kind": "attachment", "path": path})); }
+
+    let mut md = format!("# Ripresa da AuraChat: {}\n\n", chat.title);
+    md.push_str(&format!("- **Chat AuraChat:** «{}» · `aurachat: {id}`\n", chat.title));
+    if let Some(project) = project { md.push_str(&format!("- **Progetto:** {}\n", project.name)); }
+    if let Some(folder) = &folder { md.push_str(&format!("- **Cartella:** `{folder}`\n")); }
+    match (&origin, &origin_id) {
+        (Some(s), _) => md.push_str(&format!("- **Origine:** {} «{}» · `imported_from: {}`\n", tool_name(&s.source), s.title, s.id)),
+        (None, Some(s)) => md.push_str(&format!("- **Origine:** `imported_from: {s}` (non più nel registro)\n")),
+        _ => {}
+    }
+    md.push_str(&format!("- **Messaggi:** {} · **Ultima attività:** {}\n", messages.len(), when(chat.updated_at as i64)));
+    md.push_str(&format!("- **Dossier creato:** {}\n", when(now)));
+    md.push_str("\n## Obiettivo\n\n");
+    match turns.iter().find(|t| t.0 == "user") {
+        Some((_, text, _)) => md.push_str(&dossier::quote(&registry::util::clip(text, 1500))),
+        None => md.push_str("Nessuna richiesta scritta in AuraChat."),
+    }
+    md.push('\n');
+    md.push_str(&format!("\n## Riepilogo\n\n- {requests} richieste dell'utente e {} risposte in AuraChat{}.\n",
+        turns.len() - requests, if origin_id.is_some() { ", dopo il dossier di partenza" } else { "" }));
+    if !turns.is_empty() {
+        md.push_str("\n## Ultimi scambi\n\n");
+        for (role, text, at) in turns.iter().skip(turns.len().saturating_sub(8)) {
+            let who = if *role == "user" { "Utente" } else { "AuraChat" };
+            let at = if *at > 0 { format!(" ({})", when(*at)) } else { String::new() };
+            md.push_str(&format!("**{who}**{at}:\n\n{}\n\n", dossier::quote(&dossier::tail_clip(text, 1200))));
+        }
+    }
+    let decided = dossier::decisions(&turns);
+    let last_answer = turns.iter().rev().find(|t| t.0 == "assistant");
+    if !decided.is_empty() || last_answer.is_some() {
+        md.push_str("\n## Decisioni e ultimo stato\n\n");
+        for line in &decided { md.push_str(&format!("- {line}\n")); }
+        if let Some((_, answer, _)) = last_answer { md.push_str(&format!("\n**Ultimo stato riferito in AuraChat:**\n\n{}\n", dossier::quote(&dossier::tail_clip(answer, 1500)))); }
+    }
+    md.push_str(&format!("\n## Verifica dello stato reale\n\n{state}\n"));
+    let pending = turns.last().filter(|t| t.0 == "user");
+    if let Some((_, text, _)) = pending { md.push_str(&format!("\n## Richiesta in sospeso\n\n{}\n", dossier::quote(&registry::util::clip(text, 2000)))); }
+    md.push_str("\n## Prossimi passi\n\n- Controllare lo stato reale dei file (sopra): può essere cambiato dopo l'ultimo messaggio.\n");
+    md.push_str(if pending.is_some() { "- Rispondere alla richiesta in sospeso.\n" } else { "- Proseguire dall'ultimo stato riferito in AuraChat.\n" });
+    if let Some(s) = &origin_id { md.push_str(&format!("- La chat originale è `{s}`: questo dossier riassume solo il lavoro fatto dopo in AuraChat.\n")); }
+    if !attachments.is_empty() {
+        md.push_str("\n## Allegati\n\n");
+        for path in &attachments { md.push_str(&format!("- `{path}`\n")); }
+    }
+    md.push_str(&format!("\n## Fonti\n\n- `aurachat.db`: chat `{id}`, {} messaggi letti\n", messages.len()));
+    if git { md.push_str(&format!("- `{}`: stato git della cartella\n", folder.as_deref().unwrap_or(""))); }
+
+    let handoffs = config_dir.join("accounts").join(owner).join("handoffs");
+    std::fs::create_dir_all(&handoffs).map_err(|e| e.to_string())?;
+    let path = handoffs.join(format!("aurachat-{}-{now}.md", file_key(id)));
+    std::fs::write(&path, &md).map_err(|e| e.to_string())?;
+    let path_text = path.to_string_lossy().into_owned();
+    let prompt = format!("Leggi il dossier di passaggio in \"{path_text}\": riassume il lavoro fatto in AuraChat. Riprendi da lì. Prima verifica lo stato reale dei file.");
+    let limited = limited_until(&registry::quotas(db, now)?, &target, now);
+    Ok(json!({
+        "markdown": md, "handoff_path": path_text, "prompt": prompt, "command": [target, prompt], "cwd": folder, "target": target,
+        "origin": origin_id, "available": limited.is_none(), "limited_until": limited, "sources": sources,
+    }))
+}
+
 /// Hands a timer to the scheduler: at `at`, else when the limit resets (unknown reset: error).
 pub fn schedule_timer(db: &LocalDb, session: &ExtSession, kind: &str, agent: Option<&str>, at: Option<i64>, payload: Value, now: i64,
     schedule: Scheduler) -> Result<Value, String> {
@@ -379,6 +492,21 @@ pub fn tool_defs() -> Vec<Value> {
                 "at": {"type": "integer", "description": "Unix time in milliseconds."},
                 "target": {"type": "string", "enum": ["aurachat", "claude"], "description": "pm_retry only; default aurachat."},
             }), &["session_id", "kind"]),
+        tool("search_chats", "Full-text search in every AuraChat chat of this account, plus the external sessions of Codex, Claude Code and Copilot CLI \
+            (matched on title, requests and folder, not on whole transcripts: read one with session_dossier). Use it for questions like \
+            \"in which chat did we decide X\". AuraChat hits carry ref {conversation_id, message_index} and a snippet with the match in [brackets]: \
+            cite them as sources.",
+            json!({
+                "query": {"type": "string", "description": "Words that must all appear."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            }), &["query"]),
+        tool("chat_dossier", "Reverse handoff: dossier of what was done in an AuraChat chat, written to a file so the work can continue in Codex or \
+            Claude Code (for example when the tool the chat came from is available again). Returns the markdown, the file path and the command to start \
+            the tool on it, which is NOT run: give it to the user. available=false means that tool's verified quota is used up until limited_until.",
+            json!({
+                "conversation_id": {"type": "string"},
+                "target": {"type": "string", "enum": ["codex", "claude"], "description": "Default: the tool the chat was imported from."},
+            }), &["conversation_id"]),
     ]
 }
 
@@ -387,7 +515,9 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 }
 
 /// Runs one PM tool without the app.
-pub fn tool_in(db: &LocalDb, roots: &Roots, name: &str, args: &Value, agent: Option<&str>, now: i64, schedule: Scheduler) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn tool_in(db: &LocalDb, roots: &Roots, config_dir: &Path, owner: &str, name: &str, args: &Value, agent: Option<&str>, now: i64,
+    schedule: Scheduler) -> Result<String, String> {
     match name {
         "find_sessions" => {
             let filter = Filter { query: text_arg(args, "query"), source: text_arg(args, "source"), status: text_arg(args, "status"),
@@ -417,6 +547,20 @@ pub fn tool_in(db: &LocalDb, roots: &Roots, name: &str, args: &Value, agent: Opt
             let kind = args["kind"].as_str().unwrap_or(WAIT);
             Ok(schedule_timer(db, &session, kind, agent, args["at"].as_i64(), payload, now, schedule)?.to_string())
         }
+        "search_chats" => {
+            let query = text_arg(args, "query").ok_or("query_required")?;
+            let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
+            let chats: Vec<Value> = crate::store::search_in(db, &query, limit)?.into_iter().map(|hit| json!({
+                "conversation_id": hit.conversation_id, "title": hit.title, "snippet": hit.snippet,
+                "ref": {"conversation_id": hit.conversation_id, "message_index": hit.seq},
+            })).collect();
+            let sessions = registry::list(db, &Filter { query: Some(query), limit: Some(limit), ..Filter::default() })?;
+            Ok(json!({"chats": chats, "sessions": sessions}).to_string())
+        }
+        "chat_dossier" => {
+            let id = text_arg(args, "conversation_id").ok_or("conversation_id_required")?;
+            Ok(chat_dossier_in(db, config_dir, owner, &id, args["target"].as_str(), now)?.to_string())
+        }
         _ => Err("unknown_tool".into()),
     }
 }
@@ -432,11 +576,12 @@ pub async fn dispatch(app: &tauri::AppHandle, owner: &str, agent_id: &str, name:
 async fn run_tool(app: &tauri::AppHandle, owner: &str, agent_id: &str, name: &str, args: &Value) -> Result<String, String> {
     if !registry::enabled() { return Err("registry_disabled".into()); }
     crate::super_agents::ensure_running(app, owner, agent_id)?;
-    let db = app.state::<crate::AppState>().store.db(owner)?;
-    let (handle, owner, agent, name, args) = (app.clone(), owner.to_string(), agent_id.to_string(), name.to_string(), args.clone());
+    let state = app.state::<crate::AppState>();
+    let (db, config_dir) = (state.store.db(owner)?, state.config_dir.clone());
+    let (owner, agent, name, args) = (owner.to_string(), agent_id.to_string(), name.to_string(), args.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let schedule = persisted(&db);
-        tool_in(&db, &Roots::detect(), &name, &args, Some(&agent), now_ms(), &schedule)
+        tool_in(&db, &Roots::detect(), &config_dir, &owner, &name, &args, Some(&agent), now_ms(), &schedule)
     }).await.map_err(|e| e.to_string())?
 }
 

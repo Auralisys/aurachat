@@ -43,7 +43,7 @@ struct Digest {
 }
 
 /// Keeps the end of a long text, where the latest state is.
-fn tail_clip(text: &str, max: usize) -> String {
+pub(crate) fn tail_clip(text: &str, max: usize) -> String {
     if text.len() <= max { return text.to_string(); }
     let mut start = text.len() - max + 3;
     while !text.is_char_boundary(start) { start += 1; }
@@ -271,7 +271,7 @@ pub fn status_label(session: &ExtSession) -> String {
 const DECISION_WORDS: [&str; 16] = ["decis", "scelt", "useremo", "usiamo", "abbiamo optato", "approccio", "piano:", "soluzione",
     "decided", "we'll use", "we will use", "going with", "chose", "approach", "the plan", "instead of"];
 
-fn decisions(turns: &[(&'static str, String, i64)]) -> Vec<String> {
+pub(crate) fn decisions(turns: &[(&'static str, String, i64)]) -> Vec<String> {
     let mut found = Vec::new();
     for (_, text, _) in turns.iter().filter(|(role, _, _)| *role == "assistant") {
         for line in text.lines().map(str::trim).filter(|l| l.len() > 12) {
@@ -288,11 +288,11 @@ fn decisions(turns: &[(&'static str, String, i64)]) -> Vec<String> {
 
 fn fence(text: &str) -> String { format!("```\n{}\n```", text.trim_end().replace("```", "ʼʼʼ")) }
 
-fn quote(text: &str) -> String { text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n") }
+pub(crate) fn quote(text: &str) -> String { text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n") }
 
 /// What the folder looks like now: git status and diff stat, or the modification times of the
 /// touched files when it is not a repository.
-fn real_state(cwd: &str, files: &[String]) -> (String, bool) {
+pub(crate) fn real_state(cwd: &str, files: &[String]) -> (String, bool) {
     if cwd.trim().is_empty() { return ("Cartella di lavoro sconosciuta.".into(), false); }
     let dir = Path::new(cwd);
     if !dir.is_dir() { return (format!("Cartella non trovata su questo computer: `{cwd}`."), false); }
