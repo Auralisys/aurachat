@@ -59,7 +59,8 @@ const assert = require('node:assert/strict');
 
     // The sidebar card leads with the plan, needy items first, and links to the full view.
     assert.equal(await page.locator('#activity-card [data-activity-group]').first().getAttribute('data-activity-group'), 'plan');
-    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2/5');
+    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2 di 5');
+    assert.equal(await dockGroup.locator('.pbar.mini i').count(), 5);
     assert.deepEqual(await texts('#activity-card [data-activity-group="plan"] .activity-row__title'), ['Implementare la parte A', 'Verifica finale', 'Implementare la parte B']);
     assert.equal(await dockGroup.locator('[data-activity-focus="all:plan"]').count(), 1, 'More items than fit offers the full view');
 
@@ -87,22 +88,33 @@ const assert = require('node:assert/strict');
     assert.equal(await panelRows.nth(4).getAttribute('title'), 'Dopo: Implementare la parte A, Implementare la parte B');
     assert.equal(await panelRows.nth(0).getAttribute('title'), null, 'A task with no prerequisite has no tooltip');
 
-    // Parallel tasks share a box; a line joins each step to the next and is green once the step is done.
+    // The head counts what is done, running and blocked, with one bar segment per item.
+    assert.deepEqual(await page.locator('#activity-panel-content .plan-head .sum > span').allTextContents(), ['2 di 5 completati', '1 in corso · 1 bloccato']);
+    assert.deepEqual(await page.locator('#activity-panel-content .plan-head .pbar i').evaluateAll(items => items.map(item => item.className)), ['ok', 'ok', 'now', '', 'warn']);
+    assert.equal(await page.locator('#activity-panel-content .plan-mark.ring').count(), 1, 'The running item spins');
+    assert.equal(await page.locator('#activity-panel-content .plan-legend > span').count(), 5);
+    assert.match(await page.locator('#activity-panel-content .plan-box strong').textContent(), /^Aggiornato alle \d{2}:\d{2}$/);
+
+    // Parallel tasks share a box; a line joins each step to the next and is green once the step is done (prototype .prow.link / .pgroup.link).
     assert.deepEqual(await page.locator('#activity-panel-content .plan-group .plan-row').allTextContents(), ['Implementare la parte A', 'Implementare la parte B']);
-    const links = await panelRows.evaluateAll(rows => rows.map((row, index) => {
-      if (!row.classList.contains('is-linked')) return null;
-      const after = getComputedStyle(row, '::after'), next = rows[index + 1];
+    assert.equal(await page.locator('#activity-panel-content .plan-group > small').textContent(), 'in parallelo · dopo «Scrivere il test»');
+    const links = await panelRows.evaluateAll(rows => rows.map(row => {
+      if (!row.classList.contains('link')) return null;
+      const after = getComputedStyle(row, '::after'), next = row.nextElementSibling;
       const end = row.getBoundingClientRect().top + parseFloat(after.top) + parseFloat(after.height);
-      const start = row.getBoundingClientRect().top + row.querySelector('.plan-mark').offsetTop + 15;
-      return {done:row.classList.contains('is-linked-done'), cross:row.style.getPropertyValue('--plan-cross'), color:after.backgroundColor,
-        below:parseFloat(after.top) - (row.querySelector('.plan-mark').offsetTop + 15), gap:next.getBoundingClientRect().top + next.querySelector('.plan-mark').offsetTop - end, start};
+      const mark = row.querySelector('.plan-mark');
+      return {done:row.classList.contains('ok'), toBox:row.classList.contains('to-box'), color:after.backgroundColor,
+        left:parseFloat(after.left) + parseFloat(after.width) / 2 - (mark.offsetLeft + mark.offsetWidth / 2), below:parseFloat(after.top) - (mark.offsetTop + mark.offsetHeight),
+        gap:next.classList.contains('plan-group') ? next.getBoundingClientRect().top - end : next.getBoundingClientRect().top + next.querySelector('.plan-mark').offsetTop - end};
     }));
-    assert.deepEqual(links.map(link => link && [link.done, link.cross]), [[true, '0'], [true, '1'], null, [false, '1'], null]);
+    assert.deepEqual(links.map(link => link && [link.done, link.toBox]), [[true, false], [true, true], null, null, null]);
     for (const link of links.filter(Boolean)) {
-      assert.ok(Math.abs(link.below - 3) < 0.6 && Math.abs(link.gap - 3) < 0.6, `The line leaves and meets the marks with a 3px gap: ${JSON.stringify(link)}`);
+      assert.ok(Math.abs(link.left) < 0.6 && Math.abs(link.below - 2) < 0.6, `The line leaves from under the mark: ${JSON.stringify(link)}`);
+      assert.ok(Math.abs(link.gap - (link.toBox ? 0 : 2)) < 0.6, `The line meets the next mark, or the box border: ${JSON.stringify(link)}`);
     }
-    assert.equal(links[0].color, 'rgba(62, 232, 128, 0.55)');
-    assert.equal(links[3].color, 'rgb(65, 63, 86)');
+    assert.equal(links[0].color, 'rgba(134, 217, 160, 0.55)');
+    const box = await page.locator('#activity-panel-content .plan-group').evaluate(node => ({link:node.classList.contains('link'), ok:node.classList.contains('ok'), color:getComputedStyle(node, '::after').backgroundColor}));
+    assert.deepEqual(box, {link:true, ok:false, color:'rgb(65, 63, 86)'}, 'The box joins the item waiting for it, grey while it runs');
     const shots = resolve(__dirname, '../../.artifact/plan');mkdirSync(shots, {recursive:true});
     await page.screenshot({path:resolve(shots, 'plan-desktop.png')});
     await page.evaluate(() => setBrowserWidth(360, false));
@@ -125,13 +137,13 @@ const assert = require('node:assert/strict');
     const first = [{id:'x', title:'Raccogliere i requisiti', status:'done'}, {id:'y', title:'Scrivere il codice', status:'in_progress'}, {id:'z', title:'Provare', status:'pending'}];
     await live('q1', {status:'completed', plan:first});
     await settle();
-    assert.equal(await dockGroup.locator('.plan-count').textContent(), '1/3');
+    assert.equal(await dockGroup.locator('.plan-count').textContent(), '1 di 3');
     assert.equal(await panelRows.count(), 3);
     assert.equal(await page.locator('#activity-panel-content .plan-group, #activity-panel-content .is-linked').count(), 0, 'A list without prerequisites is plain');
     assert.equal(await dockGroup.locator('[data-activity-focus="all:plan"]').count(), 0, 'Three items fit the card');
     await live('q1', {status:'completed', plan:first.map(item => ({...item, status:item.id === 'z' ? 'in_progress' : 'done'}))});
     await settle();
-    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2/3', 'Later updates replace the list in place');
+    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2 di 3', 'Later updates replace the list in place');
     assert.equal(await page.locator('#activity-panel-content .plan-summary').textContent(), '2 di 3 completati');
 
     // The finished turn keeps it, and a newer empty list clears it.
@@ -141,7 +153,7 @@ const assert = require('node:assert/strict');
     });
     await page.waitForFunction(() => !state.busy);
     await settle();
-    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2/3', 'The saved turn is the source after the run');
+    assert.equal(await dockGroup.locator('.plan-count').textContent(), '2 di 3', 'The saved turn is the source after the run');
     await page.evaluate(() => {
       state.messages.push({role:'assistant', content:'Piano chiuso.', activity:[{kind:'tool', id:'q2', action:'update_plan', status:'completed', plan:[]}]});
       renderMessages();

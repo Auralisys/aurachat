@@ -533,10 +533,11 @@ function renderActivity() {
   };
   if (activity.conversationId !== state.activeConversationId) {
     activity.conversationId = state.activeConversationId;activity.selected = null;activity.filter = 'all';
-    activity.visible = true;
+    activity.visible = typeof trainingAgentId !== 'function' || !trainingAgentId(); // v3:grill: the training chat opens without the summary dock (screen-05)
     for (const tab of browserPage.tabs.filter(tab => tab.section)) {tab.selected = null;tab.filter = 'all';tab.scroll = 0;}
     if (state.activeConversationId) {refreshActivityShells(state.activeConversationId);refreshPermissionRequests(state.activeConversationId);refreshQuestions(state.activeConversationId);}
   }
+  if (!grillPanel.visited.has(state.activeConversationId)) queueMicrotask(grillPanelChatChanged); // v3:grill
   activity.section = activePanelTab()?.section || null;
   renderBrowser();
   const dock = $('#activity-dock'), items = activityItems();
@@ -613,6 +614,12 @@ function renderActivity() {
     header.hidden = true;
     const scroll = content.scrollTop;
     renderPlanPanel(content, items.plan);content.scrollTop = scroll;restoreFocus();return;
+  }
+  if (isGrillPanelSection(activity.section)) { // v3:grill
+    content._reference = null;
+    header.hidden = true;
+    const scroll = content.scrollTop;
+    renderGrillPanel(content, activity.section);content.scrollTop = scroll;restoreFocus();return;
   }
   const section = activity.section, selected = items[section].find(item => item.id === activity.selected);
   // Lists are titled by their tab; only a detail view needs its own header.

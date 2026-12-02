@@ -108,66 +108,199 @@ async function refreshQuestions(conversationId) {
   }
 }
 
+// v3:grill — the card follows the approved grill design (super-agent-anteprima.html, screens 05/06): one request at
+// a time with a «1 di 2» selector, titled steps, recommended answer and its reason. Behaviour and payloads are unchanged.
+const questionShown = new Map();
+
+function questionText(key, values = {}) {
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), t(key));
+}
+
+function questionCount(key, count) { return questionText(`${key}_${count === 1 ? 'one' : 'many'}`, {count}); }
+
+function questionFilled(answer) { return answer.action !== 'skip' && (answer.selected.length > 0 || !!answer.custom.trim()); }
+
+function questionElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function questionIconButton(glyph, label, className = '') {
+  const button = questionElement('button', `icon-btn ${className}`.trim());button.type = 'button';
+  button.setAttribute('aria-label', label);button.title = label;button.append(grillIcon(glyph));
+  return button;
+}
+
+function questionSummary(questions, answers, index, step, batch) {
+  if (!step) return '';
+  if (!batch) return `${questionCount('grill.questions', step.total)} · ${questionCount('grill.answers', step.current - 1)}`;
+  return `${questionCount('grill.questions', questions.length)} · ${questionCount('grill.answers', answers.filter((answer, i) => i !== index && questionFilled(answer)).length)}`;
+}
+
+function questionStepLabel(question, number, round) {
+  const title = question?.title?.trim() || '';
+  if (round) return title ? `Q${number} · ${title}` : `Q${number}`;
+  return title || questionText('grill.step_fallback', {n:number});
+}
+
+function questionSteps(questions, answers, index, step, round, batch) {
+  const total = step.total, current = step.current - 1;
+  const steps = questionElement('div', 'steps');steps.style.setProperty('--n', total);
+  steps.setAttribute('role', 'progressbar');steps.setAttribute('aria-label', t('grill.progress'));
+  steps.setAttribute('aria-valuemin', '1');steps.setAttribute('aria-valuemax', String(total));steps.setAttribute('aria-valuenow', String(current + 1));
+  steps.setAttribute('aria-valuetext', questionText(round ? 'grill.round_of' : 'grill.question_of', {current:current + 1, total}));
+  for (let i = 0; i < total; i++) {
+    // Dependent steps arrive one at a time, so only the current one has a title to show.
+    const question = batch ? questions[i] : i === current ? questions[0] : null;
+    const segment = questionElement('span', '', questionStepLabel(question, i + 1, round));
+    if (i < current) segment.className = batch && answers[i]?.action === 'skip' ? 'skip' : 'done';
+    if (i === current) segment.className = 'now';
+    steps.append(segment);
+  }
+  return steps;
+}
+
+function questionHint(question, id) {
+  const count = Math.min((question.choices || []).length, 9);
+  if (!count) return null;
+  const hint = questionElement('p', 'hint question-hint');hint.id = id;
+  const key = number => questionElement('kbd', '', String(number));
+  hint.append(`${t(question.multi_select ? 'grill.hint_multi' : 'grill.hint_single')} · `, key(1));
+  if (count > 1) hint.append('–', key(count));
+  hint.append(` ${t(question.multi_select ? 'grill.keys_tick' : 'grill.keys_pick')}`);
+  return hint;
+}
+
+function questionWhy(text) {
+  const box = questionElement('div', 'why');
+  const body = questionElement('span', 'why__body'), clamp = questionElement('span', 'why__text');
+  clamp.append(questionElement('b', '', t('grill.why')), ` ${text}`);
+  const more = questionElement('button', 'why__more', t('grill.more'));more.type = 'button';more.hidden = true;more.setAttribute('aria-expanded', 'false');
+  more.onclick = () => {
+    const open = box.classList.toggle('is-open');
+    more.textContent = t(open ? 'grill.less' : 'grill.more');more.setAttribute('aria-expanded', String(open));
+  };
+  body.append(clamp, more);box.append(grillIcon('sparkle'), body);
+  // Long reasons are clamped to three lines; the toggle appears only when something is actually cut.
+  new ResizeObserver(() => {if (!box.classList.contains('is-open')) more.hidden = clamp.scrollHeight <= clamp.clientHeight + 1;}).observe(clamp);
+  return box;
+}
+
+// Fills every draft with the recommended answers; nothing is sent until the user submits.
+function acceptRecommended(questions, answers) {
+  questions.forEach((question, i) => {
+    const value = question.recommended?.trim();
+    if (!value) return;
+    const choices = question.choices || [];
+    const picked = question.multi_select ? value.split(' | ').map(part => part.trim()).filter(part => choices.includes(part)) : choices.includes(value) ? [value] : [];
+    Object.assign(answers[i], {action:'answer', selected:picked, custom:picked.length ? answers[i].custom : value});
+  });
+}
+
+function questionRequestNav(item) {
+  const items = pendingQuestions(item.conversation_id);
+  if (items.length < 2) return null;
+  const position = Math.max(0, items.findIndex(other => other.id === item.id));
+  const nav = questionElement('span', 'req');
+  const show = offset => {
+    const next = items[(position + offset + items.length) % items.length];
+    questionShown.set(questionRecordKey(item.conversation_id), next.id);renderQuestions();
+    $('#question-requests legend')?.focus({preventScroll:true});
+  };
+  const previous = questionIconButton('left', t('grill.request_prev')), next = questionIconButton('right', t('grill.request_next'));
+  previous.onclick = () => show(-1);next.onclick = () => show(1);
+  nav.append(previous, questionText('grill.request_of', {current:position + 1, total:items.length}), next);
+  return nav;
+}
+
+function questionRecordKey(conversationId) { return JSON.stringify([state.config.firebase_email, conversationId]); }
+
 function questionCard(item) {
-  const form = document.createElement('form');form.className = 'approval-card question-card';form.dataset.requestId = item.id;
+  const form = document.createElement('form');form.className = 'approval-card question-card grill grill-ui';form.dataset.requestId = item.id;
   const batch = Array.isArray(item.questions) && item.questions.length > 0;
   const questions = batch ? item.questions : [item];
   const index = item.draft.index, question = questions[index], draft = item.draft.answers[index];
-  const header = document.createElement('div');header.className = 'question-header';
-  const title = document.createElement('span');title.textContent = t('questions.title');
-  const close = document.createElement('button');close.type = 'button';close.className = 'icon-button';close.setAttribute('aria-label',t('questions.close'));close.append(icon('close'));
-  header.append(title, close);form.append(header);
-  const step = batch ? {current:index+1,total:questions.length} : item.step;
-  if (step) {
-    const label = t('questions.step').replace('{current}', step.current).replace('{total}', step.total);
-    const heading = document.createElement('div');heading.className = 'question-step';
-    const text = document.createElement('span');text.textContent = label;
-    const progress = document.createElement('progress');progress.max = step.total;progress.value = step.current;
-    progress.setAttribute('aria-label', label);
-    heading.append(text, progress);header.insertBefore(heading, close);
+  const round = Number.isInteger(item.round) && item.round > 0 ? item.round : null;
+  const step = batch ? (questions.length > 1 ? {current:index + 1, total:questions.length} : null) : item.step;
+  form.dataset.index = index;form.classList.toggle('is-round', !!round);
+  const header = questionElement('div', 'grill__head');
+  const title = questionElement('span', 't', round ? questionText('grill.round', {n:round}) : t(step ? 'grill.questions_title' : 'questions.title'));
+  const summary = questionElement('span', 's', questionSummary(questions, item.draft.answers, index, step, batch));
+  header.append(title, summary);
+  if (questions.some(q => q.recommended?.trim())) {
+    const accept = questionElement('button', 'btn ghost grill-accept');accept.type = 'button';
+    accept.append(grillIcon('checks'), questionElement('span', '', t('grill.accept_all')));accept.title = t('grill.accept_all');
+    accept.onclick = () => {acceptRecommended(questions, item.draft.answers);replaceCard();};
+    header.append(accept);
   }
+  const nav = questionRequestNav(item);
+  if (nav) header.append(nav);
+  const close = questionIconButton('x', t('questions.close'));
+  header.append(close);form.append(header);
+  if (step) form.append(questionSteps(questions, item.draft.answers, index, step, round, batch));
   const fieldset = document.createElement('fieldset');
-  const legend = document.createElement('legend');legend.textContent = question.question;
-  const hint = document.createElement('p');hint.className = 'question-hint';hint.id = `${item.id}-hint`;
-  hint.textContent = t(question.multi_select ? 'questions.multiple' : 'questions.single');
-  fieldset.setAttribute('aria-describedby', hint.id);fieldset.append(legend, hint);
+  const legend = questionElement('legend', 'q');legend.tabIndex = -1;
+  if (step) legend.append(questionElement('small', 'question-step', questionText(round ? 'grill.round_of' : 'grill.question_of', step)));
+  legend.append(question.question);
+  fieldset.append(legend);
+  const hint = questionHint(question, `${item.id}-hint`);
+  if (hint) {fieldset.setAttribute('aria-describedby', hint.id);fieldset.append(hint);}
+  const recommended = question.multi_select ? (question.recommended || '').split(' | ').map(part => part.trim()) : [question.recommended?.trim()];
+  const options = questionElement('div', 'opts');
   for (const [choiceIndex, choice] of (question.choices || []).entries()) {
-    const label = document.createElement('label');label.className = 'question-choice';
+    const label = questionElement('label', 'opt question-choice');
     const input = document.createElement('input');input.type = question.multi_select ? 'checkbox' : 'radio';input.name = 'choice';input.value = choice;
-    const number = document.createElement('span');number.className = 'question-choice__number';number.textContent = String(choiceIndex+1);number.setAttribute('aria-hidden','true');
-    const text = document.createElement('span');text.textContent = choice;
-    input.checked = draft.selected.includes(choice);
-    label.append(input, number, text);fieldset.append(label);
+    input.setAttribute('aria-label', choice);input.checked = draft.selected.includes(choice);
+    const mark = question.multi_select ? questionElement('span', 'check') : questionElement('span', 'radio');
+    if (question.multi_select) mark.append(grillIcon('check'));
+    mark.setAttribute('aria-hidden', 'true');
+    label.append(input, mark, questionElement('span', 'grow', choice));
+    if (recommended.includes(choice)) {
+      const pill = questionElement('span', 'pill acc', t('grill.recommended'));pill.setAttribute('aria-hidden', 'true');
+      input.setAttribute('aria-description', t('grill.recommended'));label.append(pill);
+    }
+    if (choiceIndex < 9) {const key = questionElement('kbd', '', String(choiceIndex + 1));key.setAttribute('aria-hidden', 'true');label.append(key);}
+    label.classList.toggle('is-on', input.checked);
+    options.append(label);
   }
-  form.dataset.index = index;
-  const customBox = document.createElement('div');customBox.className = 'question-custom';
-  const customTitle = document.createElement('label');customTitle.textContent = t('questions.custom');customTitle.htmlFor = `${item.id}-custom-${index}`;
-  const mic = document.createElement('button');mic.type = 'button';mic.className = 'icon-button question-custom__mic';mic.append(icon('mic'));
+  if (options.childElementCount) fieldset.append(options);
+  if (question.why?.trim()) fieldset.append(questionWhy(question.why.trim()));
+  const customBox = questionElement('div', 'free question-custom');
+  const custom = document.createElement('textarea');custom.id = `${item.id}-custom-${index}`;custom.name = 'custom';custom.rows = 1;custom.maxLength = QUESTION_CUSTOM_LIMIT;
+  custom.setAttribute('aria-label', t('questions.custom'));custom.placeholder = t('grill.placeholder');custom.value = draft.custom;
+  const mic = questionIconButton('mic', t('questions.dictate'), 'question-custom__mic');
   mic.onclick = () => startFieldVoice(questionVoiceTarget(item, index));
-  const customHead = document.createElement('div');customHead.className = 'question-custom__head';customHead.append(customTitle, mic);
-  const custom = document.createElement('textarea');custom.id = customTitle.htmlFor;custom.name = 'custom';custom.rows = 1;custom.maxLength = QUESTION_CUSTOM_LIMIT;
-  custom.placeholder = t('questions.custom_placeholder');custom.value = draft.custom;
+  customBox.append(custom, mic);
+  const strip = fieldVoiceStrip(() => cancelFieldVoice(questionVoiceMatcher(item.id, index)));strip.classList.add('rec');
+  fieldset.append(customBox, strip);
+  const error = questionElement('p', 'question-error qerr');error.setAttribute('role', 'alert');error.hidden = true;
+  const actions = questionElement('div', 'grill__foot approval-card__actions');
+  const skip = questionElement('button', 'btn ghost approval-deny', t('questions.skip'));skip.type = 'button';
+  const discuss = questionElement('button', 'btn ghost question-discuss', t('questions.discuss'));discuss.type = 'button';
+  const back = questionElement('button', 'btn secondary grill-back');back.type = 'button';back.hidden = index === 0;
+  back.setAttribute('aria-label', t('questions.back'));back.title = t('questions.back');
+  back.append(grillIcon('left'), questionElement('span', '', t('questions.back')));
+  const submit = questionElement('button', 'btn primary approval-allow', t(index < questions.length - 1 ? 'questions.next' : batch && questions.length > 1 ? 'grill.submit_all' : 'questions.submit'));
+  submit.type = 'submit';
   // Answering would drop a transcript that is still on its way: it has to finish or be cancelled first.
   const updateSubmit = () => {submit.disabled = (!draft.selected.length && !draft.custom.trim()) || !!questionDictationPhase(item.id);};
   form._updateSubmit = updateSubmit;
+  const syncChoices = () => {
+    for (const label of options.children) label.classList.toggle('is-on', label.querySelector('input').checked);
+  };
   fieldset.oninput = () => {
     draft.action = 'answer';
     draft.selected = [...fieldset.querySelectorAll('input:checked')].map(input => input.value);
     draft.custom = custom.value;
-    updateSubmit();
+    syncChoices();updateSubmit();
   };
-  customBox.append(customHead, custom, fieldVoiceStrip(() => cancelFieldVoice(questionVoiceMatcher(item.id, index))));fieldset.append(customBox);
-  const error = document.createElement('p');error.className = 'question-error';error.setAttribute('role', 'alert');error.hidden = true;
-  const actions = document.createElement('div');actions.className = 'approval-card__actions';
-  const discuss = document.createElement('button');discuss.type = 'button';discuss.className = 'question-discuss';discuss.textContent = t('questions.discuss');
-  const skip = document.createElement('button');skip.type = 'button';skip.className = 'approval-deny';skip.textContent = t('questions.skip');
-  const back = document.createElement('button');back.type = 'button';back.className = 'approval-deny';back.textContent = t('questions.back');back.hidden = index===0;
-  const submit = document.createElement('button');submit.type = 'submit';submit.className = 'approval-allow';submit.textContent = t(index<questions.length-1 ? 'questions.next' : 'questions.submit');
   updateSubmit();
-  const replaceCard = () => {
+  function replaceCard() {
     form.replaceWith(questionCard(item));syncQuestionVoice();$('#question-requests legend')?.focus({preventScroll:true});
     chatScroll.sync();
-  };
+  }
   back.onclick = () => {dropQuestionRecording(item.id);item.draft.index--;replaceCard();};
   const respond = async action => {
     const selected = action === 'answer' ? [...fieldset.querySelectorAll('input:checked')].map(input => input.value) : [];
@@ -202,14 +335,20 @@ function questionCard(item) {
   form.onsubmit = event => {event.preventDefault();respond('answer');};
   form.onkeydown = event => {
     if (event.key === 'Escape' && ['preparing', 'recording'].includes(form._voicePhase)) {
-      event.preventDefault();event.stopPropagation();cancelFieldVoice(questionVoiceMatcher(item.id, index));
+      event.preventDefault();event.stopPropagation();cancelFieldVoice(questionVoiceMatcher(item.id, index));return;
     }
+    // 1–9 pick or tick the numbered options, except while typing a note.
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.target.closest('textarea')) return;
+    const choice = /^[1-9]$/.test(event.key) && fieldset.querySelectorAll('input[name="choice"]')[Number(event.key) - 1];
+    if (!choice || fieldset.disabled) return;
+    event.preventDefault();
+    choice.checked = choice.type === 'checkbox' ? !choice.checked : true;choice.focus();
+    fieldset.dispatchEvent(new Event('input', {bubbles:true}));
   };
   discuss.onclick = () => respond('discuss');
   skip.onclick = () => respond('skip');close.onclick = () => respond('cancel');
-  legend.tabIndex = -1;
-  const content = document.createElement('div');content.className = 'question-content';content.append(fieldset);
-  actions.append(discuss, back, skip, submit);form.append(content, error, actions);
+  const content = questionElement('div', 'question-content');content.append(fieldset);
+  actions.append(skip, discuss, questionElement('span', 'grow'), back, submit);form.append(content, error, actions);
   return form;
 }
 
@@ -218,14 +357,24 @@ function renderQuestions() {
   if (!tray) {
     tray = document.createElement('section');tray.id = 'question-requests';tray.setAttribute('aria-label', t('questions.waiting'));tray.setAttribute('aria-live','polite');$('.composer').prepend(tray);
   }
-  const items = pendingQuestions(state.activeConversationId);
+  const items = pendingQuestions(state.activeConversationId), key = questionRecordKey(state.activeConversationId);
+  // One request is on screen at a time; the «1 di 2» selector moves between the pending ones.
+  const shown = items.find(item => item.id === questionShown.get(key)) || items[0];
+  if (shown) questionShown.set(key, shown.id);else questionShown.delete(key);
   const focused = tray.contains(document.activeElement);
-  const existing = new Map([...tray.children].map(card => [card.dataset.requestId, card]));
-  for (const item of items) {
-    if (!existing.has(item.id)) tray.append(questionCard(item));
-    existing.delete(item.id);
+  for (const card of [...tray.children]) {
+    if (card.dataset.requestId === shown?.id) continue;
+    dropQuestionRecording(card.dataset.requestId);card.remove();
   }
-  for (const [id, card] of existing) {dropQuestionRecording(id);card.remove();}
+  const current = tray.querySelector('.question-card');
+  if (shown && !current) tray.append(questionCard(shown));
+  else if (current) {
+    // A request arriving or leaving only changes the selector: the card being typed in stays put.
+    const nav = questionRequestNav(shown), old = current.querySelector('.grill__head .req');
+    if (old && nav) old.replaceWith(nav);
+    else if (old) old.remove();
+    else if (nav) current.querySelector('.grill__head > .icon-btn:last-child').before(nav);
+  }
   tray.hidden = !items.length;
   syncQuestionVoice();
   chatScroll.sync();

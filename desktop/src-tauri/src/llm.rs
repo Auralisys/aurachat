@@ -1492,7 +1492,7 @@ impl Completion<'_> {
                     tool_progress(&tool_event);
                     let mut result = if name == "ask_user" {
                         if let Some(runtime) = &self.runtime {
-                            match crate::questions::ask(runtime, agent.and_then(|a|a["id"].as_str()).map(String::from), arguments).await {
+                            match crate::questions::ask(runtime, agent.and_then(|a|a["id"].as_str()).map(String::from), arguments, Some(event_id.as_str())).await { // v3:grill source
                                 Ok(answer) => answer,
                                 Err(error) => serde_json::json!({"error":error}),
                             }

@@ -93,3 +93,120 @@
     },
   };
 })();
+
+// v3:grill — what the tabbed panel and the training cards read (piano §8, §11): the chats Rodrigo follows with their
+// tool, his queue and permissions, his grilling decisions as the prototype draws them, profile versions and tests.
+(() => {
+  const fixture = window.__agentsFixture, base = fixture.handle.bind(fixture), now = fixture.now, minute = 60_000;
+  const clone = value => structuredClone(value);
+  const follows = {
+    rodrigo:[
+      {conversation_id:'c-codex', title:'Spalletta e ganci', state:'failed', tool:'Codex'},
+      {conversation_id:'c-ui', title:'Refactor UI Spazio cliente Auralisys', state:'running', tool:'AuraChat'},
+      {conversation_id:'c-claude', title:'Auralisys · 3 agosto', state:'done', tool:'Claude'},
+      {conversation_id:'c-review', title:'Revisione agenti always-on', state:'done_today', tool:'Copilot'},
+    ],
+  };
+  const queue = {
+    rodrigo:[
+      {id:'t-r1', agent_id:'rodrigo', from_agent:null, title:'Avvisarti quando Codex si azzera', state:'queued', project_id:null, conversation_id:null, note:'mar 17:47', created_at:now, updated_at:now},
+      {id:'t-r2', agent_id:'rodrigo', from_agent:null, title:'Riepilogo settimanale dei progetti', state:'queued', project_id:null, conversation_id:null, note:'ven 18:00', created_at:now, updated_at:now},
+    ],
+  };
+  const modes = {rodrigo:'full', greta:'auto'};
+  let order = 0;
+  const node = (id, parent_id, title, extra = {}) => ({id, chat_id:'train-rodrigo', agent_id:'rodrigo', parent_id, question:extra.question ?? (parent_id ? `${title}?` : ''),
+    title, recommended:null, why:null, options:[], answer:null, state:'open', round:1, source_message_id:null, created_at:now - 600 * minute + (order++) * minute, updated_at:now, ...extra});
+  const nodes = [
+    node('g-tasks', null, 'Compiti', {question:''}),
+    node('g-t1', 'g-tasks', 'Riprendere le chat interrotte', {state:'decided'}),
+    node('g-t2', 'g-tasks', 'Riepilogo quotidiano', {state:'decided'}),
+    node('g-limits', null, "Limiti d'uso", {question:''}),
+    node('g-l1', 'g-limits', 'Avviso prima del blocco', {state:'decided', answer:'al 90%'}),
+    node('g-l2', 'g-limits', 'Dove continuare', {question:'Quando Codex si blocca, dove continuo il lavoro?', round:2,
+      recommended:'Claude', why:'Hai detto che preferisci Claude a DeepSeek per il codice.', options:['Claude', 'DeepSeek', 'Chiedimelo ogni volta']}),
+    node('g-pr', null, 'Pull request', {question:''}),
+    node('g-p1', 'g-pr', 'Aprire PR senza chiedere', {round:2}),
+    node('g-p2', 'g-pr', 'Chi le revisiona', {round:2}),
+    node('g-notify', null, 'Notifiche', {question:''}),
+    node('g-n1', 'g-notify', 'Finestra di 30 minuti', {state:'decided'}),
+    node('g-n2', 'g-notify', 'Lingua e tono', {state:'decided'}),
+    node('g-n3', 'g-notify', 'Orari di silenzio', {state:'deferred'}),
+  ];
+  const day = 24 * 60 * minute;
+  const examples = {
+    rodrigo:['Codex si è fermato a metà della PR', 'Mi riassumi la settimana?', 'Claude ha finito i token', 'Apri una PR per il fix',
+      'Notifica alle 23:30', 'Chi revisiona la PR #214?'].map((prompt, index) => ({id:`ex-r${index + 1}`, agent_id:'rodrigo', prompt, expected:'Come da profilo',
+      observed:'Come da profilo', model:'demo', profile_version:7, status:'pass', source_ref:null, created_at:now - 10 * day, run_at:now - day})),
+  };
+  const versions = {
+    rodrigo:[
+      {id:'pv-rodrigo-8', agent_id:'rodrigo', version:8, state:'draft', compiled:'', author:'agent:rodrigo', mandate_id:null, created_at:now, applied_at:null,
+        rules:[{id:'r15', text:'Quando Codex si blocca continua su Claude, non su DeepSeek.', section:"Limiti d'uso", source_refs:[{kind:'message', label:'Dalla tua risposta alla Q2 del giro 2'}]}],
+        diff:[{op:'add', rule_id:'r15', after:'Quando Codex si blocca continua su Claude, non su DeepSeek.'},
+          {op:'edit', rule_id:'r4', before:'Avvisami quando i limiti finiscono.', after:'Avvisami quando i limiti arrivano al 90%.'},
+          {op:'remove', rule_id:'r9', before:'Chiedimi sempre prima di aprire una PR.'}]},
+      {id:'pv-rodrigo-7', agent_id:'rodrigo', version:7, state:'applied', compiled:'', author:'user', mandate_id:null, created_at:now - day, applied_at:now - day,
+        rules:[{id:'r13', text:'Le notifiche sul telefono solo se mi hai aperto negli ultimi 30 minuti.', section:'Notifiche', source_refs:[{kind:'message', label:'Dalla tua risposta alla Q3 del giro 1'}]},
+          {id:'r7', text:'Il riepilogo settimanale si manda il venerdì alle 18:00, non il lunedì.', section:'Compiti', source_refs:[{kind:'message', label:'Dalla tua risposta alla Q2 del giro 1'}]}],
+        diff:[{op:'add', rule_id:'r13', after:'Le notifiche sul telefono solo se mi hai aperto negli ultimi 30 minuti.'},
+          {op:'edit', rule_id:'r7', before:'Il riepilogo settimanale si manda il lunedì alle 9:00.', after:'Il riepilogo settimanale si manda il venerdì alle 18:00, non il lunedì.'}]},
+      {id:'pv-rodrigo-6', agent_id:'rodrigo', version:6, state:'superseded', rules:[], compiled:'', author:'user', mandate_id:null, created_at:now - 5 * day, applied_at:now - 5 * day, diff:[]},
+    ],
+  };
+  const find = (id, versionId) => {const found = (versions[id] || []).find(item => item.id === versionId);if (!found) throw 'version_not_found';return found;};
+  const changed = (event, payload) => window.__emit?.(event, payload);
+  const agentOf = id => fixture.agents.find(agent => agent.id === id);
+  const handlers = {
+    agent_get:async args => {
+      const detail = await base('agent_get', args);
+      return {...detail, follows:clone(follows[args.id] || detail.follows), tasks:[...detail.tasks, ...clone(queue[args.id] || [])], permission_mode:modes[args.id] || detail.permission_mode};
+    },
+    grill_nodes:({agent_id, chat_id}) => {
+      const list = window.__grillNodes || nodes;
+      return clone(list.filter(item => (!agent_id || (item.agent_id ?? agent_id) === agent_id) && (!chat_id || item.chat_id === chat_id)));
+    },
+    grill_node_update:({id, patch}) => {
+      const list = window.__grillNodes || nodes, found = list.find(item => item.id === id);
+      if (!found) throw 'grill_node_not_found';
+      Object.assign(found, 'answer' in (patch || {}) ? {answer:patch.answer} : {}, patch?.state ? {state:patch.state} : {}, {updated_at:now + 1});
+      changed('grill-changed', {chat_id:found.chat_id, ids:[id]});return clone(found);
+    },
+    agent_examples:({id}) => clone(examples[id] || []),
+    agent_examples_run:({id, example_ids}) => {
+      const list = (examples[id] || []).filter(item => !example_ids?.length || example_ids.includes(item.id));
+      list.forEach(item => Object.assign(item, {run_at:now + 1, status:window.__exampleStatus?.[item.id] || 'pass', observed:window.__exampleObserved?.[item.id] || item.expected}));
+      changed('agents-changed', {ids:[id]});return clone(list);
+    },
+    agent_profile_versions:({id}) => clone(versions[id] || []),
+    agent_profile_apply:({id, version_id}) => {
+      const draft = find(id, version_id);
+      if (draft.state !== 'draft') throw 'version_not_draft';
+      (versions[id] || []).forEach(item => {if (item.state === 'applied') item.state = 'superseded';});
+      Object.assign(draft, {state:'applied', applied_at:now + 1});
+      const agent = agentOf(id);if (agent) agent.profile_version = draft.version;
+      changed('agents-changed', {ids:[id]});return clone(draft);
+    },
+    agent_profile_reject:({id, version_id}) => {
+      const draft = find(id, version_id);
+      if (draft.state !== 'draft') throw 'version_not_draft';
+      draft.state = 'rejected';changed('agents-changed', {ids:[id]});return clone(draft);
+    },
+    agent_profile_restore:({id, version}) => {
+      const list = versions[id] || [], source = list.find(item => item.version === version);
+      if (!source) throw 'version_not_found';
+      list.forEach(item => {if (item.state === 'applied') item.state = 'superseded';});
+      const next = {...clone(source), id:`pv-${id}-${Math.max(...list.map(item => item.version)) + 1}`, version:Math.max(...list.map(item => item.version)) + 1,
+        state:'applied', author:'user', created_at:now + 1, applied_at:now + 1, diff:[]};
+      list.unshift(next);
+      const agent = agentOf(id);if (agent) agent.profile_version = next.version;
+      changed('agents-changed', {ids:[id]});return clone(next);
+    },
+  };
+  fixture.grill = {nodes, follows, queue, examples, versions};
+  fixture.handle = (cmd, args = {}) => {
+    if (!Object.hasOwn(handlers, cmd)) return base(cmd, args);
+    if (cmd !== 'agent_get') fixture.calls.push([cmd, clone(args)]); // agent_get logs itself through the base handler
+    return Promise.resolve().then(() => handlers[cmd](args));
+  };
+})();
