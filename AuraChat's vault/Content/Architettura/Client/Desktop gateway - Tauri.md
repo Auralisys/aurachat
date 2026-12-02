@@ -1968,7 +1968,8 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
   sessioni esterne recenti (bloccate, interrotte o in corso negli ultimi 7
   giorni, massimo 5), con strumento e stato.
 
-Non collegato: nessuna vista dell'interfaccia ascolta `ext-sessions-changed`;
-le sessioni compaiono nella card del dossier e nel pannello dell'agente, che si
-aggiorna con `agents-changed`. Verifiche: suite Rust 296 passati, 0 falliti,
+Quando una scansione cambia delle sessioni (`ext-sessions-changed`), le card
+del dossier che le mostrano rileggono lo stato, mentre il contesto dell'agente
+nel pannello e l'elenco degli agenti si aggiornano senza perdere quanto
+mostrato. Verifiche: suite Rust 296 passati, 0 falliti,
 16 ignorati.
