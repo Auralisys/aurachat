@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'prompt_edit.dart';
+import 'ui.dart';
 
 class EditPromptDialog extends StatefulWidget {
   const EditPromptDialog({super.key, required this.prompt});
@@ -78,51 +79,57 @@ class ChatActionsMenu extends StatelessWidget {
   final bool canModify, canCopy;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<ChatAction>(
-    tooltip: 'Opzioni chat',
-    icon: const Icon(Icons.more_horiz_rounded),
-    constraints: const BoxConstraints(minWidth: 200),
-    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-    onSelected: onSelected,
-    itemBuilder: (context) => [
-      const PopupMenuItem(
-        value: ChatAction.recap,
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.fact_check_outlined),
-          title: Text('Attività e cambiamenti'),
-          subtitle: Text('Git, output, fonti e agenti'),
-        ),
+  Widget build(BuildContext context) => GlassSurface(
+    child: PopupMenuButton<ChatAction>(
+      tooltip: 'Opzioni chat',
+      icon: const Icon(Icons.more_horiz_rounded),
+      constraints: const BoxConstraints(minWidth: 200),
+      style: glassButtonStyle().copyWith(
+        fixedSize: const WidgetStatePropertyAll(Size.square(48)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      const PopupMenuDivider(),
-      PopupMenuItem(
-        value: ChatAction.rename,
-        enabled: canModify,
-        child: const ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.edit_outlined),
-          title: Text('Rinomina chat'),
+      onSelected: onSelected,
+      itemBuilder: (context) => [
+        const PopupMenuItem(
+          value: ChatAction.recap,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.fact_check_outlined),
+            title: Text('Attività e cambiamenti'),
+            subtitle: Text('Git, output, fonti e agenti'),
+          ),
         ),
-      ),
-      PopupMenuItem(
-        value: ChatAction.copy,
-        enabled: canCopy,
-        child: const ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.copy_outlined),
-          title: Text('Copia conversazione'),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: ChatAction.rename,
+          enabled: canModify,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.edit_outlined),
+            title: Text('Rinomina chat'),
+          ),
         ),
-      ),
-      PopupMenuItem(
-        value: ChatAction.delete,
-        enabled: canModify,
-        child: const ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.delete_outline_rounded),
-          title: Text('Elimina chat'),
+        PopupMenuItem(
+          value: ChatAction.copy,
+          enabled: canCopy,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.copy_outlined),
+            title: Text('Copia conversazione'),
+          ),
         ),
-      ),
-    ],
+        PopupMenuItem(
+          value: ChatAction.delete,
+          enabled: canModify,
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.delete_outline_rounded),
+            title: Text('Elimina chat'),
+          ),
+        ),
+      ],
+    ),
   );
 }
 

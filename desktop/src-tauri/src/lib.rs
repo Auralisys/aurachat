@@ -2,6 +2,8 @@ mod config;
 mod folder_access;
 mod data;
 mod firestore;
+#[cfg(test)]
+mod firestore_fake;
 mod llm;
 mod window_state;
 mod mcp;
@@ -28,6 +30,16 @@ mod updates;
 mod browser;
 mod computer;
 mod balance;
+mod localdb;
+mod store;
+mod sync;
+mod migration_v3;
+mod super_agents;
+mod registry;
+mod agent_notice;
+mod grill;
+// v3:registry
+mod pm;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +89,8 @@ pub struct AppState {
     user: Mutex<Option<UserConfig>>,
     data: Mutex<ChatData>,
     data_loaded: AtomicBool,
+    /// Local `aurachat.db` of each signed-in account: the source of the history.
+    store: store::Store,
     firestore: Firestore,
     client: reqwest::Client,
     quitting: AtomicBool,
@@ -444,6 +458,11 @@ async fn logout(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Res
     cfg.refresh_token.clear();
     cfg.save(&state.config_dir)?;
     *state.config.lock().unwrap() = cfg;
+    if let Some(owner) = state.firestore.uid() {
+        sync::stop(&owner);
+        state.permissions.lock().unwrap().forget(&owner);
+        state.store.forget(&owner);
+    }
     state.firestore.logout();
     *state.user.lock().unwrap() = None;
     *state.data.lock().unwrap() = ChatData::default();
@@ -461,20 +480,26 @@ fn get_locale(lang: String) -> String {
     }
 }
 
-// ===== Cronologia (Firestore `users/{uid}.tree`) =====
+// ===== Cronologia (`aurachat.db` locale, sincronizzato con Firestore v3) =====
+
+/// Opens the account's `aurachat.db`, loading its saved permission modes the first time.
+pub(crate) fn account_db(state: &AppState, uid: &str) -> Result<std::sync::Arc<localdb::LocalDb>, String> {
+    let db = state.store.db(uid)?;
+    let mut permissions = state.permissions.lock().unwrap();
+    if !permissions.loaded(uid) { permissions.load_account(uid, &db, &state.config_dir)?; }
+    Ok(db)
+}
 
 #[tauri::command]
-async fn get_data(state: tauri::State<'_, AppState>) -> Result<ChatData, String> {
+async fn get_data(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ChatData, String> {
     if !state.data_loaded.load(Ordering::SeqCst) {
         let auth = firebase_auth(&state)?;
         let uid = ensure_uid(&state, &auth).await?;
-        let tree = match state.firestore.load_tree(&uid, &auth).await {
-            Err(e) if e == "history_migration_required" => {
-                state.firestore.migrate_user_tree(&uid,&auth,&state.config_dir.join("migration-backups")).await?;
-                state.firestore.load_tree(&uid,&auth).await?
-            },
-            result => result?,
-        };
+        account_db(&state, &uid)?;
+        // Downloads the history only the first time on this computer; later opens read it locally.
+        sync::open(&app, &uid, &auth).await?;
+        let tree = state.store.load_tree(&uid)?;
+        state.reference_access.lock().unwrap().retain_chats(&uid, &tree);
         *state.data.lock().unwrap() = tree;
         state.data_loaded.store(true, Ordering::SeqCst);
     }
@@ -482,16 +507,77 @@ async fn get_data(state: tauri::State<'_, AppState>) -> Result<ChatData, String>
 }
 
 #[tauri::command]
-async fn refresh_data(state: tauri::State<'_, AppState>) -> Result<ChatData, String> {
-    if !state.data_loaded.load(Ordering::SeqCst) { return get_data(state).await; }
+async fn refresh_data(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<ChatData, String> {
+    if !state.data_loaded.load(Ordering::SeqCst) { return get_data(app, state).await; }
     let _save = state.history_save_lock.lock().await;
     let auth = firebase_auth(&state)?;
     let uid = ensure_uid(&state, &auth).await?;
     let local = state.data.lock().unwrap().clone();
-    let tree = state.firestore.refresh_tree_preserving_history(&uid, &auth, &local).await?;
+    let tree = state.store.refreshed(&uid, &local)?;
     *state.data.lock().unwrap() = tree.clone();
     state.reference_access.lock().unwrap().retain_chats(&uid, &tree);
     Ok(tree)
+}
+
+/// The window came back to the foreground: pull now instead of at the next 20-second tick.
+#[tauri::command]
+fn sync_now() { sync::wake(); }
+
+#[tauri::command]
+async fn history_migration_status(state: tauri::State<'_, AppState>) -> Result<migration_v3::Status, String> {
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    migration_v3::status(&state.firestore, &auth, &uid).await
+}
+
+/// What `migrate_history_v3` would do and what blocks it. Reads the account, writes nothing.
+#[tauri::command]
+async fn history_migration_preflight(state: tauri::State<'_, AppState>) -> Result<migration_v3::Preflight, String> {
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    let device = companion::identity().0;
+    migration_v3::preflight(&state.firestore, &auth, &uid, &state.config_dir.join("migration-backups"), Some(&device)).await
+}
+
+/// Explicit v2 -> v3 move of the account (plan, "Migrazione"); AuraChat must be closed everywhere else.
+#[tauri::command]
+async fn migrate_history_v3(state: tauri::State<'_, AppState>) -> Result<migration_v3::Outcome, String> {
+    let _account = state.account_lock.lock().await;
+    if !state.running_chats.lock().unwrap().is_empty() { return Err("account_busy".into()); }
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    sync::stop(&uid);
+    let outcome = migration_v3::migrate(&state.firestore, &auth, &uid, &state.config_dir.join("migration-backups")).await?;
+    // The next `get_data` fills `aurachat.db` with a full pull.
+    state.data_loaded.store(false, Ordering::SeqCst);
+    Ok(outcome)
+}
+
+/// What `rollback_history_v3` would restore and lose. Reads the account, writes nothing.
+#[tauri::command]
+async fn rollback_history_preview(state: tauri::State<'_, AppState>, backup: Option<String>) -> Result<migration_v3::Rollback, String> {
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    let path = migration_v3::backup_for(&state.config_dir.join("migration-backups"), &uid, backup)?;
+    migration_v3::rollback_preview(&state.firestore, &auth, &uid, &path).await
+}
+
+/// Puts the account back to the v2 index from a backup. Refused with `rollback_has_v3_writes` when
+/// the account changed since the migration, unless `accept_loss` is true (see `migration_v3::rollback`).
+#[tauri::command]
+async fn rollback_history_v3(state: tauri::State<'_, AppState>, backup: Option<String>, accept_loss: Option<bool>) -> Result<migration_v3::Rollback, String> {
+    let _account = state.account_lock.lock().await;
+    if !state.running_chats.lock().unwrap().is_empty() { return Err("account_busy".into()); }
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    let path = migration_v3::backup_for(&state.config_dir.join("migration-backups"), &uid, backup)?;
+    sync::stop(&uid);
+    let restored = migration_v3::rollback(&state.firestore, &auth, &uid, &path, accept_loss.unwrap_or(false)).await?;
+    let db = account_db(&state, &uid)?;
+    migration_v3::forget_sync(&db)?;
+    *state.data.lock().unwrap() = ChatData::default();
+    state.data_loaded.store(false, Ordering::SeqCst);
+    Ok(restored)
 }
 
 #[tauri::command]
@@ -501,13 +587,14 @@ async fn save_data(state: tauri::State<'_, AppState>, data: ChatData, base: Opti
     let _save = state.history_save_lock.lock().await;
     let mut data = data;
     data.bind_device_folders();
-    let data = if let Some(base) = base { ChatData::rebase(&base, &data, &state.data.lock().unwrap())? } else { data };
+    // Without an explicit base the UI edited the last tree it received; chats pulled meanwhile stay.
+    let mut base = base.unwrap_or_else(|| state.data.lock().unwrap().clone());
+    base.bind_device_folders();
     {
         let old = state.data.lock().unwrap();
         state.folder_access.lock().unwrap().validate_links(&uid, &old, &data)?;
     }
-    state.firestore.save_tree(&uid, &auth, &data).await?;
-    let data=state.firestore.cached_tree(&uid).unwrap_or(data);
+    let data = state.store.save_edit(&uid, Some(&base), &data)?;
     *state.data.lock().unwrap() = data.clone();
     state.reference_access.lock().unwrap().retain_chats(&uid, &data);
     state.data_loaded.store(true, Ordering::SeqCst);
@@ -524,9 +611,13 @@ async fn get_conversation(state:tauri::State<'_, AppState>, conversation_id:Stri
     let auth=firebase_auth(&state)?;
     let uid=ensure_uid(&state,&auth).await?;
     let _save = state.history_save_lock.lock().await;
-    if state.data.lock().unwrap().find_conversation(&conversation_id).is_none() { return Err("conversation_not_found".into()); }
-    let conversation=state.firestore.load_conversation(&uid,&auth,&conversation_id).await?;
-    if let Some(cached)=state.data.lock().unwrap().find_conversation_mut(&conversation_id) { *cached=conversation.clone(); }
+    let conversation=state.store.load_conversation(&uid,&conversation_id)?;
+    let mut tree=state.data.lock().unwrap();
+    match tree.find_conversation_mut(&conversation_id) {
+        Some(cached) => *cached=conversation.clone(),
+        // Pulled from another device after the sidebar was loaded.
+        None => *tree=state.store.refreshed(&uid,&tree)?,
+    }
     Ok(conversation)
 }
 
@@ -539,21 +630,10 @@ async fn set_conversation_model(state: tauri::State<'_, AppState>, conversation_
     if !user.models.contains_key(&model) { return Err("model_not_found".into()); }
     if state.running_chats.lock().unwrap().contains(&conversation_id) { return Err("chat_in_progress".into()); }
     let _save = state.history_save_lock.lock().await;
-    let needs_load = state.data.lock().unwrap().find_conversation(&conversation_id).is_some_and(|c| !c.messages_loaded);
-    if needs_load {
-        let conversation = state.firestore.load_conversation(&uid, &auth, &conversation_id).await?;
-        if let Some(cached) = state.data.lock().unwrap().find_conversation_mut(&conversation_id) { *cached = conversation; }
-    }
-    let tree = {
-        let mut data = state.data.lock().unwrap().clone();
-        let conversation = data.find_conversation_mut(&conversation_id).ok_or("conversation_not_found")?;
-        if conversation.model.as_deref() == Some(model.as_str()) { return Ok(data); }
-        conversation.model = Some(model.clone());
-        data
-    };
-    let conversation = tree.find_conversation(&conversation_id).ok_or("conversation_not_found")?.clone();
-    state.firestore.save_conversation(&uid, &auth, &conversation, &tree).await?;
-    let tree = state.firestore.cached_tree(&uid).unwrap_or(tree);
+    let local = state.data.lock().unwrap().clone();
+    if local.find_conversation(&conversation_id).is_some_and(|c| c.model.as_deref() == Some(model.as_str())) { return Ok(local); }
+    let tree = state.store.edit_conversation(&uid, &conversation_id, |c| c.model = Some(model.clone()))?;
+    let tree = state.store.refreshed(&uid, &local).map(|refreshed| if refreshed.find_conversation(&conversation_id).is_some() { refreshed } else { tree })?;
     *state.data.lock().unwrap() = tree.clone();
     Ok(tree)
 }
@@ -581,20 +661,24 @@ async fn chat(
     pastes: Option<serde_json::Value>,
     retry: Option<bool>,
     edit_index: Option<usize>,
+    mentions: Option<serde_json::Value>,
 ) -> Result<ChatResponse, String> {
+    let mentions=llm::parse_mentions(mentions)?;
     // Writing from this computer means the user is here: stop phone pushes for the chat.
-    companion::unfollow(&conversation_id);
-    run_chat(app,state,conversation_id,content,attachments,llm::parse_pastes(pastes),retry,edit_index,None).await
+    companion::unfollow(&app,&conversation_id);
+    run_chat(app,state,conversation_id,content,attachments,llm::parse_pastes(pastes),retry,edit_index,None,mentions).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_chat(
     app:tauri::AppHandle, state:tauri::State<'_,AppState>,conversation_id:String,content:String,
     attachments:Option<Vec<Attachment>>,pastes:Vec<llm::PasteRange>,retry:Option<bool>,edit_index:Option<usize>,expected_owner:Option<String>,
+    mentions:Vec<llm::Mention>,
 ) -> Result<ChatResponse,String> {
     let notification_owner=state.config.lock().unwrap().uid.clone();
     let event_id=format!("{}-{}",conversation_id,data::now_millis());
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id.clone(),"turn_id":event_id.clone(),"status":"running","user_content":content.clone()}));
-    let result=chat_inner(app.clone(),state.clone(),conversation_id.clone(),content,attachments,pastes,retry,edit_index,expected_owner).await;
+    let result=chat_inner(app.clone(),state.clone(),conversation_id.clone(),content,attachments,pastes,retry,edit_index,expected_owner,mentions).await;
     let turn_status=match &result {Ok(reply) if reply.cancelled=>"cancelled",Ok(_)=>"completed",Err(_)=>"failed"};
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id.clone(),"turn_id":event_id.clone(),"status":turn_status}));
     let (title,body)=match &result {
@@ -606,9 +690,11 @@ async fn run_chat(
         Ok(reply) if !reply.cancelled && !reply.final_content.trim().is_empty()=>companion::notification_preview(&reply.final_content,200),
         _=>body.into(),
     };
+    let failed=result.is_err();
     tauri::async_runtime::spawn(async move {
         let state=app.state::<AppState>();
         if state.firestore.uid().as_deref()!=Some(notification_owner.as_str()) {return;}
+        if super_agents::runtime::notify_turn_end(&app,&notification_owner,&conversation_id,failed,preview.clone()) {return;} // v3:agents
         let chat_title=state.data.lock().unwrap().find_conversation(&conversation_id)
             .map(|chat|chat.title.clone()).filter(|name|!name.trim().is_empty()).unwrap_or_else(||title.into());
         companion::notify(&app,"chat",&event_id,&conversation_id,&companion::notification_preview(&chat_title,100),&preview);
@@ -626,6 +712,7 @@ async fn chat_inner(
     retry: Option<bool>,
     edit_index: Option<usize>,
     expected_owner: Option<String>,
+    mentions: Vec<llm::Mention>,
 ) -> Result<ChatResponse, String> {
     if !app.state::<updates::Updates>().ready.load(Ordering::SeqCst) {return Err("update_required".into());}
     let account=state.account_lock.lock().await;
@@ -649,18 +736,21 @@ async fn chat_inner(
     let (turn, stop) = chat_runs::Turn::start(&state.chat_runs, &uid, &conversation_id, if retry {0} else {llm::image_data_len(&attachments)});
     let guidance = turn.guidance();
     let effective_model = state.data.lock().unwrap().find_conversation(&conversation_id).and_then(|c| c.model.clone()).unwrap_or_else(|| user.active_model.clone());
+    let super_agent = state.data.lock().unwrap().find_conversation(&conversation_id).filter(|c| c.kind != "training").and_then(|c| c.agent_id.clone()); // v3:agents: AuraChat, not the agent, acts in a training chat
     let mc = user.models.get(&effective_model).ok_or("model_not_found")?;
     if user.model_key(mc).is_empty() { return Err("no_api_key".into()); }
     let base_url = mc.base_url.clone();
     let model = mc.model.clone();
     let api_key = user.model_key(mc).to_string();
 
-    let (history, user_message, keep_count, title_job) = {
+    let (mut history, mut user_message, keep_count, title_job) = {
         let _save=state.history_save_lock.lock().await;
-        let needs_load=state.data.lock().unwrap().find_conversation(&conversation_id).is_some_and(|c| !c.messages_loaded);
+        let needs_load=state.data.lock().unwrap().find_conversation(&conversation_id).is_none_or(|c| !c.messages_loaded);
         if needs_load {
-            let conversation=state.firestore.load_conversation(&uid,&auth,&conversation_id).await?;
-            if let Some(cached)=state.data.lock().unwrap().find_conversation_mut(&conversation_id) { *cached=conversation; }
+            let conversation=state.store.load_conversation(&uid,&conversation_id)?;
+            let mut tree=state.data.lock().unwrap();
+            if tree.find_conversation(&conversation_id).is_none() { *tree=state.store.refreshed(&uid,&tree)?; }
+            if let Some(cached)=tree.find_conversation_mut(&conversation_id) { *cached=conversation; }
         }
         let mut tree=state.data.lock().unwrap().clone();
         let conversation=tree.find_conversation_mut(&conversation_id).ok_or("conversation_not_found")?;
@@ -668,11 +758,21 @@ async fn chat_inner(
         let (changed,title_job)=prepare_title_job(conversation,&user_message,&effective_model);
         if changed {
             // Persist the pending title before claiming it, without saving the unfinished turn.
-            state.firestore.save_tree(&uid,&auth,&tree).await?;
-            *state.data.lock().unwrap()=state.firestore.cached_tree(&uid).unwrap_or(tree);
+            let (title,title_state,model)=(conversation.title.clone(),conversation.title_state.clone(),conversation.model.clone());
+            state.store.edit_conversation(&uid,&conversation_id,|c|{c.title=title;c.title_state=title_state;c.model=model;})?;
+            *state.data.lock().unwrap()=state.store.refreshed(&uid,&tree)?;
         }
         (history,user_message,keep_count,title_job)
     };
+    // v3:agents §12 — `@` mentions are stored with the message; a retry answers its stored mentions.
+    if !retry {
+        user_message.mentions=mentions;
+        if let Some(last)=history.last_mut() { last.mentions=user_message.mentions.clone(); }
+    }
+    let mentioned:Vec<String>=user_message.mentions.iter().map(|m|m.agent_id.clone()).filter(|id|super_agent.as_ref()!=Some(id)).collect();
+    // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
+    // Mentioned agents answer instead of the chat's own agent, which then does not act.
+    let agent_turn = if mentioned.is_empty() { super_agents::runtime::begin_turn(&app, &uid, &conversation_id)? } else { None };
     // The phone follows this message while the turn runs; a retry already has it saved.
     let previews = if retry {Vec::new()} else {
         let files = user_message.attachments.clone();
@@ -680,6 +780,7 @@ async fn chat_inner(
     };
     let mut live_message=serde_json::json!({"role":"user","content":user_message.content,"attachments":previews});
     if !user_message.pastes.is_empty() {live_message["pastes"]=serde_json::json!(user_message.pastes);}
+    if !user_message.mentions.is_empty() {live_message["mentions"]=serde_json::json!(user_message.mentions);}
     let _=app.emit("live-turn",serde_json::json!({"conversation_id":conversation_id,
         "status":"context","keep_count":keep_count,"user_message":live_message}));
 
@@ -704,7 +805,7 @@ async fn chat_inner(
             let grants = state.folder_access.lock().unwrap().paths(&uid, &project.id);
             let (allowed, unavailable): (Vec<_>,Vec<_>) = project.source_folders.iter().cloned().partition(|p| grants.contains(p));
             project_files::ProjectFiles { name: project.name.clone(), roots: allowed.into_iter().map(PathBuf::from).collect(), unavailable,
-                execution: Some(permissions::Execution {app:app.clone(),owner:uid.clone(),project:project.id.clone(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone())}) }
+                execution: Some(permissions::Execution {app:app.clone(),owner:uid.clone(),project:project.id.clone(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone()),super_agent:super_agent.clone()}) }
         })
     };
     let turn_activity = std::sync::Mutex::new(Vec::<serde_json::Value>::new());
@@ -733,7 +834,7 @@ async fn chat_inner(
                 let activity=std::mem::take(&mut *events);
                 let mut segments=segments.lock().unwrap();
                 if !content.is_empty() || !activity.is_empty() {
-                    segments.push(ChatMessage{role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
+                    segments.push(ChatMessage{mentions:vec![], author:None,profile_version:None,role:"assistant".into(),content,activity,attachments:vec![],feedback:None,created_at:Some(data::now_millis()),pastes:vec![]});
                 }
                 segments.push(message);
                 content_offset.store(0,std::sync::atomic::Ordering::Relaxed);
@@ -749,7 +850,7 @@ async fn chat_inner(
         } else if action == "__activity" {
             if let Ok(mut event) = serde_json::from_str::<serde_json::Value>(text) {
                 event["offset"] = content_offset.load(std::sync::atomic::Ordering::Relaxed).into();
-                if let Some(previous) = events.iter_mut().find(|e| e["kind"] == "tool" && e["id"] == event["id"]) { *previous = event; }
+                if let Some(previous) = events.iter_mut().find(|e| (e["kind"] == "tool" || e["kind"] == "card") && e["kind"] == event["kind"] && e["id"] == event["id"]) { *previous = event; }
                 else { events.push(event); }
             }
         }
@@ -757,11 +858,18 @@ async fn chat_inner(
     };
     let execution=project.as_ref().and_then(|files|files.execution.clone()).unwrap_or_else(||permissions::Execution {
         app:app.clone(),owner:uid.clone(),project:permissions::CHAT_KEY.into(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),
-        intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone())
+        intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone()),
+        super_agent:super_agent.clone()
     });
     // A turn started by another chat may not create further chats.
     let spawn_chats = !state.spawned_chats.lock().unwrap().contains_key(&conversation_id);
-    let completion = llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
+    let chat_title = state.data.lock().unwrap().find_conversation(&conversation_id).map(|c| c.title.clone()).unwrap_or_default();
+    let completion = async {
+        if !mentioned.is_empty() {
+            let at = super_agents::mentions::Mention { app: &app, owner: &uid, title: &chat_title };
+            return super_agents::mentions::answer(at, &history, &mentioned, &progress, &meter).await;
+        }
+        llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
         agent["conversation_id"] = serde_json::json!(conversation_id);
         let mut events = turn_activity.lock().unwrap();
         let mut segments = segments.lock().unwrap();
@@ -773,7 +881,8 @@ async fn chat_inner(
         if let Some(previous) = previous { for (key,value) in stored.as_object().unwrap() {previous[key]=value.clone();} }
         else { events.push(stored); }
         let _ = app.emit("agent-activity", agent);
-    });
+        }).await
+    };
     let outcome = stop.run(completion).await;
     guidance.close();
     // Stop/error can win before the runner consumes accepted guidance.
@@ -836,22 +945,27 @@ async fn chat_inner(
             .ok_or("conversation_not_found")?;
         conv.messages.truncate(keep_count);
         conv.messages.push(user_message);
-        conv.messages.extend(segments.into_inner().unwrap());
+        let mut segments = segments.into_inner().unwrap();
+        if let Some(turn) = &agent_turn { for segment in &mut segments { turn.stamp(segment); } } // v3:agents
+        conv.messages.extend(segments);
         if !reply.trim().is_empty() || !turn_activity.is_empty() {
-            conv.messages.push(ChatMessage { role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] });
+            let mut message = ChatMessage { mentions:vec![], author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] };
+            if let Some(turn) = &agent_turn { turn.stamp(&mut message); } // v3:agents
+            conv.messages.push(message);
         }
         conv.updated_at = data::now_millis();
-        if usage.total_tokens > 0 { conv.context_tokens = usage.total_tokens; }
+        if usage.total_tokens > 0 && mentioned.is_empty() { conv.context_tokens = usage.total_tokens; }
         conv.usage.add(&usage);
         (conv.messages.clone(), data.clone())
     };
 
     let mut tree=tree;
     let conversation=tree.find_conversation(&conversation_id).ok_or("conversation_not_found")?.clone();
-    let saved=state.firestore.save_conversation(&uid,&auth,&conversation,&tree).await?;
+    let saved=state.store.save_conversation(&uid,&conversation,&tree)?;
     if let Some(cached)=tree.find_conversation_mut(&conversation_id) { *cached=saved; }
-    let tree=state.firestore.cached_tree(&uid).unwrap_or(tree);
+    let tree=state.store.refreshed(&uid,&tree)?;
     *state.data.lock().unwrap() = tree.clone();
+    if let Some(turn) = agent_turn { if cancelled { turn.cancel(&usage); } else { turn.finish(&usage, &reply); } } // v3:agents
 
     if let Some(error)=deferred_error {return Err(error);}
     Ok(ChatResponse {
@@ -990,8 +1104,7 @@ async fn change_auto_title(app:&tauri::AppHandle,owner:&str,conversation:&data::
     let _account=state.account_lock.lock().await;
     if state.firestore.uid().as_deref()!=Some(owner) {return Ok(false);}
     let _save=state.history_save_lock.lock().await;
-    let auth=firebase_auth(&state)?;
-    if !state.firestore.update_auto_title(owner,&auth,&conversation.id,&conversation.title,expected_state,title,status).await? {return Ok(false);}
+    if !state.store.update_auto_title(owner,&conversation.id,&conversation.title,expected_state,title,status)? {return Ok(false);}
     if let Some(cached)=state.data.lock().unwrap().find_conversation_mut(&conversation.id) {
         cached.title=title.into();cached.title_state=Some(status.into());
     }
@@ -1035,7 +1148,7 @@ pub(crate) async fn project_skill_catalog(app:&tauri::AppHandle, uid:&str, proje
 fn skill_context(app:&tauri::AppHandle,uid:&str,project_id:Option<&str>)->Result<skills::Context,String> {
     let state=app.state::<AppState>();
     if state.firestore.uid().as_deref()!=Some(uid){return Err("login_required".into());}
-    let execution=permissions::Execution{app:app.clone(),owner:uid.into(),project:project_id.unwrap_or("").into(),conversation:String::new(),turn_id:String::new(),intent:String::new(),agent_id:None,cancellation:None};
+    let execution=permissions::Execution{app:app.clone(),owner:uid.into(),project:project_id.unwrap_or("").into(),conversation:String::new(),turn_id:String::new(),intent:String::new(),agent_id:None,cancellation:None,super_agent:None};
     let files=if let Some(project_id)=project_id {
         let tree=state.data.lock().unwrap();
         let project=tree.projects.iter().find(|project|project.id==project_id).ok_or("project_not_found")?;
@@ -1133,7 +1246,7 @@ fn steer_chat(app:tauri::AppHandle, state: tauri::State<'_, AppState>, conversat
     let owner=state.firestore.uid().ok_or("login_required")?;
     let content=clean(&content);
     let pastes=llm::valid_pastes(&content,llm::parse_pastes(pastes));
-    let message=ChatMessage{role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
+    let message=ChatMessage{mentions:vec![], author:None,profile_version:None,role:"user".into(),content,attachments:attachments.unwrap_or_default(),feedback:None,activity:vec![],created_at:Some(data::now_millis()),pastes};
     let id=queue_guidance(&app,&state,&owner,&conversation_id,message)?;
     Ok(serde_json::json!({"id":id}))
 }
@@ -1405,13 +1518,14 @@ async fn project_permission_mode(state: tauri::State<'_, AppState>, project_id: 
     let uid = ensure_uid(&state, &auth).await?;
     let chats = project_id == permissions::CHAT_KEY;
     if !chats && !state.data.lock().unwrap().projects.iter().any(|p|p.id == project_id) { return Err("project_not_found".into()); }
+    let db = account_db(&state, &uid)?;
     let mut permissions = state.permissions.lock().unwrap();
     if let Some(mode) = mode {
         let tree = state.data.lock().unwrap();
         let running = state.running_chats.lock().unwrap();
         let busy = if chats { tree.conversations.iter().any(|c|running.contains(&c.id)) } else { tree.projects.iter().find(|p|p.id == project_id).is_some_and(|p|p.conversations.iter().any(|c|running.contains(&c.id))) };
         if busy { return Err("permissions_in_use".into()); }
-        permissions.set(&state.config_dir, &uid, &project_id, mode)?;
+        permissions.set(&db, &uid, &project_id, mode)?;
     }
     Ok(permissions.get(&uid, &project_id))
 }
@@ -1613,7 +1727,8 @@ pub fn run() {
                 config: Mutex::new(config),
                 folder_access: Mutex::new(folder_access),
                 reference_access: Mutex::new(permissions::ReferenceAccess::default()),
-                permissions: Mutex::new(permissions::Permissions::load(&config_dir)?),
+                permissions: Mutex::new(permissions::Permissions::default()),
+                store: store::Store::new(&config_dir),
                 config_dir,
                 user: Mutex::new(None),
                 data: Mutex::new(ChatData::default()),
@@ -1649,6 +1764,10 @@ pub fn run() {
                 }
             })?;
             companion::start(app.handle());
+            // v3:agents — Super agent timers (report cadences) and waits of their turns.
+            super_agents::start(app.handle().clone());
+            // v3:registry
+            registry::start_watcher(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1689,6 +1808,12 @@ pub fn run() {
             set_conversation_model,
             get_data,
             refresh_data,
+            sync_now,
+            history_migration_status,
+            history_migration_preflight,
+            migrate_history_v3,
+            rollback_history_preview,
+            rollback_history_v3,
             companion::remote_chat_snapshot,
             companion::remote_chat_request,
             companion::remote_chat_receipt,
@@ -1726,6 +1851,12 @@ pub fn run() {
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
+            // v3:agents
+            ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject
+            // v3:grill
+            ,grill::grill_nodes, grill::grill_node_update
+            // v3:registry
+            ,registry::ext_sessions, registry::ext_session_dossier, registry::ext_quotas, registry::ext_registry_rebuild, pm::pm_continue
         ])
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di AuraChat")

@@ -1,0 +1,209 @@
+rules_version = '2';
+
+// AuraChat — Firestore rules for history schema v3 (rules revision 1).
+//
+// Every document belongs to its user only. The v3 history (`projects`, `conversations` with
+// `messages` and `parts`, `agents`) is also validated as written by desktop `sync.rs`; the relay
+// collections (`devices`, `notifications`, `phones`, ...) keep the owner-only access they had.
+// Updates validate only the fields they change, so documents written by v2 apps stay writable.
+// Old apps stop at the `tree = {"schema_version":3}` marker of `users/{uid}`, which can never be
+// removed (a missing tree reads as an empty history in v2), only replaced by a rollback.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Fields this write sets, changes or removes.
+    function changedKeys() {
+      return resource == null
+        ? request.resource.data.keys()
+        : request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function count(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || (d[k] is int && d[k] >= 0);
+    }
+
+    function nullableCount(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] == null || (d[k] is int && d[k] >= 0);
+    }
+
+    function integer(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] is int;
+    }
+
+    function text(d, c, k, max) {
+      return !c.hasAny([k]) || !(k in d) || (d[k] is string && d[k].size() <= max);
+    }
+
+    function nullableText(d, c, k, max) {
+      return !c.hasAny([k]) || !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= max);
+    }
+
+    function nullableMap(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] == null || d[k] is map;
+    }
+
+    function mapField(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] is map;
+    }
+
+    function listField(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] is list;
+    }
+
+    function flag(d, c, k) {
+      return !c.hasAny([k]) || !(k in d) || d[k] is bool;
+    }
+
+    // `synced_at` is only ever the server time of the write (REQUEST_TIME transform).
+    function syncedAt(d, c) {
+      return !c.hasAny(['synced_at']) || !('synced_at' in d) || d.synced_at == request.time;
+    }
+
+    // contracts §1: the rewrite lock of a push that does not fit one commit.
+    function validLock(w) {
+      return w is map
+        && w.keys().hasAll(['device', 'epoch', 'from', 'count', 'at'])
+        && w.keys().hasOnly(['device', 'epoch', 'from', 'count', 'at'])
+        && w.device is string && w.device.size() > 0 && w.device.size() <= 128
+        && w.epoch is int && w.epoch >= 0
+        && w.from is int && w.from >= 0
+        && w.count is int && w.count >= 0
+        && w.at is int && w.at >= 0;
+    }
+
+    // A guard write sets only `writing` and moves `synced_at` to the server time.
+    function lock(d, c) {
+      return !c.hasAny(['writing']) || !('writing' in d)
+        || (validLock(d.writing)
+          && (!c.hasOnly(['writing', 'synced_at']) || d.get('synced_at', null) == request.time));
+    }
+
+    function validConversation() {
+      let d = request.resource.data;
+      let c = changedKeys();
+      return d.keys().size() <= 48
+        && nullableText(d, c, 'project_id', 256)
+        && nullableText(d, c, 'agent_id', 256)
+        && text(d, c, 'type', 64)
+        && nullableText(d, c, 'linked_from', 256)
+        && nullableText(d, c, 'title', 8192)
+        && nullableText(d, c, 'title_state', 64)
+        && nullableText(d, c, 'model', 512)
+        && count(d, c, 'created_at')
+        && count(d, c, 'updated_at')
+        && count(d, c, 'message_count')
+        && nullableCount(d, c, 'context_tokens')
+        && nullableMap(d, c, 'usage')
+        && count(d, c, 'epoch')
+        && nullableCount(d, c, 'rewritten_from')
+        && nullableText(d, c, 'writer_device', 128)
+        && nullableCount(d, c, 'deleted_at')
+        && lock(d, c)
+        && syncedAt(d, c);
+    }
+
+    // `m{sequence:012}`: the whole message, or the header of a chunked one.
+    function validMessage(id) {
+      let d = request.resource.data;
+      let c = changedKeys();
+      return id.matches('m[0-9]{12}')
+        && d.get('sequence', null) is int
+        && d.sequence == int(id.split('m')[1])
+        && count(d, c, 'epoch')
+        && flag(d, c, 'chunked')
+        && count(d, c, 'part_count');
+    }
+
+    function validPart(id) {
+      return id.matches('p[0-9]{6}')
+        && request.resource.data.keys().hasOnly(['data'])
+        && request.resource.data.data is string;
+    }
+
+    function validProject() {
+      let d = request.resource.data;
+      let c = changedKeys();
+      return d.keys().size() <= 32
+        && text(d, c, 'name', 1024)
+        && mapField(d, c, 'folders_by_device')
+        && listField(d, c, 'repo_origins')
+        && integer(d, c, 'order')
+        && count(d, c, 'created_at')
+        && count(d, c, 'updated_at')
+        && nullableCount(d, c, 'deleted_at')
+        && syncedAt(d, c);
+    }
+
+    // Identity of a super agent, so phones show its name and avatar (super_agents.rs `push`).
+    function validAgent() {
+      let d = request.resource.data;
+      let c = changedKeys();
+      return d.keys().size() <= 64
+        && text(d, c, 'name', 256)
+        && text(d, c, 'role', 4096)
+        && text(d, c, 'avatar_text', 32)
+        && text(d, c, 'avatar_color', 32)
+        && nullableText(d, c, 'reports_to', 256)
+        && text(d, c, 'state', 32)
+        && integer(d, c, 'position')
+        && count(d, c, 'last_used_at')
+        && count(d, c, 'created_at')
+        && count(d, c, 'updated_at')
+        && nullableCount(d, c, 'deleted_at')
+        && syncedAt(d, c);
+    }
+
+    function marker(data) {
+      let tree = data.get('tree', null);
+      return !(tree is map) || tree.get('schema_version', 0) != 3 || tree.keys().hasOnly(['schema_version']);
+    }
+
+    match /users/{uid} {
+      allow read, delete: if owner(uid);
+      allow create: if owner(uid) && marker(request.resource.data);
+      allow update: if owner(uid) && marker(request.resource.data)
+        && (!('tree' in resource.data) || 'tree' in request.resource.data);
+    }
+
+    // Relay and everything that is not v3 history: owner only, as before v3.
+    match /users/{uid}/{collection}/{document=**} {
+      allow read, write: if owner(uid) && !(collection in ['conversations', 'projects', 'agents']);
+    }
+
+    match /users/{uid}/projects/{project} {
+      allow read, delete: if owner(uid);
+      allow create, update: if owner(uid) && validProject();
+    }
+
+    match /users/{uid}/agents/{agent} {
+      allow read, delete: if owner(uid);
+      allow create, update: if owner(uid) && validAgent();
+    }
+
+    match /users/{uid}/conversations/{chat} {
+      allow read, delete: if owner(uid);
+      allow create, update: if owner(uid) && validConversation();
+
+      match /messages/{message} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && validMessage(message);
+
+        match /parts/{part} {
+          allow read, delete: if owner(uid);
+          allow create, update: if owner(uid) && validPart(part);
+        }
+
+        match /{other}/{rest=**} {
+          allow read, write: if owner(uid) && other != 'parts';
+        }
+      }
+
+      match /{other}/{rest=**} {
+        allow read, write: if owner(uid) && other != 'messages';
+      }
+    }
+  }
+}

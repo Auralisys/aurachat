@@ -30,11 +30,12 @@ function editQueuedMessage(id, message) {
 }
 
 // Sends the draft now: as guidance into the running turn, otherwise ahead of
-// the rest of the queue as a normal turn.
+// the rest of the queue as a normal turn. A message that mentions Super agents
+// always waits for its own turn: guidance carries no mentions (plan §12).
 function sendQueuedNow(id, message) {
   if (queueLocked(id) || !state.queues.get(id)?.includes(message)) return;
   const run = state.runs.get(id);
-  if (run?.pending) {steerQueuedMessage(id,message);return;}
+  if (run?.pending && !messageMentions(message).length) {steerQueuedMessage(id,message);return;}
   const queue = state.queues.get(id), index = queue.indexOf(message);
   if (index > 0) {queue.splice(index,1);queue.unshift(message);}
   queuedTurns.paused.delete(id);

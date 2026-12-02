@@ -19,7 +19,16 @@ pub struct Snapshot {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Scope { #[default] Once, ChatSession }
+pub enum Scope { #[default] Once, ChatSession, TenMinutes }
+/// How long a `ten_minutes` consent lasts.
+pub const TEN_MINUTES_MS: u64 = 10 * 60 * 1000;
+impl Scope {
+    /// The grant a consent leaves behind: none for `once`, until the app session ends (`Some(None)`)
+    /// for `chat_session`, until a time in milliseconds for `ten_minutes`.
+    pub fn grant_until(self, now: u64) -> Option<Option<u64>> {
+        match self { Scope::Once => None, Scope::ChatSession => Some(None), Scope::TenMinutes => Some(Some(now + TEN_MINUTES_MS)) }
+    }
+}
 pub struct Decision { pub allow: bool, pub scope: Scope }
 struct Entry { owner: String, snapshot: Snapshot, sender: Option<mpsc::Sender<Decision>> }
 #[derive(Default)]
@@ -39,7 +48,7 @@ impl Approvals {
     pub fn resolve(&self, owner: &str, conversation: &str, id: &str, allow: bool, scope: Scope) -> Result<(),String> {
         let mut entries = self.entries.lock().unwrap();
         let entry = entries.get_mut(id).filter(|e|e.owner == owner && e.snapshot.conversation_id == conversation && e.snapshot.status == "pending").ok_or("approval_not_found")?;
-        if scope == Scope::ChatSession && !matches!(entry.snapshot.action["kind"].as_str(), Some("reference_access" | "computer")) {return Err("Chat-session consent is only valid for read-only references and computer use.".into());}
+        if scope != Scope::Once && !matches!(entry.snapshot.action["kind"].as_str(), Some("reference_access" | "computer")) {return Err("Chat-session and ten-minute consent are only valid for read-only references and computer use.".into());}
         entry.sender.take().ok_or("approval_not_found")?.send(Decision {allow, scope}).map_err(|_|"approval_expired".to_string())
     }
     pub fn list(&self, owner: &str, conversation: &str) -> Vec<Snapshot> {
@@ -154,7 +163,7 @@ fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value
         let approvals=Approvals::default();
         let (s,rx)=approvals.begin("u",Snapshot{id:"".into(),conversation_id:"c".into(),turn_id:"t".into(),agent_id:None,action:json!({}),status:"pending".into(),reviewer:"user".into(),reason:"".into(),created_at:1,revision:0,usage:Value::Null});
         assert!(approvals.resolve("other","c",&s.id,true,Scope::Once).is_err());assert!(approvals.resolve("u","other",&s.id,true,Scope::Once).is_err());
-        assert!(approvals.resolve("u","c",&s.id,true,Scope::ChatSession).is_err());
+        assert!(approvals.resolve("u","c",&s.id,true,Scope::ChatSession).is_err());assert!(approvals.resolve("u","c",&s.id,true,Scope::TenMinutes).is_err());
         approvals.resolve("u","c",&s.id,false,Scope::Once).unwrap();assert!(!rx.recv().unwrap().allow);assert!(approvals.resolve("u","c",&s.id,true,Scope::Once).is_err());
         let mut denied=s.clone();denied.status="denied".into();let denied=approvals.update(denied);assert_eq!(denied.revision,1);
         assert!(approvals.denied("u","c","t",&json!({})));assert!(!approvals.denied("u","other","t",&json!({})));
@@ -168,11 +177,18 @@ fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value
         assert!(!approvals.reference_denied("u","other","t",&path));
         assert!(!approvals.reference_denied("u","c","next-turn",&path));
         assert!(approvals.list("other","c").is_empty());assert_eq!(approvals.take_turn("u","c","t").len(),1);assert!(approvals.list("u","c").is_empty());
-        for (kind, scope) in [("reference_access", Scope::default()), ("reference_access", Scope::ChatSession), ("computer", Scope::ChatSession)] {
+        for (kind, scope) in [("reference_access", Scope::default()), ("reference_access", Scope::ChatSession), ("computer", Scope::ChatSession), ("reference_access", Scope::TenMinutes), ("computer", Scope::TenMinutes)] {
             let (snapshot, receiver) = approvals.begin("u", Snapshot {id:"".into(),conversation_id:"c".into(),turn_id:"t".into(),agent_id:None,
                 action:json!({"kind":kind,"path":path}),status:"pending".into(),reviewer:"user".into(),reason:"".into(),created_at:1,revision:0,usage:Value::Null});
             approvals.resolve("u","c",&snapshot.id,true,scope).unwrap();
             let decision=receiver.recv().unwrap();assert!(decision.allow);assert_eq!(decision.scope,scope);
         }
+    }
+    #[test] fn ten_minute_consent_expires_and_travels_as_snake_case() {
+        assert_eq!(serde_json::from_value::<Scope>(json!("ten_minutes")).unwrap(), Scope::TenMinutes);
+        assert_eq!(json!(Scope::TenMinutes), json!("ten_minutes"));
+        assert_eq!(Scope::Once.grant_until(5), None);
+        assert_eq!(Scope::ChatSession.grant_until(5), Some(None));
+        assert_eq!(Scope::TenMinutes.grant_until(5), Some(Some(5 + TEN_MINUTES_MS)));
     }
 }

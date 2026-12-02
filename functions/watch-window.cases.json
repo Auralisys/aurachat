@@ -1,0 +1,39 @@
+{
+  "about": "Phone push window shared by desktop companion.rs (PushWatches::proof, test watch_window_cases_match_the_function) and functions/payload.js (watchAllows, payload.test.js). Times in ms; the timeline is screen-08: 0 = 11:50 the phone opens the direct chat of Rodrigo.",
+  "timeline": [
+    { "at": 0, "follow": { "conversation": "direct", "agents": ["rodrigo"] } },
+    { "at": 900000, "check": { "kind": "message", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": null, "finished": null } },
+    { "at": 900000, "check": { "kind": "message", "conversation": "project", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": null, "finished": null } },
+    { "at": 900000, "check": { "kind": "message", "conversation": "project", "agents": ["lia"] }, "proof": null },
+    { "at": 1500000, "turn_started": "direct" },
+    { "at": 1800000, "check": { "kind": "report", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": null, "finished": null } },
+    { "at": 1800001, "check": { "kind": "message", "conversation": "direct", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 3000000, "check": { "kind": "message", "conversation": "direct", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 3000000, "check": { "kind": "report", "conversation": "direct", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 3000000, "check": { "kind": "blocked", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": 1500000, "finished": null } },
+    { "at": 3000000, "check": { "kind": "question", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": 1500000, "finished": null } },
+    { "at": 4800000, "turn_finished": "direct" },
+    { "at": 4805000, "check": { "kind": "report", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": 1500000, "finished": 4800000 } },
+    { "at": 4920000, "check": { "kind": "message", "conversation": "direct", "agents": ["rodrigo"] }, "proof": { "until": 1800000, "started": 1500000, "finished": 4800000 } },
+    { "at": 4920001, "check": { "kind": "report", "conversation": "direct", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 5000000, "turn_started": "direct" },
+    { "at": 5000001, "turn_finished": "direct" },
+    { "at": 5000002, "check": { "kind": "report", "conversation": "direct", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 6000000, "follow": { "conversation": "direct", "agents": ["rodrigo"] } },
+    { "at": 6000000, "follow": { "conversation": "other", "agents": [] } },
+    { "at": 6000000, "unfollow": "direct" },
+    { "at": 6000001, "check": { "kind": "message", "conversation": "project", "agents": ["rodrigo"] }, "proof": null },
+    { "at": 6000001, "check": { "kind": "message", "conversation": "other", "agents": [] }, "proof": { "until": 7800000, "started": null, "finished": null } },
+    { "at": 9000000, "follow": { "conversation": null, "agents": ["lia"] } },
+    { "at": 9000001, "check": { "kind": "question", "conversation": "anywhere", "agents": ["lia"] }, "proof": { "until": 10800000, "started": null, "finished": null } }
+  ],
+  "forged": [
+    { "about": "a watch never lasts more than 30 minutes past the notice", "created_at": 1000000, "kind": "message", "watch": { "until": 2800001, "started": null, "finished": null } },
+    { "about": "window over, no turn", "created_at": 1000000, "kind": "message", "watch": { "until": 999999, "started": null, "finished": null } },
+    { "about": "running turn past the window: only what needs the user", "created_at": 1000000, "kind": "report", "watch": { "until": 999990, "started": 999980, "finished": null } },
+    { "about": "turn started after the window", "created_at": 1000000, "kind": "blocked", "watch": { "until": 999990, "started": 999995, "finished": null } },
+    { "about": "turn finished too long ago", "created_at": 1000000, "kind": "report", "watch": { "until": 500000, "started": 400000, "finished": 879999 } },
+    { "about": "turn finished before it started", "created_at": 1000000, "kind": "report", "watch": { "until": 999990, "started": 999980, "finished": 999970 } },
+    { "about": "not a number", "created_at": 1000000, "kind": "message", "watch": { "until": "later", "started": null, "finished": null } }
+  ]
+}

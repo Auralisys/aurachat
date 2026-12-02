@@ -1,0 +1,2344 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Super agents in AuraChat · anteprima</title>
+<link rel="stylesheet" href="aurachat-native/chat-rail.css" />
+<style>
+:root {
+  --c-accent:#8b3fe0; --c-accent-hover:#9c51e8; --c-glow:#bb93fb; --c-user:#2a1458;
+  --c-text:#f5f0ff; --c-muted:#b4aebd; --c-quiet:#999; --c-placeholder:#a6a1ab;
+  --c-shell:#23232e; --c-conversation:#17171e; --c-hover:#2f2e3d; --c-input:#353444;
+  --c-card-border:#2b2b39; --c-soft-border:#413f56; --c-panel:#1c1c25; --c-raised:#20202a;
+  --c-unread:#5b9cff; --c-done:#86d9a0; --c-warning:#f5b83d; --c-error:#ff9aab;
+  --radius-sm:6px; --radius-md:8px; --radius-lg:10px; --radius-xl:14px;
+  --font:'Segoe UI Variable','Segoe UI',Arial,sans-serif;
+  --ease:cubic-bezier(.16,1,.3,1);
+  --c-text-muted:#b4aebd; --fs-small:14px; --fs-label:12px;
+  --motion-state:220ms; --motion-ease:cubic-bezier(.16,1,.3,1);
+}
+* { box-sizing:border-box; }
+html { background:#0e0e13; color:var(--c-text); font:14px/1.6 var(--font); -webkit-font-smoothing:antialiased; }
+body { margin:0; }
+::selection { background:rgba(187,147,251,.35); color:#fff; }
+:focus-visible { outline:2px solid var(--c-glow); outline-offset:2px; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
+time,.num { font-variant-numeric:tabular-nums; }
+svg.i { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
+* { scrollbar-width:thin; scrollbar-color:rgba(187,147,251,.28) transparent; }
+
+/* Pagina */
+.page { max-width:1300px; margin:0 auto; padding:56px 30px 80px; }
+.intro { max-width:720px; margin-bottom:56px; }
+.intro h1 { font-size:30px; line-height:1.2; letter-spacing:-.02em; font-weight:650; margin:0 0 12px; text-wrap:balance; }
+.intro p { margin:0; color:var(--c-muted); font-size:15px; max-width:68ch; }
+.section { margin-top:72px; }
+.section > header { max-width:760px; margin-bottom:20px; }
+.section h2 { font-size:20px; line-height:1.3; letter-spacing:-.01em; font-weight:620; margin:0 0 6px; }
+.section > header p { margin:0; color:var(--c-muted); max-width:72ch; }
+.notes { display:flex; flex-wrap:wrap; gap:8px 24px; margin:14px 0 0; padding:0; list-style:none; color:var(--c-muted); font-size:13px; }
+.notes li { display:flex; gap:8px; align-items:baseline; }
+.notes li::before { content:""; width:5px; height:5px; border-radius:50%; background:var(--c-glow); flex:none; transform:translateY(-2px); }
+.fit { width:1240px; }
+.footnote { margin-top:72px; color:var(--c-quiet); font-size:13px; max-width:80ch; }
+
+/* Finestra */
+.win { width:1240px; min-height:760px; display:flex; flex-direction:column; background:var(--c-shell); border-radius:12px; overflow:hidden; box-shadow:0 30px 70px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3); }
+.titlebar { height:40px; flex:none; display:flex; align-items:center; gap:2px; padding-left:8px; color:var(--c-muted); }
+.titlebar .grow { flex:1; }
+.winctl { width:46px; height:40px; display:grid; place-items:center; color:var(--c-muted); }
+.icon-btn { width:32px; height:32px; display:inline-grid; place-items:center; border-radius:var(--radius-md); color:var(--c-muted); transition:background-color 120ms ease-out,color 120ms ease-out; }
+.icon-btn:hover { background:var(--c-hover); color:var(--c-text); }
+.content { flex:1; min-height:0; display:flex; }
+
+/* Barra laterale */
+.sidebar { width:280px; flex:none; display:flex; flex-direction:column; padding:8px; }
+.brand { display:flex; align-items:center; gap:8px; padding:8px; min-height:48px; }
+.brand svg { width:24px; height:24px; }
+.brand strong { font-size:16px; font-weight:600; }
+.sec-head { display:flex; align-items:center; justify-content:space-between; min-height:28px; margin:8px 0 4px; padding-left:8px; border-radius:var(--radius-md); }
+.sec-label { display:flex; align-items:center; gap:4px; color:var(--c-quiet); font-size:14px; }
+.sec-label svg { width:14px; height:14px; }
+.sec-actions { display:flex; gap:2px; align-items:center; }
+.link-btn { font-size:12px; color:var(--c-muted); padding:2px 8px; border-radius:var(--radius-sm); }
+.link-btn:hover { background:var(--c-hover); color:var(--c-text); }
+.tree a { display:flex; align-items:center; gap:8px; min-height:32px; padding:2px 8px; border-radius:var(--radius-md); color:#ddd; text-decoration:none; }
+.tree a:hover { background:#252525; }
+.tree a svg { color:#ccc; }
+.tree .conv { padding-left:12px; gap:4px; }
+.tree .conv .dot { width:20px; display:grid; place-items:center; }
+.tree .conv .dot i { width:6px; height:6px; border-radius:50%; background:var(--c-muted); opacity:.5; }
+.tree .conv span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-foot { margin-top:auto; display:flex; gap:4px; padding-top:4px; }
+
+/* Scheda agente */
+.agents { display:grid; gap:2px; margin-bottom:8px; }
+.agent { width:100%; display:flex; align-items:center; gap:10px; min-height:60px; padding:9px 10px 9px 8px; border-radius:12px; background:rgba(255,255,255,.028); text-align:left; transition:background-color 140ms ease-out; }
+.agent:hover { background:rgba(255,255,255,.055); }
+.agent.is-active { background:#2d2c3a; }
+.agent__body { flex:1; min-width:0; display:grid; gap:1px; }
+.agent__row { display:flex; align-items:baseline; gap:6px; min-width:0; }
+.agent__name { font-weight:600; font-size:14px; color:var(--c-text); white-space:nowrap; }
+.agent__role { flex:1; min-width:0; font-size:12px; color:var(--c-quiet); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent__time { font-size:12px; color:var(--c-quiet); }
+.agent.has-unread .agent__time { color:var(--c-glow); }
+.agent__sub { display:flex; align-items:center; gap:6px; min-width:0; font-size:13px; color:var(--c-muted); line-height:20px; }
+.agent__sub .txt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent__sub svg { width:14px; height:14px; }
+.badge { flex:none; min-width:20px; height:20px; padding:0 6px; display:inline-grid; place-items:center; border-radius:999px; background:var(--c-accent); color:#fff; font-size:11.5px; font-weight:650; }
+.st-typing { color:var(--c-glow); }
+.st-work { color:var(--c-glow); }
+.st-wait { color:var(--c-warning); }
+.st-stop { color:var(--c-error); }
+.ticks { display:inline-flex; color:var(--c-quiet); }
+.ticks.is-done { color:var(--c-glow); }
+.ticks svg { width:16px; height:16px; }
+
+/* Avatar */
+.avatar { position:relative; flex:none; width:40px; height:40px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:650; font-size:16px; letter-spacing:.01em; background:var(--av); box-shadow:inset 0 0 0 1px rgba(255,255,255,.14), inset 0 -8px 14px rgba(0,0,0,.18); }
+.avatar.sm { width:24px; height:24px; font-size:11px; }
+.avatar.md { width:30px; height:30px; font-size:13px; }
+.avatar.lg { width:48px; height:48px; font-size:19px; }
+.av-rodrigo { --av:radial-gradient(circle at 30% 25%,#c9a2ff 0,#8b3fe0 48%,#4b1a96 100%); }
+.av-greta { --av:radial-gradient(circle at 30% 25%,#9ff0e2 0,#2fa79a 50%,#155f5a 100%); }
+.av-bruno { --av:radial-gradient(circle at 30% 25%,#ffd29c 0,#e0813f 50%,#8f3f1c 100%); }
+.presence { position:absolute; right:-1px; bottom:-1px; width:12px; height:12px; border-radius:50%; border:2.5px solid var(--c-shell); background:var(--c-done); }
+.presence.wait { background:var(--c-warning); }
+
+/* Animazioni funzionali */
+.dots { display:inline-flex; gap:3px; margin-left:6px; vertical-align:middle; }
+.typing .dots { margin-left:0; }
+.dots i { width:4px; height:4px; border-radius:50%; background:currentColor; animation:dot 1.2s var(--ease) infinite; }
+.dots i:nth-child(2) { animation-delay:.15s; }
+.dots i:nth-child(3) { animation-delay:.3s; }
+@keyframes dot { 0%,60%,100% { opacity:.3; transform:translateY(0); } 30% { opacity:1; transform:translateY(-2px); } }
+.spin { width:12px; height:12px; flex:none; border-radius:50%; border:1.8px solid rgba(187,147,251,.25); border-top-color:var(--c-glow); animation:spin .9s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .dots i,.spin { animation:none; } .dots i { opacity:.7; } }
+
+/* Area di lavoro */
+.workspace { flex:1; min-width:0; display:flex; margin-left:4px; border:1px solid var(--c-card-border); border-right:0; border-bottom:0; border-radius:var(--radius-xl) 0 0 0; background:var(--c-conversation); overflow:hidden; }
+.workspace.full { margin-left:0; border-left:0; border-radius:0; }
+.chat { flex:1; min-width:0; display:flex; flex-direction:column; }
+.chat-head { height:56px; flex:none; display:flex; align-items:center; gap:10px; padding:0 12px 0 20px; }
+.chat-head .who { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; }
+.chat-head .who strong { font-weight:600; font-size:14.5px; }
+.chat-head .who span { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.chip { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:999px; font-size:12.5px; color:var(--c-muted); background:var(--c-hover); white-space:nowrap; }
+.chip.ghost { background:transparent; box-shadow:inset 0 0 0 1px var(--c-soft-border); }
+.chip.ghost:hover { background:var(--c-hover); color:var(--c-text); }
+.chip.accent { color:var(--c-glow); background:rgba(187,147,251,.12); }
+.messages { flex:1; min-height:0; display:flex; flex-direction:column; justify-content:flex-end; gap:18px; padding:16px max(28px,calc((100% - 620px)/2)) 8px; }
+.day { align-self:center; font-size:12px; color:var(--c-quiet); background:var(--c-raised); padding:2px 10px; border-radius:999px; }
+.amsg { display:grid; gap:6px; font-size:15px; line-height:1.65; }
+.amsg__head { display:flex; align-items:center; gap:8px; font-size:13px; }
+.amsg__head strong { font-weight:600; }
+.amsg__head time { color:var(--c-quiet); font-size:12px; }
+.amsg p { margin:0; }
+.umsg { align-self:flex-end; max-width:85%; display:grid; justify-items:end; gap:4px; }
+.umsg__text { background:var(--c-user); border-radius:18px; padding:10px 16px; font-size:15px; line-height:1.6; }
+.umsg__meta { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--c-quiet); padding-right:6px; }
+.work-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:var(--radius-lg); background:var(--c-raised); font-size:13.5px; color:var(--c-muted); }
+.work-row strong { color:var(--c-text); font-weight:560; }
+.work-row .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.typing { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--c-glow); }
+
+/* Dossier e schede nel flusso della chat */
+.panel-card { background:var(--c-raised); border-radius:var(--radius-xl); padding:16px; display:grid; gap:12px; font-size:14px; }
+.pc-head { display:flex; align-items:center; gap:10px; }
+.tool-tag { font-size:11.5px; font-weight:600; padding:1px 7px; border-radius:var(--radius-sm); background:#2f2e3d; color:#ddd; letter-spacing:.01em; }
+.pc-title { font-weight:600; font-size:15px; flex:1; min-width:0; }
+.pill { display:inline-flex; align-items:center; gap:5px; font-size:12px; padding:1px 8px; border-radius:999px; line-height:20px; }
+.pill.err { color:var(--c-error); background:rgba(255,154,171,.1); }
+.pill.ok { color:var(--c-done); background:rgba(134,217,160,.1); }
+.pill.acc { color:var(--c-glow); background:rgba(187,147,251,.12); }
+.pill svg { width:13px; height:13px; }
+.pc-sub { margin-top:-8px; font-size:12.5px; color:var(--c-quiet); }
+.facts { display:grid; grid-template-columns:150px 1fr; gap:6px 12px; margin:0; }
+.facts dt { color:var(--c-quiet); font-size:13px; }
+.facts dd { margin:0; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; }
+.btn { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 14px; border-radius:var(--radius-md); font-size:13.5px; font-weight:560; transition:background-color 140ms ease-out; }
+.btn.primary { background:var(--c-accent); color:#fff; }
+.btn.primary:hover { background:var(--c-accent-hover); }
+.btn.secondary { background:var(--c-hover); }
+.btn.secondary:hover { background:var(--c-soft-border); }
+.btn.ghost { color:var(--c-muted); }
+.btn.ghost:hover { background:var(--c-hover); color:var(--c-text); }
+
+/* Campo di scrittura */
+.composer { flex:none; padding:10px max(28px,calc((100% - 660px)/2)) 16px; }
+.composer__box { background:var(--c-input); border-radius:22px; padding:12px; }
+.composer__input { min-height:30px; padding:2px 8px; color:var(--c-placeholder); font-size:15px; }
+.composer__bar { display:flex; align-items:center; gap:8px; padding-top:8px; }
+.composer__bar .grow { flex:1; }
+.send { width:32px; height:32px; border-radius:50%; display:grid; place-items:center; background:var(--c-accent); color:#fff; }
+
+/* Pannello a destra */
+.side { width:300px; min-width:0; flex:none; border-left:1px solid var(--c-card-border); background:var(--c-panel); padding:16px 16px 20px; display:flex; flex-direction:column; gap:20px; overflow:hidden; }
+.side h3 { margin:0; font-size:14px; font-weight:600; display:flex; align-items:center; justify-content:space-between; }
+.side h4 { margin:0 0 6px; font-size:12.5px; font-weight:600; color:var(--c-quiet); display:flex; justify-content:space-between; }
+.side h4 span { font-weight:400; }
+.rows { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+.row { display:flex; align-items:center; gap:8px; min-height:32px; padding:4px 8px; margin:0 -8px; border-radius:var(--radius-md); font-size:13px; }
+.row:hover { background:rgba(255,255,255,.04); }
+.row .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.row small { color:var(--c-quiet); font-size:12px; white-space:nowrap; }
+.sdot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--c-muted); opacity:.5; }
+.sdot.err { background:var(--c-error); opacity:1; }
+.sdot.ok { background:var(--c-done); opacity:1; }
+.box { border-radius:var(--radius-lg); background:rgba(255,255,255,.03); padding:10px 12px; font-size:13px; display:grid; gap:2px; }
+.box strong { font-weight:560; display:flex; align-items:center; gap:6px; }
+.box span { color:var(--c-quiet); font-size:12.5px; }
+
+/* Stati */
+.states { background:var(--c-shell); border-radius:12px; padding:28px; display:grid; grid-template-columns:repeat(4,264px); justify-content:space-between; gap:28px 20px; box-shadow:0 30px 70px rgba(0,0,0,.45); }
+.states figure { margin:0; display:grid; gap:8px; }
+.states figcaption { font-size:12.5px; color:var(--c-muted); padding-left:4px; }
+.states figcaption b { color:var(--c-text); font-weight:600; }
+
+/* Grilling */
+.grill { background:var(--c-raised); border-radius:var(--radius-xl); padding:16px 16px 14px; display:grid; gap:14px; }
+.grill__head { display:flex; align-items:center; gap:10px; }
+.grill__head .t { font-weight:600; font-size:15px; }
+.grill__head .s { color:var(--c-quiet); font-size:12.5px; flex:1; }
+.steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.steps span { display:grid; gap:6px; font-size:11.5px; color:var(--c-quiet); }
+.steps span::before { content:""; height:3px; border-radius:2px; background:var(--c-soft-border); }
+.steps .done { color:var(--c-muted); }
+.steps .done::before { background:var(--c-glow); opacity:.55; }
+.steps .now { color:var(--c-text); font-weight:600; }
+.steps .now::before { background:var(--c-glow); }
+.q { font-size:15.5px; font-weight:600; line-height:1.45; }
+.q small { display:block; font-size:12px; font-weight:400; color:var(--c-quiet); margin-bottom:2px; }
+.opts { display:grid; gap:4px; }
+.opt { display:flex; align-items:center; gap:10px; min-height:38px; padding:6px 12px; border-radius:var(--radius-lg); background:rgba(255,255,255,.03); font-size:14px; text-align:left; width:100%; transition:background-color 140ms ease-out; }
+.opt:hover { background:rgba(255,255,255,.06); }
+.opt .radio { width:16px; height:16px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 1.6px var(--c-soft-border); }
+.opt.is-on { background:rgba(139,63,224,.16); }
+.opt.is-on .radio { box-shadow:inset 0 0 0 1.6px var(--c-glow), inset 0 0 0 4.5px var(--c-raised), inset 0 0 0 9px var(--c-glow); }
+.opt .grow { flex:1; }
+.why { display:flex; gap:10px; padding:10px 12px; border-radius:var(--radius-lg); background:rgba(187,147,251,.07); font-size:13px; color:var(--c-muted); line-height:1.55; }
+.why svg { color:var(--c-glow); margin-top:2px; }
+.why b { color:var(--c-text); font-weight:560; }
+.why a { color:var(--c-glow); text-decoration:none; white-space:nowrap; }
+.free { height:38px; border-radius:var(--radius-lg); box-shadow:inset 0 0 0 1px var(--c-soft-border); display:flex; align-items:center; padding:0 12px; color:var(--c-placeholder); font-size:13.5px; }
+.grill__foot { display:flex; align-items:center; gap:6px; }
+.grill__foot .grow { flex:1; }
+
+/* Differenze del profilo */
+.diff { display:grid; gap:2px; }
+.diff div { display:grid; grid-template-columns:18px 1fr; gap:8px; padding:6px 8px; border-radius:var(--radius-md); font-size:13.5px; }
+.diff .add { background:rgba(134,217,160,.07); }
+.diff .add > b { color:var(--c-done); }
+.diff .chg { background:rgba(245,184,61,.07); }
+.diff .chg > b { color:var(--c-warning); }
+.diff small { display:block; color:var(--c-quiet); font-size:12px; }
+
+/* Mappa delle decisioni */
+.map { display:grid; gap:1px; font-size:13px; }
+.node { display:flex; align-items:center; gap:8px; min-height:30px; padding:3px 8px; margin:0 -8px; border-radius:var(--radius-md); }
+.node.child { padding-left:28px; position:relative; }
+.node.child::before { content:""; position:absolute; left:15px; top:0; bottom:50%; width:8px; border-left:1px solid var(--c-soft-border); border-bottom:1px solid var(--c-soft-border); border-bottom-left-radius:5px; }
+.node .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.node small { color:var(--c-quiet); font-size:11.5px; white-space:nowrap; }
+.node.parent { font-weight:600; color:#ddd; margin-top:6px; }
+.node.is-now { background:rgba(139,63,224,.16); }
+.node .s-ok { color:var(--c-done); }
+.node .s-open { color:var(--c-glow); }
+.node .s-later { color:var(--c-warning); }
+.node .s-blocked { color:var(--c-quiet); }
+.legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11.5px; color:var(--c-quiet); }
+.legend span { display:inline-flex; align-items:center; gap:4px; }
+.legend svg { width:13px; height:13px; }
+
+/* Chat normali: piano e domande con la stessa grafica */
+.node .s-todo { color:var(--c-quiet); }
+.node .s-warn { color:var(--c-warning); }
+.node .s-warn + .grow + small { color:var(--c-warning); }
+.side .plan-sum { font-size:12px; font-weight:400; color:var(--c-quiet); margin-left:8px; font-variant-numeric:tabular-nums; }
+.side h3 .grow { flex:1; }
+.dock { flex:none; margin:2px max(28px,calc((100% - 620px)/2)) 0; background:var(--c-raised); border-radius:var(--radius-xl); padding:8px 14px 8px; display:grid; gap:1px; }
+.dock__head { display:flex; align-items:center; gap:8px; min-height:26px; font-size:12.5px; color:var(--c-quiet); }
+.dock__head b { color:var(--c-text); font-weight:600; }
+.dock__head .grow { flex:1; }
+.dock .prow { margin:0 -6px; padding:2px 6px; min-height:28px; }
+.steps.n3 { grid-template-columns:repeat(3,1fr); }
+.composer .grill { margin-bottom:10px; }
+.opt kbd { font:inherit; font-size:11.5px; color:var(--c-quiet); min-width:16px; text-align:center; }
+.free .grow { flex:1; }
+.free svg { color:var(--c-quiet); }
+.free .icon-btn { margin-right:-8px; }
+.map { grid-template-columns:minmax(0,1fr); }
+.node .chev { width:14px; height:14px; color:var(--c-quiet); }
+.node.parent.is-closed { color:var(--c-muted); }
+
+/* Voce in corso: anello che gira, come la rotellina di oggi */
+.ring { position:relative; width:16px; height:16px; flex:none; border-radius:50%; border:1.65px solid rgba(187,147,251,.28); border-top-color:var(--c-glow); animation:spin 1.1s linear infinite; }
+.ring::after { content:""; position:absolute; inset:3px; border-radius:50%; background:var(--c-glow); }
+.ring.sm { width:13px; height:13px; }
+.ring.sm::after { inset:2.4px; }
+
+/* Barra a segmenti: un segmento per voce */
+.plan-head { display:grid; gap:8px; }
+.plan-head .sum { display:flex; justify-content:space-between; font-size:12.5px; color:var(--c-quiet); font-variant-numeric:tabular-nums; }
+.plan-head .sum b { color:var(--c-text); font-weight:560; }
+.pbar { display:flex; gap:2px; height:3px; }
+.pbar i { flex:1; border-radius:2px; background:var(--c-soft-border); }
+.pbar i.ok { background:var(--c-done); opacity:.75; }
+.pbar i.now { background:var(--c-glow); }
+.pbar i.warn { background:var(--c-warning); }
+.pbar.mini { width:64px; flex:none; }
+
+/* Piano a lista piatta (chat normali) */
+.plist { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; font-size:13px; }
+.prow { position:relative; display:flex; align-items:center; gap:8px; min-height:30px; padding:3px 8px; margin:0 -8px; border-radius:var(--radius-md); }
+.prow .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.prow small { color:var(--c-quiet); font-size:11.5px; white-space:nowrap; }
+.prow.is-now { background:rgba(139,63,224,.16); }
+.prow.is-done .grow { color:var(--c-muted); }
+.prow.is-warn small { color:var(--c-warning); }
+.prow .s-ok { color:var(--c-done); }
+.prow .s-todo,.prow .s-blocked { color:var(--c-quiet); }
+.prow .s-warn { color:var(--c-warning); }
+.prow.link::after { content:""; position:absolute; left:15.25px; top:25px; width:1.5px; height:12px; border-radius:1px; background:var(--c-soft-border); }
+.prow.link.ok::after { background:rgba(134,217,160,.55); }
+.prow.link.to-box::after { height:11px; }
+.pgroup { position:relative; display:grid; gap:2px; margin:4px -8px; padding:2px 7px 4px; border:1px solid var(--c-card-border); border-radius:var(--radius-lg); }
+.pgroup > small { font-size:11.5px; color:var(--c-quiet); padding-top:2px; }
+.pgroup .prow { margin:0 -7px; padding-left:7px; padding-right:7px; }
+.pgroup.link::after { content:""; position:absolute; left:14.25px; top:100%; width:1.5px; height:10px; border-radius:1px; background:var(--c-soft-border); }
+
+/* Domande: funzioni della scheda di oggi */
+.hint { margin-top:-8px; font-size:12.5px; color:var(--c-quiet); }
+.hint kbd { font:inherit; font-size:11.5px; padding:0 5px; border-radius:4px; background:var(--c-hover); color:var(--c-muted); }
+.opt .check { width:16px; height:16px; flex:none; display:grid; place-items:center; border-radius:4px; box-shadow:inset 0 0 0 1.6px var(--c-soft-border); }
+.opt .check svg { width:12px; height:12px; stroke-width:2.6; opacity:0; }
+.opt.is-on .check { background:var(--c-glow); box-shadow:none; color:#1d1030; }
+.opt.is-on .check svg { opacity:1; }
+.steps .skip { color:var(--c-quiet); text-decoration:line-through; text-decoration-color:rgba(153,153,153,.6); }
+.steps .skip::before { background:repeating-linear-gradient(90deg,var(--c-soft-border) 0 4px,transparent 4px 7px); }
+.rec { height:38px; display:flex; align-items:center; gap:10px; padding:0 4px 0 12px; border-radius:var(--radius-lg); background:rgba(187,147,251,.08); box-shadow:inset 0 0 0 1px rgba(187,147,251,.3); font-size:12.5px; color:var(--c-glow); font-variant-numeric:tabular-nums; }
+.rec .live { width:8px; height:8px; flex:none; border-radius:50%; background:var(--c-error); animation:blink 1.4s ease-in-out infinite; }
+.rec .icon-btn { width:30px; height:30px; }
+.wave { flex:1; min-width:0; height:22px; display:flex; align-items:center; gap:2px; overflow:hidden; }
+.wave i { width:3px; flex:none; height:var(--h); border-radius:2px; background:var(--c-glow); opacity:.85; animation:wave 1.1s var(--ease) infinite alternate; }
+.wave i:nth-child(3n) { animation-delay:.2s; }
+.wave i:nth-child(3n+1) { animation-delay:.45s; }
+@keyframes wave { from { transform:scaleY(.45); } to { transform:scaleY(1); } }
+@keyframes blink { 50% { opacity:.35; } }
+.qerr { display:flex; align-items:center; gap:6px; margin-top:-6px; font-size:12.5px; color:var(--c-error); }
+.qerr svg { width:14px; height:14px; }
+.btn[disabled] { opacity:.45; cursor:default; }
+.req { display:inline-flex; align-items:center; gap:2px; font-size:12px; color:var(--c-muted); font-variant-numeric:tabular-nums; }
+.req .icon-btn { width:24px; height:24px; }
+.states.three { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.states.three .grill { gap:12px; }
+@media (prefers-reduced-motion:reduce) { .ring,.wave i,.rec .live { animation:none; } }
+
+/* Scheda Super agents */
+.link-btn.is-on { background:var(--c-hover); color:var(--c-text); }
+.roster { flex:1; min-width:0; display:flex; flex-direction:column; gap:16px; padding:22px 28px 28px; }
+.roster__head { display:flex; align-items:center; gap:8px; }
+.roster__title { flex:1; min-width:0; display:grid; gap:2px; }
+.roster__title h3 { margin:0; font-size:20px; line-height:1.25; font-weight:620; letter-spacing:-.01em; }
+.roster__title span { font-size:12.5px; color:var(--c-quiet); }
+.filters { display:flex; flex-wrap:wrap; gap:6px; }
+.filters .num { color:var(--c-quiet); }
+.chip.is-on { background:var(--c-user); color:var(--c-text); }
+.chip.is-on .num { color:var(--c-glow); }
+.roster__list { display:grid; gap:4px; }
+.member { display:flex; align-items:center; gap:14px; padding:12px 10px 12px 14px; border-radius:var(--radius-xl); background:rgba(255,255,255,.028); transition:background-color 140ms ease-out; }
+.member:hover { background:rgba(255,255,255,.05); }
+.member.is-sel { background:#2d2c3a; }
+.member__body { flex:1; min-width:0; display:grid; gap:1px; }
+.member__name { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.member__name b { font-weight:600; font-size:15px; white-space:nowrap; }
+.member__name span { font-size:12.5px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.member__status { display:flex; align-items:center; gap:6px; min-width:0; font-size:13.5px; line-height:20px; color:var(--c-muted); }
+.member__status .txt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.member__status svg { width:14px; height:14px; }
+.member__status.st-typing { color:var(--c-glow); }
+.member__status.st-wait { color:var(--c-warning); }
+.member__meta { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.member__actions { display:flex; align-items:center; gap:2px; flex:none; }
+.member.is-paused .avatar { filter:saturate(.3); opacity:.6; }
+.member.is-paused .member__name b { color:var(--c-muted); }
+.av-lia { --av:radial-gradient(circle at 30% 25%,#ffb3cf 0,#d9467a 50%,#7d1c43 100%); }
+.av-ettore { --av:radial-gradient(circle at 30% 25%,#a9c8ff 0,#3f7be0 50%,#1c3d80 100%); }
+.avatar.xl { width:64px; height:64px; font-size:24px; }
+.form { display:grid; gap:14px; }
+.avatar-edit { display:flex; align-items:flex-end; gap:14px; }
+.field { display:grid; gap:6px; min-width:0; }
+.field.fill { flex:1; }
+.lab { display:flex; justify-content:space-between; font-size:12.5px; color:var(--c-quiet); }
+.lab span { font-variant-numeric:tabular-nums; }
+.input { display:flex; align-items:center; gap:8px; height:36px; padding:0 10px; border-radius:var(--radius-md); background:var(--c-conversation); box-shadow:inset 0 0 0 1px var(--c-soft-border); transition:box-shadow 120ms ease-out; }
+.input:focus-within { box-shadow:inset 0 0 0 1.5px var(--c-glow); }
+.input.is-bad { box-shadow:inset 0 0 0 1.5px var(--c-error); }
+.input input { flex:1; min-width:0; height:100%; border:0; outline:0; background:none; padding:0; color:var(--c-text); font:inherit; font-size:13.5px; }
+.input input.hex { font-variant-numeric:tabular-nums; letter-spacing:.02em; text-transform:uppercase; }
+.swatch-pick { width:22px; height:22px; flex:none; border-radius:50%; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(255,255,255,.22); }
+.color-field { position:relative; }
+.color-field .input { padding-right:4px; }
+.input .icon-btn { width:28px; height:28px; flex:none; }
+.icon-btn[aria-expanded="true"] { background:var(--c-hover); color:var(--c-text); }
+.color-pop { position:absolute; z-index:5; left:0; right:0; top:calc(100% + 6px); display:grid; gap:12px; padding:12px; border-radius:var(--radius-lg); background:#2b2a35; box-shadow:0 0 0 1px var(--c-card-border), 0 18px 44px rgba(0,0,0,.55); transform-origin:50% 0; animation:pop-in 160ms var(--ease); }
+@keyframes pop-in { from { opacity:0; transform:translateY(-4px) scale(.98); } }
+.sv { position:relative; height:136px; border-radius:var(--radius-md); cursor:crosshair; touch-action:none; outline:0;
+  background:linear-gradient(to top,#000,rgba(0,0,0,0)), linear-gradient(to right,#fff,rgba(255,255,255,0)), hsl(var(--hue,170) 100% 50%); }
+.sv:focus-visible { box-shadow:0 0 0 2px var(--c-panel), 0 0 0 3.5px var(--c-glow); }
+.sv i { position:absolute; left:calc(var(--s,.7) * 100%); top:calc((1 - var(--v,.65)) * 100%); width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%; background:var(--c,#2FA79A); box-shadow:0 0 0 2px #fff, 0 0 0 3px rgba(0,0,0,.35), 0 2px 6px rgba(0,0,0,.4); pointer-events:none; }
+.hue-row { display:flex; align-items:center; gap:8px; }
+.hue { flex:1; min-width:0; height:12px; margin:0; border-radius:6px; outline:0; cursor:pointer; -webkit-appearance:none; appearance:none;
+  background:linear-gradient(to right,#f00,#ff0 17%,#0f0 33%,#0ff 50%,#00f 67%,#f0f 83%,#f00); }
+.hue::-webkit-slider-thumb { -webkit-appearance:none; width:16px; height:16px; border-radius:50%; background:hsl(var(--hue,170) 100% 50%); box-shadow:0 0 0 2px #fff, 0 0 0 3px rgba(0,0,0,.35); }
+.hue:focus-visible { box-shadow:0 0 0 2px #2b2a35, 0 0 0 3.5px var(--c-glow); }
+.color-pop small { font-size:11.5px; color:var(--c-quiet); }
+.field-err { margin:0; font-size:12px; color:var(--c-error); }
+.used { display:grid; gap:6px; margin-top:4px; }
+.swatches { display:flex; justify-content:space-between; padding:3px; }
+.swatches button { width:20px; height:20px; border-radius:50%; background:var(--sw); box-shadow:inset 0 0 0 1px rgba(255,255,255,.14); transition:transform 120ms var(--ease); }
+.swatches button:hover { transform:scale(1.12); }
+.swatches button.is-on { box-shadow:0 0 0 2px var(--c-panel), 0 0 0 3.5px var(--c-glow); }
+.danger-zone { margin-top:auto; display:grid; gap:10px; padding-top:16px; border-top:1px solid var(--c-card-border); }
+.danger-zone__row { display:flex; gap:8px; }
+[hidden] { display:none !important; }
+.danger-zone p { margin:0; font-size:12px; line-height:1.5; color:var(--c-quiet); }
+.btn.danger { color:var(--c-error); box-shadow:inset 0 0 0 1px rgba(255,154,171,.35); }
+.btn.danger:hover { background:rgba(255,154,171,.1); }
+
+/* Organigramma */
+.av-olga { --av:radial-gradient(circle at 30% 25%,#ffe3a1 0,#e0b33f 50%,#86600f 100%); }
+.av-me { --av:linear-gradient(160deg,#5a5870,#2e2d3a); }
+.avatar.sm.av-me { font-size:9.5px; }
+.avatar.md.av-me { font-size:12px; }
+.roster__bar { display:flex; align-items:center; gap:12px; min-height:30px; }
+.roster__bar .filters { flex:1; min-width:0; }
+.seg { display:inline-flex; flex:none; gap:2px; padding:2px; border-radius:var(--radius-md); background:var(--c-raised); box-shadow:inset 0 0 0 1px var(--c-card-border); }
+.seg button { width:32px; height:26px; display:grid; place-items:center; border-radius:6px; color:var(--c-quiet); transition:background-color 120ms ease-out,color 120ms ease-out; }
+.seg button:hover { color:var(--c-text); }
+.seg button[aria-selected="true"] { background:var(--c-hover); color:var(--c-text); }
+.org-legend { flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:6px 20px; font-size:12.5px; color:var(--c-quiet); }
+.org-legend > span { display:inline-flex; align-items:center; gap:8px; }
+.org-wrap { flex:1; min-height:0; overflow:auto; padding:2px 0 6px; --line:#3d3b52; }
+.org, .org ul { display:flex; margin:0; padding:0; list-style:none; }
+.org { width:max-content; min-width:100%; justify-content:center; }
+.org ul { position:relative; justify-content:center; padding-top:20px; }
+.org ul::before { content:""; position:absolute; top:0; left:50%; height:20px; border-left:1.5px solid var(--line); }
+.org li { position:relative; display:flex; flex-direction:column; align-items:center; padding:26px 5px 0; }
+.org li::before, .org li::after { content:""; position:absolute; top:0; width:50%; height:26px; border-top:1.5px solid var(--line); }
+.org li::before { right:50%; }
+.org li::after { left:50%; border-left:1.5px solid var(--line); }
+.org li:first-child::before, .org li:last-child::after { border:0; }
+.org li:last-child::before { right:calc(50% - 1.5px); border-right:1.5px solid var(--line); border-radius:0 10px 0 0; }
+.org li:first-child::after { border-radius:10px 0 0 0; }
+.org li:only-child { padding-top:0; }
+.org li:only-child::before, .org li:only-child::after { display:none; }
+.org > li { padding:0; }
+.onode { position:relative; z-index:1; width:124px; display:grid; justify-items:center; padding:12px 8px 10px; border-radius:var(--radius-xl); background:var(--c-raised); box-shadow:inset 0 0 0 1px var(--c-card-border); text-align:center; transition:background-color 140ms ease-out, box-shadow 140ms ease-out; }
+button.onode:hover { background:#272633; }
+.onode[aria-pressed="true"] { background:#2d2c3a; box-shadow:inset 0 0 0 1.5px var(--c-glow); }
+.onode .avatar { margin-bottom:6px; }
+.onode b { font-size:14px; font-weight:600; line-height:1.3; }
+.onode .r { max-width:100%; font-size:12px; line-height:1.35; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.onode .st { margin-top:5px; display:flex; align-items:center; justify-content:center; gap:5px; max-width:100%; font-size:12px; line-height:18px; color:var(--c-muted); white-space:nowrap; }
+.onode .st svg { width:13px; height:13px; }
+.onode .st .dots { margin-left:2px; }
+.onode .st .spin { width:11px; height:11px; }
+.onode.is-paused .avatar { filter:saturate(.3); opacity:.6; }
+.onode.is-paused b { color:var(--c-muted); }
+.onode.me { width:auto; grid-auto-flow:column; align-items:center; gap:8px; padding:5px 14px 5px 5px; border-radius:999px; }
+.onode.me .avatar { margin:0; }
+.onode.me b { font-size:13.5px; }
+.flow { position:absolute; z-index:2; top:4px; left:50%; transform:translateX(-50%); display:inline-flex; align-items:center; gap:3px; height:18px; padding:0 7px 0 5px; border-radius:999px; font-size:11px; font-weight:560; font-variant-numeric:tabular-nums; background:var(--c-conversation); box-shadow:inset 0 0 0 1px var(--line,#3d3b52); white-space:nowrap; }
+.org li:only-child > .flow { top:-19px; }
+.flow svg { width:11px; height:11px; stroke-width:2.2; }
+.flow.up { color:var(--c-done); }
+.flow.down { color:var(--c-glow); }
+.flow.static { position:static; transform:none; }
+::view-transition-group(*) { animation-duration:340ms; animation-timing-function:cubic-bezier(.16,1,.3,1); }
+@media (prefers-reduced-motion:reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none; } }
+.org-who { display:flex; align-items:center; gap:12px; }
+.org-who > div { display:grid; gap:1px; min-width:0; }
+.org-who b { font-size:15px; font-weight:600; }
+.org-who div span { font-size:12.5px; color:var(--c-quiet); }
+.input.select { position:relative; padding-right:0; }
+.input select { flex:1; min-width:0; height:100%; padding:0 30px 0 0; border:0; outline:0; background:none; color:var(--c-text); font:inherit; font-size:13.5px; cursor:pointer; -webkit-appearance:none; appearance:none; }
+.input select option { background:#2b2a35; color:var(--c-text); }
+.input select option:disabled { color:#77738a; }
+.input.select > svg { position:absolute; right:10px; pointer-events:none; color:var(--c-quiet); }
+.note-s { margin:0; font-size:12px; line-height:1.45; color:var(--c-quiet); }
+.peers { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+.peer { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px 0 2px; border-radius:999px; background:var(--c-raised); font-size:12.5px; }
+.rep { margin:0; padding:0; list-style:none; display:grid; gap:10px; }
+.rep li { display:flex; gap:10px; align-items:flex-start; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
+.rep b, .tmsg b { color:var(--c-text); font-weight:600; }
+.rep .avatar, .tmsg .avatar { margin-top:1px; }
+.pc-head time { font-size:12px; color:var(--c-quiet); }
+.pc-foot { padding-top:10px; border-top:1px solid var(--c-card-border); font-size:12px; color:var(--c-quiet); }
+.thread { width:100%; display:flex; align-items:center; gap:10px; min-height:40px; padding:6px 10px 6px 6px; border-radius:var(--radius-lg); background:rgba(255,255,255,.04); text-align:left; font-size:13.5px; color:var(--c-muted); transition:background-color 120ms ease-out; }
+.thread:hover { background:rgba(255,255,255,.07); }
+.thread b { color:var(--c-text); font-weight:600; }
+.thread time { font-size:12px; color:var(--c-quiet); }
+.thread > svg { color:var(--c-quiet); transition:transform 180ms var(--ease); }
+.thread[aria-expanded="false"] > svg { transform:rotate(-90deg); }
+.pair { display:flex; flex:none; }
+.pair .avatar + .avatar { margin-left:-6px; box-shadow:0 0 0 2px var(--c-raised); }
+.tmsgs { display:grid; gap:10px; padding:0 4px; }
+.tmsg { display:flex; gap:10px; align-items:flex-start; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
+.tmsg p { margin:0; }
+.tmsg b { margin-right:6px; }
+.cmd { display:grid; gap:2px; padding:10px 12px; border-radius:var(--radius-lg); background:var(--c-conversation); }
+.cmd span { font-size:12px; color:var(--c-quiet); }
+.cmd code { font-family:'Cascadia Mono',Consolas,monospace; font-size:13px; color:var(--c-text); }
+.pc-note { margin:0; font-size:13px; line-height:1.5; color:var(--c-muted); }
+
+/* Notifiche */
+.notif-stage { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.surface { border-radius:12px; padding:28px; display:grid; gap:14px; align-content:start; justify-items:center; box-shadow:0 30px 70px rgba(0,0,0,.45); }
+.surface.win11 { background:linear-gradient(160deg,#1d2433,#141821); }
+.surface.android { background:linear-gradient(160deg,#1a1720,#111015); }
+.surface .label { justify-self:start; font-size:12.5px; color:var(--c-muted); }
+.toast { width:364px; background:#2b2b2b; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.45); padding:12px 12px 12px 16px; font-family:'Segoe UI Variable','Segoe UI',sans-serif; display:grid; gap:12px; }
+.toast__head { display:flex; align-items:center; gap:8px; font-size:12px; color:#cfcfcf; }
+.toast__head svg.logo { width:16px; height:16px; }
+.toast__head .grow { flex:1; }
+.toast__body { display:flex; gap:12px; }
+.toast__body .txt { display:grid; gap:2px; font-size:14px; line-height:1.4; color:#e6e6e6; }
+.toast__body .txt b { color:#fff; font-weight:600; }
+.toast__reply { display:flex; gap:6px; }
+.toast__reply div { flex:1; height:32px; border-radius:4px; background:#1f1f1f; border-bottom:1.5px solid #9d6ee6; display:flex; align-items:center; padding:0 10px; font-size:13px; color:#9a9a9a; }
+.toast__reply button { width:32px; height:32px; border-radius:4px; background:#3a3a3a; display:grid; place-items:center; color:#ddd; }
+.toast__btn { height:32px; border-radius:4px; background:#3a3a3a; display:grid; place-items:center; font-size:13px; color:#f0f0f0; }
+.andro { width:392px; background:#2a2731; border-radius:26px; padding:16px 16px 12px; font-family:Roboto,'Segoe UI',sans-serif; display:grid; gap:10px; }
+.andro__head { display:flex; align-items:center; gap:8px; font-size:12px; color:#cac4d0; }
+.andro__head .appicon { width:20px; height:20px; border-radius:50%; background:#3d1b72; display:grid; place-items:center; }
+.andro__head .appicon svg { width:13px; height:13px; }
+.andro__head .grow { flex:1; }
+.andro__msg { display:flex; gap:12px; }
+.andro__msg .txt { display:grid; gap:3px; font-size:14px; line-height:1.4; color:#e6e0e9; }
+.andro__msg .txt b { color:#fff; font-weight:600; }
+.andro__actions { display:flex; gap:4px; padding-left:52px; }
+.andro__actions span { font-size:13.5px; font-weight:600; color:#d4bbff; padding:6px 10px; border-radius:999px; }
+
+/* Linea del tempo */
+.timeline { margin-top:20px; background:var(--c-shell); border-radius:12px; padding:24px 28px 28px; box-shadow:0 30px 70px rgba(0,0,0,.45); }
+.timeline h3 { margin:0 0 4px; font-size:15px; font-weight:600; }
+.timeline > p { margin:0 0 22px; color:var(--c-muted); font-size:13px; }
+.track { position:relative; height:190px; }
+.axis { position:absolute; left:0; right:0; top:95px; height:2px; background:var(--c-soft-border); border-radius:2px; }
+.window { position:absolute; top:84px; height:24px; left:16.67%; width:25%; border-radius:6px; background:rgba(139,63,224,.22); box-shadow:inset 0 0 0 1px rgba(187,147,251,.45); }
+.window span { position:absolute; left:14px; top:2px; font-size:12px; color:var(--c-glow); white-space:nowrap; }
+.long { position:absolute; top:118px; height:2px; left:37.5%; width:45.83%; background:repeating-linear-gradient(90deg,var(--c-glow) 0 6px,transparent 6px 10px); opacity:.7; }
+.tick { position:absolute; top:0; bottom:0; width:0; }
+.tick .ln { position:absolute; left:0; width:1px; background:var(--c-soft-border); }
+.tick .dot { position:absolute; left:-6px; top:90px; width:12px; height:12px; border-radius:50%; background:var(--c-shell); box-shadow:inset 0 0 0 2px var(--c-muted); }
+.tick.ok .dot { box-shadow:none; background:var(--c-done); }
+.tick.no .dot { box-shadow:inset 0 0 0 2px var(--c-error); }
+.tick.acc .dot { box-shadow:none; background:var(--c-glow); }
+.tick .lbl { position:absolute; width:180px; font-size:12.5px; line-height:1.4; color:var(--c-muted); }
+.tick .lbl b { display:block; color:var(--c-text); font-weight:600; font-variant-numeric:tabular-nums; }
+.tick.up .ln { top:44px; height:46px; }
+.tick.up .lbl { bottom:148px; left:-8px; }
+.tick.down .ln { top:102px; height:40px; }
+.tick.down .lbl { top:146px; left:-8px; }
+.tick.end .lbl { left:auto; right:-8px; text-align:right; }
+.hours { position:absolute; left:0; right:0; top:100px; }
+
+/* The preview hosts the native rail without scaling its coordinate system. */
+.fit-wrap:has(.chat) { overflow-x:auto; }
+.win:has(.chat) { width:100%; min-width:960px; height:960px; }
+.win:has(.composer .grill) { height:1160px; }
+.chat { position:relative; min-height:0; }
+.messages { overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none;
+scrollbar-gutter:stable; scrollbar-color:auto; scrollbar-width:auto; justify-content:flex-start; padding-inline:max(48px,calc((100% - 620px)/2)); }
+.messages > * { flex:none; }
+.messages::-webkit-scrollbar { width:8px; height:8px; }
+.messages::-webkit-scrollbar-track { background:transparent; }
+.messages::-webkit-scrollbar-thumb { background:rgba(187,147,251,.28); border:2px solid transparent; background-clip:padding-box; border-radius:999px; }
+.messages::-webkit-scrollbar-thumb:hover { background-color:rgba(187,147,251,.5); }
+.preview-latest { position:absolute; left:50%; transform:translateX(-50%); z-index:2; }
+.dock { margin-inline:max(48px,calc((100% - 620px)/2)); }
+
+/* Pannello a schede: lo stesso del browser di AuraChat */
+.side.tabbed { padding:0; gap:0; container-type:size; }
+.ptabbar { min-height:56px; flex:none; display:flex; align-items:center; gap:4px; padding:8px; }
+.ptabs { display:flex; align-items:center; gap:4px; min-width:0; max-width:calc(100% - 112px); overflow-x:auto; scrollbar-width:none; }
+.ptab { display:flex; align-items:center; flex:0 1 auto; max-width:168px; min-width:96px; height:34px; border:1px solid transparent; border-radius:var(--radius-md); color:var(--c-muted); transition:background-color 120ms ease-out,color 120ms ease-out; }
+.ptab:not(.is-on):hover { background:rgba(47,46,61,.6); color:var(--c-text); }
+.ptab.is-on { background:var(--c-hover); border-color:var(--c-soft-border); color:var(--c-text); }
+.ptab__sel { flex:1; min-width:0; height:100%; display:flex; align-items:center; gap:8px; padding:0 4px 0 8px; border-radius:var(--radius-sm); font-size:12px; text-align:left; }
+.ptab__sel svg { width:15px; height:15px; }
+.ptab__sel .avatar { width:16px; height:16px; font-size:8.5px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.16); }
+.ptab__sel .lbl { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ptab__x { flex:none; width:24px; height:28px; margin-right:2px; display:grid; place-items:center; border-radius:var(--radius-sm); color:var(--c-quiet); }
+.ptab__x:hover { background:var(--c-soft-border); color:var(--c-text); }
+.ptab__x svg { width:12px; height:12px; }
+.ptabbar > .icon-btn, .pwin { flex:none; }
+.pwin { display:flex; align-items:center; margin-left:auto; }
+.panes { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; }
+.pane { padding:6px 16px 20px; display:flex; flex-direction:column; gap:20px; }
+.workspace.is-expanded > .chat { display:none; }
+.workspace.is-expanded > .side.tabbed { flex:1; width:auto !important; border-left:0; }
+.chat-head .icon-btn[aria-pressed="true"] { color:var(--c-text); }
+
+/* Scheda «Contesto di …» */
+.who-card { display:flex; align-items:center; gap:12px; }
+.who-card__t { flex:1; min-width:0; display:grid; gap:1px; }
+.who-card__t b { font-size:15px; font-weight:600; line-height:1.3; }
+.who-card__t span { font-size:12.5px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pane .actions { gap:6px; margin-top:-8px; }
+.btn.sm { height:30px; padding:0 12px; font-size:13px; }
+.btn.sm svg { width:15px; height:15px; }
+.pane-note { margin:0; font-size:12px; line-height:1.5; color:var(--c-quiet); }
+.empty { display:grid; gap:10px; justify-items:start; padding:14px; border-radius:var(--radius-lg); background:rgba(255,255,255,.03); font-size:13px; line-height:1.5; color:var(--c-muted); }
+.empty p { margin:0; }
+
+/* Scheda «Super agents»: la lista di «Tutti» in versione stretta */
+.team-head { display:flex; align-items:center; gap:8px; }
+.team-head > div:first-child { flex:1; min-width:0; display:grid; gap:1px; }
+.team-head b { font-size:14px; font-weight:600; }
+.team-head span { font-size:12px; color:var(--c-quiet); }
+.filters.sm { gap:4px; margin-top:-10px; }
+.filters.sm .chip { height:26px; padding:0 9px; gap:5px; font-size:12px; }
+.clist { display:flex; flex-direction:column; gap:2px; margin:-6px -8px 0; }
+.cm { position:relative; display:flex; align-items:center; border-radius:var(--radius-lg); order:var(--o,0); transition:background-color 120ms ease-out; }
+.cm:hover, .cm:focus-within { background:#262530; }
+.cm.is-sel { background:#2d2c3a; }
+.cm__open { flex:1; min-width:0; display:flex; align-items:center; gap:10px; padding:7px 8px 7px 4px; border-radius:inherit; text-align:left; }
+.cm__body { flex:1; min-width:0; display:grid; }
+.cm__name { display:flex; align-items:baseline; gap:6px; min-width:0; }
+.cm__name b { font-size:13.5px; font-weight:600; white-space:nowrap; }
+.cm__name span { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cm__st { display:flex; align-items:center; gap:6px; min-width:0; font-size:12.5px; line-height:19px; color:var(--c-muted); }
+.cm__st .txt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cm__st svg { width:13px; height:13px; }
+.cm__st .spin { width:11px; height:11px; }
+.cm__st.st-typing { color:var(--c-glow); }
+.cm__st.st-wait { color:var(--c-warning); }
+.cm__act { position:absolute; right:6px; top:50%; transform:translateY(-50%); display:flex; gap:2px; padding-left:18px; background:linear-gradient(to right,transparent,#262530 16px); opacity:0; pointer-events:none; transition:opacity 120ms ease-out; }
+.cm.is-sel .cm__act { background:linear-gradient(to right,transparent,#2d2c3a 16px); }
+.cm:hover .cm__act, .cm:focus-within .cm__act { opacity:1; pointer-events:auto; }
+.cm__act .icon-btn { width:28px; height:28px; }
+.cm.is-paused .avatar { filter:saturate(.3); opacity:.6; }
+.cm.is-paused .cm__name b { color:var(--c-muted); }
+.cm.me { display:none; }
+.clist.is-org .cm { order:var(--oo,0); margin-left:calc(var(--lvl,0) * 22px); }
+.clist.is-org .cm.me { display:flex; }
+.clist.is-org .cm::before { content:""; position:absolute; right:100%; top:-2px; bottom:0; width:calc(var(--lvl,0) * 22px); background:repeating-linear-gradient(to right,transparent 0 18.25px,var(--c-soft-border) 18.25px 19.75px,transparent 19.75px 22px); }
+.cm.me .cm__open { cursor:default; }
+.team-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+@container (min-width:640px) {
+  .cm__act { position:static; transform:none; opacity:1; pointer-events:auto; background:none; padding:0 6px 0 0; }
+  .pane { padding:6px 28px 24px; }
+}
+
+/* Nuova scheda: strumenti di AuraChat più «Super agents» */
+.ntab { gap:24px; padding-top:10px; }
+.ntab h5 { margin:0 0 8px; font-size:13px; font-weight:600; }
+.ptools { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; }
+.ptools button { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"icon title kbd" "icon info info"; align-items:center; column-gap:10px; row-gap:2px; min-height:60px; padding:10px 12px; border-radius:var(--radius-lg); background:var(--c-raised); text-align:left; font-size:13px; transition:background-color 140ms ease-out; }
+.ptools button:hover { background:var(--c-hover); }
+.ptools button:disabled { cursor:not-allowed; color:var(--c-muted); }
+.ptools button:disabled:hover { background:var(--c-raised); }
+.ptools button > svg { grid-area:icon; color:var(--c-muted); }
+.ptools .is-new > svg { color:var(--c-glow); }
+.ptools .t { grid-area:title; min-width:0; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ptools .info { grid-area:info; min-width:0; font-size:12px; color:var(--c-muted); font-variant-numeric:tabular-nums; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ptools .info b { color:var(--c-glow); font-weight:600; }
+.ptools kbd { grid-area:kbd; padding:1px 5px; border:1px solid var(--c-soft-border); border-radius:5px; color:var(--c-muted); font:500 10px/1.5 var(--font); white-space:nowrap; }
+.avrow { display:flex; flex-wrap:wrap; gap:2px; margin:0 -6px; }
+.avrow button { width:64px; display:grid; justify-items:center; gap:5px; padding:8px 0 6px; border-radius:var(--radius-lg); font-size:12px; color:var(--c-muted); transition:background-color 120ms ease-out,color 120ms ease-out; }
+.avrow button:hover { background:var(--c-raised); color:var(--c-text); }
+.side[hidden], .pane[hidden], .cm[hidden] { display:none; }
+.states.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.states .side.tabbed { width:100%; height:560px; border:1px solid var(--c-card-border); border-radius:var(--radius-xl); }
+.set-back { display:flex; align-items:center; gap:6px; margin:0 0 -6px -6px; }
+.set-back b { font-size:14px; font-weight:600; }
+.set-fields { display:grid; gap:12px; }
+.set-fields > div { display:grid; gap:5px; font-size:12.5px; color:var(--c-quiet); }
+.set-fields .inp { display:flex; align-items:center; gap:8px; height:34px; padding:0 10px; border-radius:var(--radius-md); background:var(--c-input); box-shadow:inset 0 0 0 1px var(--c-soft-border); color:var(--c-text); font-size:13.5px; }
+.set-fields .inp i { width:16px; height:16px; border-radius:50%; flex:none; }
+.set-fields .inp .grow { flex:1; }
+.set-fields .inp svg { width:15px; height:15px; color:var(--c-quiet); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="logo" viewBox="0 0 34 32"><path fill="#BB93FB" fill-rule="evenodd" d="M20.0716 6.83395C17.1058 11.8897 8.38477 26.917 8.38477 26.9715C8.38477 27.0069 10.176 27.0221 12.3652 27.0054L16.3456 26.975L18.4964 23.2783L20.6473 19.5815L25.0297 19.5237L29.4123 19.466L25.3172 12.4191C23.065 8.54324 21.182 5.3281 21.1329 5.27439C21.0839 5.22055 20.6063 5.92236 20.0716 6.83395Z"/><path fill="#BB93FB" fill-rule="evenodd" d="M6.23142 15.9962C5.1417 17.8683 4.25 19.4278 4.25 19.4616C4.25 19.4955 5.71016 19.5212 7.49493 19.5187L10.7399 19.5143L12.348 16.7334C13.2324 15.204 14.1288 13.6464 14.3398 13.2722L14.7236 12.5918L11.4682 12.592L8.21284 12.5923L6.23142 15.9962Z"/></symbol>
+    <symbol id="i-compose" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M11.1464 2.14645C11.894 1.3989 13.106 1.3989 13.8536 2.14644C14.6011 2.89399 14.6011 4.106 13.8536 4.85355L9.78174 8.92536C9.43274 9.27436 8.98824 9.51225 8.50427 9.60905L6.59806 9.99029C6.43413 10.0231 6.26466 9.97176 6.14645 9.85355C6.02823 9.73534 5.97692 9.56587 6.00971 9.40194L6.39095 7.49573C6.48775 7.01175 6.72563 6.56726 7.07464 6.21826L11.1464 2.14645ZM13.1464 2.85355C12.7894 2.49653 12.2106 2.49653 11.8536 2.85355L7.78174 6.92536C7.57234 7.13476 7.42961 7.40146 7.37153 7.69185L7.13738 8.86262L8.30815 8.62847C8.59854 8.57039 8.86524 8.42766 9.07464 8.21826L13.1464 4.14644C13.5035 3.78942 13.5035 3.21057 13.1464 2.85355ZM2 4C2 2.89543 2.89543 2 4 2H6.5C6.77614 2 7 2.22386 7 2.5C7 2.77614 6.77614 3 6.5 3H4C3.44772 3 3 3.44771 3 4V12C3 12.5523 3.44772 13 4 13H12C12.5523 13 13 12.5523 13 12V9.5C13 9.22386 13.2239 9 13.5 9C13.7761 9 14 9.22386 14 9.5V12C14 13.1046 13.1046 14 12 14H4C2.89543 14 2 13.1046 2 12V4Z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-checks" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-cap" viewBox="0 0 24 24"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect width="13" height="13" x="5.5" y="5.5" rx="1.5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+    <symbol id="i-source" viewBox="0 0 24 24"><path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-dasharray="3.2 3.2"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></symbol>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></symbol>
+    <symbol id="i-todo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".6" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".6" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".6" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".6" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
+    <symbol id="i-pipette" viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></symbol>
+    <symbol id="i-org" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+    <symbol id="i-git" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+    <symbol id="i-shell" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/></symbol>
+    <symbol id="i-sources" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+  </defs>
+</svg>
+
+<main class="page">
+  <header class="intro">
+    <h1>Super agents in AuraChat</h1>
+    <p>Bozza visiva per il piano v3, disegnata con i colori, le misure e il font di AuraChat: la barra laterale, la chat diretta con un agente, la scheda con tutti gli agenti, gli stati, la chat di addestramento con il grilling, il piano e le domande nelle chat normali e le notifiche.</p>
+  </header>
+
+  <!-- Barra laterale + chat diretta -->
+  <section class="section">
+    <header>
+      <h2>Barra laterale e chat diretta con Rodrigo</h2>
+      <p>Gli ultimi tre agenti usati stanno in cima, sopra «Progetti», in schede più grandi delle righe delle chat. Aprendone una si entra nella sua chat diretta, che è una chat come le altre: stessa barra dei messaggi sul bordo destro e stesso pannello a schede, aperto sul contesto di Rodrigo. «Nuova chat» diventa il «+» nell'intestazione di «Recenti».</p>
+      <ul class="notes">
+        <li>Scheda da 60 px, riga di chat da 32 px</li>
+        <li>Ultimo messaggio, stato e non letti come su WhatsApp</li>
+        <li>Barra dei messaggi di AuraChat, invariata: passa sui trattini</li>
+        <li>Il blocco di Codex è il caso reale trovato sul PC</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Comprimi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <aside class="sidebar">
+            <div class="brand"><svg><use href="#logo"/></svg><strong>AuraChat</strong></div>
+
+            <div class="sec-head">
+              <span class="sec-label">Super agents</span>
+              <span class="sec-actions"><button class="link-btn">Tutti</button><button class="icon-btn" aria-label="Assumi un nuovo agente"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="agents">
+              <button class="agent is-active has-unread">
+                <span class="avatar av-rodrigo">R<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Rodrigo</span><span class="agent__role">Project Manager</span><time class="agent__time">11:52</time></span>
+                  <span class="agent__sub"><span class="txt st-typing">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span><span class="badge">2</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-greta">G<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">11:40</time></span>
+                  <span class="agent__sub"><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-bruno">B</span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Bruno</span><span class="agent__role">Test</span><time class="agent__time">10:15</time></span>
+                  <span class="agent__sub"><svg class="i"><use href="#i-clock"/></svg><span class="txt">in coda · 2 attività</span></span>
+                </span>
+              </button>
+            </div>
+
+            <div class="sec-head" style="margin-top:14px">
+              <span class="sec-label">Progetti <svg class="i"><use href="#i-down"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Opzioni"><svg class="i"><use href="#i-more"/></svg></button><button class="icon-btn" aria-label="Nuovo progetto"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <nav class="tree">
+              <a href="#"><svg class="i"><use href="#i-folder"/></svg>centro-cinofilo</a>
+              <a href="#"><svg class="i"><use href="#i-folder"/></svg>AuraChat</a>
+              <a href="#"><svg class="i"><use href="#i-folder"/></svg>Auralisys</a>
+              <a href="#"><svg class="i" style="color:var(--c-glow)"><use href="#i-folder-open"/></svg>Auralisys Website</a>
+              <a href="#" class="conv"><span class="dot"><i></i></span><span>Refactor UI Spazio cliente Auralisys</span></a>
+              <a href="#"><svg class="i"><use href="#i-folder"/></svg>.codex</a>
+            </nav>
+            <div class="sec-head" style="margin-top:22px">
+              <span class="sec-label">Recenti <svg class="i"><use href="#i-right"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Nuova chat" title="Nuova chat"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="sidebar-foot"><button class="icon-btn" aria-label="Impostazioni"><svg class="i"><use href="#i-gear"/></svg></button></div>
+          </aside>
+
+          <div class="workspace">
+            <div class="chat">
+              <div class="chat-head">
+                <span class="avatar md av-rodrigo">R</span>
+                <span class="who"><strong>Rodrigo</strong><span>Project Manager · segue 4 chat · 2 attività in coda</span></span>
+                <button class="chip ghost" data-training="rodrigo"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                <button class="icon-btn" data-panel-toggle aria-pressed="true" aria-label="Apri / chiudi pannello laterale" title="Apri / chiudi pannello laterale"><svg class="i"><use href="#i-panel"/></svg></button>
+              </div>
+              <div class="messages">
+                <div class="umsg" data-created-at="2026-11-26T09:14:00+01:00"><div class="umsg__text">Da oggi segui anche i progetti Auralisys</div><div class="umsg__meta">26 novembre, 09:14</div></div>
+                <div class="umsg" data-created-at="2026-11-26T09:30:00+01:00"><div class="umsg__text">Fammi un riepilogo delle chat aperte su Codex</div><div class="umsg__meta">26 novembre, 09:30</div></div>
+                <div class="umsg" data-created-at="2026-11-27T17:05:00+01:00"><div class="umsg__text">Metti in coda il riepilogo settimanale per venerdì</div><div class="umsg__meta">27 novembre, 17:05</div></div>
+                <div class="umsg" data-created-at="2026-11-28T11:20:00+01:00"><div class="umsg__text">Perché la chat su Claude di agosto è ferma?</div><div class="umsg__meta">28 novembre, 11:20</div></div>
+                <div class="umsg" data-created-at="2026-11-30T18:40:00+01:00"><div class="umsg__text">Avvisami quando il limite di Codex si azzera</div><div class="umsg__meta">30 novembre, 18:40</div></div>
+                <div class="umsg" data-created-at="2026-11-30T18:52:00+01:00"><div class="umsg__text">Chi segue la PR #214?</div><div class="umsg__meta">30 novembre, 18:52</div></div>
+                <div class="umsg" data-created-at="2026-11-30T19:03:00+01:00"><div class="umsg__text">Passala a Greta, poi riassumimi la giornata</div><div class="umsg__meta">30 novembre, 19:03</div></div>
+                <div class="umsg" data-created-at="2026-11-30T22:47:00+01:00"><div class="umsg__text">Domani mattina riprendi Spalletta e ganci</div><div class="umsg__meta">30 novembre, 22:47</div></div>
+                <div class="umsg" data-created-at="2026-11-30T23:10:00+01:00"><div class="umsg__text">Stanotte niente notifiche sul telefono</div><div class="umsg__meta">30 novembre, 23:10</div></div>
+                <div class="umsg" data-created-at="2026-11-30T23:12:00+01:00"><div class="umsg__text">Grazie, a domani</div><div class="umsg__meta">30 novembre, 23:12</div></div>
+                <span class="day">Oggi</span>
+                <div class="amsg">
+                  <div class="amsg__head"><span class="avatar sm av-rodrigo">R</span><strong>Rodrigo</strong><time>11:48</time></div>
+                  <p>Buongiorno. La chat di Codex «Spalletta e ganci» si è fermata due volte per il limite d'uso, e il tuo ultimo «continua» è rimasto senza risposta. Ho preparato il passaggio:</p>
+                  <div class="panel-card">
+                    <div class="pc-head"><span class="tool-tag">Codex</span><span class="pc-title">Spalletta e ganci</span><span class="pill err"><svg class="i"><use href="#i-ban"/></svg>Ferma · limite d'uso</span></div>
+                    <div class="pc-sub">Cartella Bambu studio · ultimo tentativo il 28 novembre</div>
+                    <dl class="facts">
+                      <dt>Limite settimanale</dt><dd><span class="num">99%</span> · si azzera mar 2 dic alle <span class="num">17:47</span></dd>
+                      <dt>Il tuo ultimo messaggio</dt><dd>«continua», senza risposta</dd>
+                      <dt>Contesto</dt><dd>Trascrizione di <span class="num">4,1 MB</span>, riassunta per il passaggio, con le foto inviate dal telefono</dd>
+                    </dl>
+                    <div class="actions">
+                      <button class="btn primary">Continua qui</button>
+                      <button class="btn secondary">Riprendi su Codex martedì alle 17:47</button>
+                      <button class="btn ghost">Apri in Claude Code</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="umsg" data-created-at="2026-12-01T11:50:00+01:00">
+                  <div class="umsg__text">Continua qui. Prima dimmi cosa manca.</div>
+                  <div class="umsg__meta"><time>11:50</time><span class="ticks is-done"><svg class="i"><use href="#i-checks"/></svg></span></div>
+                </div>
+                <div class="work-row"><span class="spin"></span><span class="grow"><strong>Spalletta e ganci</strong> · passo 3 di 7: rileggo le foto dal telefono</span><time>2:14</time></div>
+                <div class="umsg" data-created-at="2026-12-01T11:52:00+01:00">
+                  <div class="umsg__text">Ok, avvisami quando hai finito.</div>
+                  <div class="umsg__meta"><time>11:52</time><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span></div>
+                </div>
+                <div class="typing"><span class="avatar sm av-rodrigo">R</span>Rodrigo sta scrivendo<span class="dots"><i></i><i></i><i></i></span></div>
+              </div>
+              <div class="composer">
+                <div class="composer__box">
+                  <div class="composer__input">Scrivi a Rodrigo…</div>
+                  <div class="composer__bar">
+                    <button class="icon-btn" aria-label="Allega"><svg class="i"><use href="#i-plus"/></svg></button>
+                    <span class="grow"></span>
+                    <span class="chip"><svg class="i"><use href="#i-shield"/></svg>Accesso completo</span>
+                    <span class="chip">DeepSeek <svg class="i" style="width:14px;height:14px"><use href="#i-down"/></svg></span>
+                    <button class="send" aria-label="Invia"><svg class="i"><use href="#i-up"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="side tabbed" style="width:400px" data-tabs="ctx:rodrigo,team" data-active="ctx:rodrigo" aria-label="Pannello laterale">
+              <div class="ptabbar">
+                <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+                <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+                <div class="pwin">
+                  <button class="icon-btn" data-expand aria-pressed="false" aria-label="Espandi pannello" title="Espandi pannello"><svg class="i"><use href="#i-expand"/></svg></button>
+                  <button class="icon-btn" data-hide aria-label="Nascondi pannello" title="Nascondi pannello"><svg class="i"><use href="#i-panel"/></svg></button>
+                </div>
+              </div>
+              <div class="panes">
+              <div class="pane" data-pane="ctx:rodrigo" role="tabpanel">
+              <div class="who-card"><span class="avatar lg av-rodrigo">R<i class="presence"></i></span><div class="who-card__t"><b>Rodrigo</b><span>Project Manager · riporta a Olga · 14 regole</span></div></div>
+              <div>
+                <h4>Chat che segue <span>4</span></h4>
+                <div class="rows">
+                  <div class="row"><span class="tool-tag">Codex</span><span class="grow">Spalletta e ganci</span><span class="sdot err" title="Ferma"></span></div>
+                  <div class="row"><span class="tool-tag">AuraChat</span><span class="grow">Refactor UI Spazio cliente Auralisys</span><span class="spin" title="In corso"></span></div>
+                  <div class="row"><span class="tool-tag">Claude</span><span class="grow">Auralisys · 3 agosto</span><span class="sdot" title="Conclusa"></span></div>
+                  <div class="row"><span class="tool-tag">Copilot</span><span class="grow">Revisione agenti always-on</span><span class="sdot ok" title="Conclusa oggi"></span></div>
+                </div>
+              </div>
+              <div>
+                <h4>Attività in coda <span>2</span></h4>
+                <div class="rows">
+                  <div class="row"><svg class="i" style="color:var(--c-quiet)"><use href="#i-clock"/></svg><span class="grow">Avvisarti quando Codex si azzera</span><small>mar 17:47</small></div>
+                  <div class="row"><svg class="i" style="color:var(--c-quiet)"><use href="#i-clock"/></svg><span class="grow">Riepilogo settimanale dei progetti</span><small>ven 18:00</small></div>
+                </div>
+              </div>
+              <div>
+                <h4>Notifiche sul telefono</h4>
+                <div class="box"><strong><svg class="i" style="color:var(--c-glow)"><use href="#i-phone"/></svg>Attive fino alle 12:20</strong><span>Hai aperto questa chat sul telefono alle 11:50</span></div>
+              </div>
+              <div>
+                <h4>Permessi</h4>
+                <div class="box"><strong><svg class="i" style="color:var(--c-glow)"><use href="#i-shield"/></svg>Accesso completo</strong><span>Chiede sempre prima di push ed eliminazioni</span></div>
+              </div>
+              <p class="pane-note">Scheda legata a Rodrigo, non a questa chat: resta aperta quando passi a un'altra chat.</p>
+              </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Tutti i Super agents -->
+  <section class="section" id="sec-tutti">
+    <header>
+      <h2>Tutti i Super agents</h2>
+      <p>«Tutti» apre una scheda con l'intera squadra, un agente sotto l'altro. Da ogni riga apri la chat diretta, l'addestramento o le impostazioni; le impostazioni si aprono a destra, senza lasciare la lista.</p>
+      <ul class="notes">
+        <li>Prova qui: selettore, hex e sigla aggiornano l'avatar dal vivo</li>
+        <li>Hex accettato con o senza «#», anche a 3 cifre</li>
+        <li>Eliminare chiede conferma; le chat di progetto restano</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win" id="roster-demo">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Comprimi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <aside class="sidebar">
+            <div class="brand"><svg><use href="#logo"/></svg><strong>AuraChat</strong></div>
+            <div class="sec-head">
+              <span class="sec-label">Super agents</span>
+              <span class="sec-actions"><button class="link-btn is-on" aria-current="page">Tutti</button><button class="icon-btn" aria-label="Nuovo super agent"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="agents">
+              <button class="agent has-unread">
+                <span class="avatar av-rodrigo">R<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Rodrigo</span><span class="agent__role">Project Manager</span><time class="agent__time">11:52</time></span>
+                  <span class="agent__sub"><span class="txt st-typing">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span><span class="badge">2</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-greta" data-live="greta">G<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name" data-live-name="greta">Greta</span><span class="agent__role" data-live-role="greta">Revisione codice</span><time class="agent__time">11:40</time></span>
+                  <span class="agent__sub"><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-bruno">B</span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Bruno</span><span class="agent__role">Test</span><time class="agent__time">10:15</time></span>
+                  <span class="agent__sub"><svg class="i"><use href="#i-clock"/></svg><span class="txt">in coda · 2 attività</span></span>
+                </span>
+              </button>
+            </div>
+            <div class="sec-head" style="margin-top:14px">
+              <span class="sec-label">Progetti <svg class="i"><use href="#i-right"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Nuovo progetto"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="sec-head">
+              <span class="sec-label">Recenti <svg class="i"><use href="#i-right"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Nuova chat" title="Nuova chat"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="sidebar-foot"><button class="icon-btn" aria-label="Impostazioni"><svg class="i"><use href="#i-gear"/></svg></button></div>
+          </aside>
+
+          <div class="workspace">
+            <div class="roster">
+              <div class="roster__head">
+                <div class="roster__title"><h3>Super agents</h3><span>6 agenti · 5 attivi</span></div>
+                <label class="input" style="width:200px"><svg class="i" style="color:var(--c-quiet)"><use href="#i-search"/></svg><input placeholder="Cerca per nome o ruolo" aria-label="Cerca tra i Super agents"></label>
+                <button class="btn primary"><svg class="i"><use href="#i-plus"/></svg>Nuovo super agent</button>
+              </div>
+              <div class="roster__bar">
+                <div class="filters" role="tablist" aria-label="Filtra">
+                  <button class="chip is-on" role="tab" aria-selected="true">Tutti <span class="num">6</span></button>
+                  <button class="chip" role="tab" aria-selected="false">Attivi <span class="num">5</span></button>
+                  <button class="chip" role="tab" aria-selected="false">Ti aspettano <span class="num">1</span></button>
+                  <button class="chip" role="tab" aria-selected="false">In pausa <span class="num">1</span></button>
+                </div>
+                <div class="seg" role="tablist" aria-label="Vista">
+                  <button role="tab" aria-selected="true" aria-label="Elenco" title="Elenco"><svg class="i"><use href="#i-list"/></svg></button>
+                  <button role="tab" aria-selected="false" aria-label="Organigramma" title="Organigramma" data-go="sec-org"><svg class="i"><use href="#i-org"/></svg></button>
+                </div>
+              </div>
+              <div class="roster__list">
+                <div class="member">
+                  <span class="avatar lg av-olga">O</span>
+                  <div class="member__body">
+                    <div class="member__name"><b>Olga</b><span>Product Owner</span></div>
+                    <div class="member__status"><svg class="i"><use href="#i-clock"/></svg><span class="txt">riepilogo per te alle 18:00</span></div>
+                    <div class="member__meta">Riporta a te · 2 chat · 6 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Apri chat</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Olga"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+                <div class="member">
+                  <span class="avatar lg av-rodrigo">R<i class="presence"></i></span>
+                  <div class="member__body">
+                    <div class="member__name"><b>Rodrigo</b><span>Project Manager</span></div>
+                    <div class="member__status st-typing"><span class="txt">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span></div>
+                    <div class="member__meta">Riporta a Olga · 4 chat · 14 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Apri chat</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Rodrigo"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+                <div class="member is-sel">
+                  <span class="avatar lg av-greta" data-live="greta">G<i class="presence"></i></span>
+                  <div class="member__body">
+                    <div class="member__name"><b data-live-name="greta">Greta</b><span data-live-role="greta">Revisione codice</span></div>
+                    <div class="member__status"><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Tu: Controlla la PR #214 prima di stasera</span></div>
+                    <div class="member__meta">Riporta a Rodrigo · 3 chat · 9 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Apri chat</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Greta" aria-pressed="true" style="background:var(--c-hover);color:var(--c-text)"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+                <div class="member">
+                  <span class="avatar lg av-bruno">B</span>
+                  <div class="member__body">
+                    <div class="member__name"><b>Bruno</b><span>Test</span></div>
+                    <div class="member__status"><svg class="i"><use href="#i-clock"/></svg><span class="txt">in coda · 2 attività</span></div>
+                    <div class="member__meta">Riporta a Rodrigo · 2 chat · 5 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Apri chat</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Bruno"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+                <div class="member">
+                  <span class="avatar lg av-lia">L<i class="presence wait"></i></span>
+                  <div class="member__body">
+                    <div class="member__name"><b>Lia</b><span>Design UI</span></div>
+                    <div class="member__status st-wait"><svg class="i"><use href="#i-alert"/></svg><span class="txt">ti aspetta · 2 domande sulla palette</span></div>
+                    <div class="member__meta">Riporta a Rodrigo · 1 chat · 7 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Apri chat</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Lia"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+                <div class="member is-paused">
+                  <span class="avatar lg av-ettore">E</span>
+                  <div class="member__body">
+                    <div class="member__name"><b>Ettore</b><span>Documentazione</span></div>
+                    <div class="member__status"><svg class="i"><use href="#i-pause"/></svg><span class="txt">in pausa dal 24 novembre</span></div>
+                    <div class="member__meta">Riporta a Olga · nessuna chat · 3 regole</div>
+                  </div>
+                  <div class="member__actions">
+                    <button class="chip ghost">Riattiva</button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-cap"/></svg>Addestramento</button>
+                    <button class="icon-btn" aria-label="Impostazioni di Ettore"><svg class="i"><use href="#i-gear"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="side" style="width:340px">
+              <h3><span class="grow">Impostazioni di <span data-live-name="greta">Greta</span></span><button class="icon-btn" aria-label="Chiudi le impostazioni"><svg class="i"><use href="#i-x"/></svg></button></h3>
+              <div class="form">
+                <div class="avatar-edit">
+                  <span class="avatar xl av-greta" data-live="greta" id="av-preview">G</span>
+                  <div class="field fill">
+                    <label class="lab" for="f-sigla">Sigla <span id="sigla-count">1/2</span></label>
+                    <div class="input"><input id="f-sigla" value="G" maxlength="2" autocomplete="off" spellcheck="false"></div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="lab" for="f-hex">Colore</label>
+                  <div class="color-field" id="color-field">
+                    <div class="input" id="hex-box">
+                      <span class="swatch-pick" id="swatch-pick" style="background:#2FA79A" aria-hidden="true"></span>
+                      <input id="f-hex" class="hex" value="#2FA79A" maxlength="7" autocomplete="off" spellcheck="false" aria-describedby="hex-err">
+                      <button class="icon-btn" id="pick-btn" aria-label="Apri il selettore di colore" aria-expanded="false" aria-controls="color-pop" title="Selettore di colore"><svg class="i"><use href="#i-palette"/></svg></button>
+                    </div>
+                    <div class="color-pop" id="color-pop" role="dialog" aria-label="Selettore di colore" hidden>
+                      <div class="sv" id="pk-sv" tabindex="0" role="slider" aria-label="Saturazione e luminosità" aria-valuetext=""><i></i></div>
+                      <div class="hue-row">
+                        <button class="icon-btn" id="pk-drop" aria-label="Preleva un colore dallo schermo" title="Preleva dallo schermo"><svg class="i"><use href="#i-pipette"/></svg></button>
+                        <input class="hue" id="pk-hue" type="range" min="0" max="359" value="173" aria-label="Tonalità">
+                      </div>
+                      <small>Frecce per regolare · Esc per chiudere</small>
+                    </div>
+                  </div>
+                  <p class="field-err" id="hex-err" hidden>Scrivi 3 o 6 cifre hex, per esempio 2FA79A.</p>
+                  <div class="used">
+                    <span class="lab">Colori più usati</span>
+                    <div class="swatches" id="swatches">
+                      <button style="--sw:#E0473F" data-hex="#E0473F" aria-label="Rosso #E0473F" title="Rosso · #E0473F"></button>
+                      <button style="--sw:#E0813F" data-hex="#E0813F" aria-label="Arancio #E0813F, usato da Bruno" title="Arancio · #E0813F · usato da Bruno"></button>
+                      <button style="--sw:#E0B33F" data-hex="#E0B33F" aria-label="Giallo #E0B33F" title="Giallo · #E0B33F"></button>
+                      <button style="--sw:#5AA83F" data-hex="#5AA83F" aria-label="Verde #5AA83F" title="Verde · #5AA83F"></button>
+                      <button style="--sw:#2FA79A" data-hex="#2FA79A" aria-label="Verde acqua #2FA79A, usato da Greta" title="Verde acqua · #2FA79A · usato da Greta" class="is-on"></button>
+                      <button style="--sw:#2F9FD0" data-hex="#2F9FD0" aria-label="Azzurro #2F9FD0" title="Azzurro · #2F9FD0"></button>
+                      <button style="--sw:#3F7BE0" data-hex="#3F7BE0" aria-label="Blu #3F7BE0, usato da Ettore" title="Blu · #3F7BE0 · usato da Ettore"></button>
+                      <button style="--sw:#5B55E0" data-hex="#5B55E0" aria-label="Indaco #5B55E0" title="Indaco · #5B55E0"></button>
+                      <button style="--sw:#8B3FE0" data-hex="#8B3FE0" aria-label="Viola #8B3FE0, usato da Rodrigo" title="Viola · #8B3FE0 · usato da Rodrigo"></button>
+                      <button style="--sw:#C23FCF" data-hex="#C23FCF" aria-label="Magenta #C23FCF" title="Magenta · #C23FCF"></button>
+                      <button style="--sw:#D9467A" data-hex="#D9467A" aria-label="Rosa #D9467A, usato da Lia" title="Rosa · #D9467A · usato da Lia"></button>
+                      <button style="--sw:#6B7280" data-hex="#6B7280" aria-label="Grafite #6B7280" title="Grafite · #6B7280"></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="lab" for="f-name">Nome</label>
+                  <div class="input"><input id="f-name" value="Greta" autocomplete="off"></div>
+                </div>
+                <div class="field">
+                  <label class="lab" for="f-role">Ruolo</label>
+                  <div class="input"><input id="f-role" value="Revisione codice" autocomplete="off"></div>
+                </div>
+                <div class="box"><strong><svg class="i" style="color:var(--c-glow)"><use href="#i-cap"/></svg>Profilo v4 · 9 regole</strong><span>Le istruzioni si cambiano nella chat di addestramento. <a href="#" style="color:var(--c-glow);text-decoration:none">Apri</a></span></div>
+              </div>
+              <div class="danger-zone">
+                <div class="danger-zone__row" id="dz-ask">
+                  <button class="btn secondary"><svg class="i"><use href="#i-pause"/></svg>Metti in pausa</button>
+                  <button class="btn danger" id="dz-delete"><svg class="i"><use href="#i-trash"/></svg>Elimina <span data-live-name="greta">Greta</span></button>
+                </div>
+                <div class="danger-zone__row" id="dz-confirm" hidden>
+                  <span class="grow" style="align-self:center;font-size:13.5px;font-weight:600">Eliminare <span data-live-name="greta">Greta</span>?</span>
+                  <button class="btn ghost" id="dz-cancel">Annulla</button>
+                  <button class="btn danger" style="background:rgba(255,154,171,.14)">Sì, elimina</button>
+                </div>
+                <p id="dz-text">Si cancellano profilo e addestramento. Le 3 chat di progetto che segue restano; la sua chat diretta va in archivio.</p>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Organigramma -->
+  <section class="section" id="sec-org">
+    <header>
+      <h2>Organigramma</h2>
+      <p>Gli agenti lavorano come in un'azienda: ognuno ha un capo, il lavoro scende e i resoconti salgono. L'organigramma decide anche chi può scrivere a chi. Si apre dalla stessa scheda «Tutti», con l'interruttore accanto ai filtri. Di base ogni agente riporta a te; la gerarchia c'è solo se la costruisci.</p>
+      <ul class="notes">
+        <li>Prova qui: clic su un agente, poi cambia «Riporta a»</li>
+        <li>Il menu disattiva gli agenti del suo ramo: niente giri</li>
+        <li>I permessi arrivano sempre direttamente a te</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Comprimi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <aside class="sidebar">
+            <div class="brand"><svg><use href="#logo"/></svg><strong>AuraChat</strong></div>
+            <div class="sec-head">
+              <span class="sec-label">Super agents</span>
+              <span class="sec-actions"><button class="link-btn is-on" aria-current="page">Tutti</button><button class="icon-btn" aria-label="Nuovo super agent"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="agents">
+              <button class="agent has-unread">
+                <span class="avatar av-rodrigo">R<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Rodrigo</span><span class="agent__role">Project Manager</span><time class="agent__time">11:52</time></span>
+                  <span class="agent__sub"><span class="txt st-typing">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span><span class="badge">2</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-greta">G<i class="presence"></i></span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">11:40</time></span>
+                  <span class="agent__sub"><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span>
+                </span>
+              </button>
+              <button class="agent">
+                <span class="avatar av-olga">O</span>
+                <span class="agent__body">
+                  <span class="agent__row"><span class="agent__name">Olga</span><span class="agent__role">Product Owner</span><time class="agent__time">ieri</time></span>
+                  <span class="agent__sub"><span class="txt">Riepilogo di ieri: 3 attività chiuse, 1 decisione per te</span></span>
+                </span>
+              </button>
+            </div>
+            <div class="sec-head" style="margin-top:14px">
+              <span class="sec-label">Progetti <svg class="i"><use href="#i-right"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Nuovo progetto"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="sec-head">
+              <span class="sec-label">Recenti <svg class="i"><use href="#i-right"/></svg></span>
+              <span class="sec-actions"><button class="icon-btn" aria-label="Nuova chat" title="Nuova chat"><svg class="i"><use href="#i-plus"/></svg></button></span>
+            </div>
+            <div class="sidebar-foot"><button class="icon-btn" aria-label="Impostazioni"><svg class="i"><use href="#i-gear"/></svg></button></div>
+          </aside>
+
+          <div class="workspace">
+            <div class="roster">
+              <div class="roster__head">
+                <div class="roster__title"><h3>Super agents</h3><span id="org-count">6 agenti · 3 livelli</span></div>
+                <label class="input" style="width:200px"><svg class="i" style="color:var(--c-quiet)"><use href="#i-search"/></svg><input placeholder="Cerca per nome o ruolo" aria-label="Cerca nell'organigramma"></label>
+                <button class="btn primary"><svg class="i"><use href="#i-plus"/></svg>Nuovo super agent</button>
+              </div>
+              <div class="roster__bar">
+                <div class="org-legend">
+                  <span><span class="flow up static"><svg class="i"><use href="#i-up"/></svg>11:40</span>ultimo resoconto al capo</span>
+                  <span><span class="flow down static"><svg class="i"><use href="#i-arrow-down"/></svg>2</span>attività affidate, ancora aperte</span>
+                </div>
+                <div class="seg" role="tablist" aria-label="Vista">
+                  <button role="tab" aria-selected="false" aria-label="Elenco" title="Elenco" data-go="sec-tutti"><svg class="i"><use href="#i-list"/></svg></button>
+                  <button role="tab" aria-selected="true" aria-label="Organigramma" title="Organigramma"><svg class="i"><use href="#i-org"/></svg></button>
+                </div>
+              </div>
+              <div class="org-wrap">
+                <ul class="org" id="org" aria-label="Organigramma dei Super agents">
+                  <li>
+                    <div class="onode me"><span class="avatar md av-me"><svg class="i"><use href="#i-user"/></svg></span><b>Tu</b></div>
+                    <ul id="org-root">
+                      <li data-id="olga">
+                        <span class="flow up" title="Ultimo riepilogo per te: ieri alle 18:00"><svg class="i"><use href="#i-up"/></svg>ieri</span>
+                        <button class="onode"><span class="avatar av-olga">O</span><b>Olga</b><span class="r">Product Owner</span><span class="st"><svg class="i"><use href="#i-clock"/></svg>riepilogo alle 18</span></button>
+                        <ul>
+                          <li data-id="rodrigo">
+                            <span class="flow up" title="Ultimo resoconto a Olga alle 11:52"><svg class="i"><use href="#i-up"/></svg>11:52</span>
+                            <button class="onode"><span class="avatar av-rodrigo">R<i class="presence"></i></span><b>Rodrigo</b><span class="r">Project Manager</span><span class="st st-typing">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span></button>
+                            <ul>
+                              <li data-id="greta">
+                                <span class="flow up" title="Ultimo resoconto a Rodrigo alle 11:40"><svg class="i"><use href="#i-up"/></svg>11:40</span>
+                                <button class="onode"><span class="avatar av-greta">G<i class="presence"></i></span><b>Greta</b><span class="r">Revisione codice</span><span class="st st-work"><span class="spin"></span>passo 3 di 7</span></button>
+                              </li>
+                              <li data-id="bruno">
+                                <span class="flow down" title="2 attività affidate da Rodrigo, ancora aperte"><svg class="i"><use href="#i-arrow-down"/></svg>2</span>
+                                <button class="onode"><span class="avatar av-bruno">B</span><b>Bruno</b><span class="r">Test</span><span class="st"><svg class="i"><use href="#i-clock"/></svg>in coda</span></button>
+                              </li>
+                              <li data-id="lia">
+                                <span class="flow down" title="1 attività affidata da Rodrigo, ancora aperta"><svg class="i"><use href="#i-arrow-down"/></svg>1</span>
+                                <button class="onode"><span class="avatar av-lia">L<i class="presence wait"></i></span><b>Lia</b><span class="r">Design UI</span><span class="st st-wait"><svg class="i"><use href="#i-alert"/></svg>ti aspetta</span></button>
+                              </li>
+                            </ul>
+                          </li>
+                          <li data-id="ettore">
+                            <button class="onode is-paused"><span class="avatar av-ettore">E</span><b>Ettore</b><span class="r">Documentazione</span><span class="st"><svg class="i"><use href="#i-pause"/></svg>in pausa</span></button>
+                          </li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <aside class="side" id="org-side">
+              <h3><span class="grow">Posizione in squadra</span><button class="icon-btn" aria-label="Chiudi il pannello"><svg class="i"><use href="#i-x"/></svg></button></h3>
+              <div class="org-who"><span class="avatar lg av-rodrigo" id="os-av">R</span><div><b id="os-name">Rodrigo</b><span id="os-role">Project Manager</span><span id="os-place">Livello 2</span></div></div>
+              <div class="form">
+                <div class="field">
+                  <label class="lab" for="os-boss">Riporta a</label>
+                  <div class="input select"><select id="os-boss"></select><svg class="i"><use href="#i-down"/></svg></div>
+                  <p class="note-s">Grigi: agenti del suo ramo, che creerebbero un giro.</p>
+                </div>
+                <div class="field">
+                  <label class="lab" for="os-cad">Resoconti <span id="os-cad-to">a Olga</span></label>
+                  <div class="input select"><select id="os-cad"><option>A fine di ogni attività</option><option>Ogni giorno alle 18:00</option><option>Solo quando serve una decisione</option></select><svg class="i"><use href="#i-down"/></svg></div>
+                </div>
+              </div>
+              <div>
+                <h4>Gestisce <span id="os-n">3</span></h4>
+                <div class="rows" id="os-team"></div>
+              </div>
+              <div>
+                <h4>Può scrivere a</h4>
+                <div class="peers" id="os-peers"></div>
+                <p class="note-s" id="os-via"></p>
+              </div>
+              <div class="box"><strong><svg class="i" style="color:var(--c-glow)"><use href="#i-shield"/></svg>I permessi arrivano a te</strong><span id="os-perm"></span></div>
+            </aside>
+          </div>
+        </div>
+      </div>
+
+      <div class="states three" style="margin-top:28px">
+        <figure>
+          <div class="panel-card">
+            <div class="pc-head"><span class="avatar sm av-rodrigo">R</span><span class="pc-title">Resoconto per Olga</span><time>11:52</time></div>
+            <ul class="rep">
+              <li><span class="avatar sm av-greta">G</span><span><b>Greta</b> ha rivisto la PR #214: 2 commenti, nessun blocco.</span></li>
+              <li><span class="avatar sm av-bruno">B</span><span><b>Bruno</b> ha 2 test in coda, finisce entro le 13.</span></li>
+              <li><span class="avatar sm av-lia">L</span><span><b>Lia</b> chiede una decisione sulla palette che non so prendere: te la passo.</span></li>
+            </ul>
+            <div class="pc-foot">Riassume 3 resoconti · nessuna notifica per te</div>
+          </div>
+          <figcaption><b>Il resoconto sale</b> · Rodrigo riassume la squadra per Olga; a te arriva il riepilogo di Olga alle 18:00</figcaption>
+        </figure>
+        <figure>
+          <div class="panel-card">
+            <button class="thread" id="thread-btn" aria-expanded="true" aria-controls="thread-msgs"><span class="pair"><span class="avatar sm av-greta">G</span><span class="avatar sm av-bruno">B</span></span><span class="grow"><b>Greta ↔ Bruno</b> · 3 messaggi</span><time>11:31</time><svg class="i"><use href="#i-down"/></svg></button>
+            <div class="tmsgs" id="thread-msgs">
+              <div class="tmsg"><span class="avatar sm av-greta">G</span><p><b>Greta</b>La PR #214 tocca il login: puoi rifare i test end-to-end?</p></div>
+              <div class="tmsg"><span class="avatar sm av-bruno">B</span><p><b>Bruno</b>Li metto in coda dopo quelli di Rodrigo.</p></div>
+              <div class="tmsg"><span class="avatar sm av-greta">G</span><p><b>Greta</b>Perfetto, lo scrivo nella revisione.</p></div>
+            </div>
+            <div class="pc-foot">Colleghi con lo stesso capo: si scrivono direttamente</div>
+          </div>
+          <figcaption><b>Messaggi tra agenti</b> · una riga compatta nella chat diretta di Greta e di Bruno; si apre per leggere</figcaption>
+        </figure>
+        <figure>
+          <div class="panel-card">
+            <div class="pc-head"><span class="avatar sm av-bruno">B</span><span class="pc-title">Bruno chiede un permesso</span><span class="pill acc">via Rodrigo</span></div>
+            <div class="cmd"><span>Shell di AuraChat · progetto AuraChat</span><code>npm run test:e2e</code></div>
+            <p class="pc-note">Ti arriva direttamente. Rodrigo la vede, ma non può approvarla né cambiarla.</p>
+            <div class="actions"><button class="btn primary">Consenti</button><button class="btn secondary">Sempre per Bruno</button><button class="btn ghost">Rifiuta</button></div>
+          </div>
+          <figcaption><b>I permessi vengono a te</b> · la catena serve solo a capire da dove arriva; vale la modalità di Bruno</figcaption>
+        </figure>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Stati della scheda -->
+  <section class="section">
+    <header>
+      <h2>Stati della scheda agente</h2>
+      <p>La seconda riga mostra l'ultimo messaggio. Quando l'agente sta facendo qualcosa, al suo posto compare lo stato. Le spunte riguardano il tuo ultimo messaggio.</p>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="states">
+        <figure>
+          <button class="agent has-unread"><span class="avatar av-rodrigo">R<i class="presence"></i></span><span class="agent__body"><span class="agent__row"><span class="agent__name">Rodrigo</span><span class="agent__role">Project Manager</span><time class="agent__time">11:52</time></span><span class="agent__sub"><span class="txt st-typing">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span><span class="badge">2</span></span></span></button>
+          <figcaption><b>Sta scrivendo</b> · con i messaggi non letti</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-greta">G<i class="presence"></i></span><span class="agent__body"><span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">11:41</time></span><span class="agent__sub st-work"><span class="spin"></span><span class="txt">passo 3 di 7 · PR #214</span></span></span></button>
+          <figcaption><b>Sta lavorando</b> · con il passo corrente</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-bruno">B</span><span class="agent__body"><span class="agent__row"><span class="agent__name">Bruno</span><span class="agent__role">Test</span><time class="agent__time">10:15</time></span><span class="agent__sub"><svg class="i"><use href="#i-clock"/></svg><span class="txt">in coda · 2 attività</span></span></span></button>
+          <figcaption><b>In coda</b> · attività che aspettano il loro turno</figcaption>
+        </figure>
+        <figure>
+          <button class="agent has-unread"><span class="avatar av-rodrigo">R<i class="presence wait"></i></span><span class="agent__body"><span class="agent__row"><span class="agent__name">Rodrigo</span><span class="agent__role">Project Manager</span><time class="agent__time">12:03</time></span><span class="agent__sub st-wait"><svg class="i"><use href="#i-alert"/></svg><span class="txt">ti aspetta · approvare git push</span><span class="badge">1</span></span></span></button>
+          <figcaption><b>Ti aspetta</b> · serve una tua decisione</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-bruno">B</span><span class="agent__body"><span class="agent__row"><span class="agent__name">Bruno</span><span class="agent__role">Test</span><time class="agent__time">ieri</time></span><span class="agent__sub st-stop"><svg class="i"><use href="#i-ban"/></svg><span class="txt">fermo · credito DeepSeek esaurito</span></span></span></button>
+          <figcaption><b>Fermo</b> · limite d'uso o credito finito</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-greta">G</span><span class="agent__body"><span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">11:40</time></span><span class="agent__sub"><span class="ticks"><svg class="i"><use href="#i-check"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span></span></button>
+          <figcaption><b>✓</b> consegnato, in coda</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-greta">G<i class="presence"></i></span><span class="agent__body"><span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">11:40</time></span><span class="agent__sub"><span class="ticks"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span></span></button>
+          <figcaption><b>✓✓ grigie</b> preso in carico</figcaption>
+        </figure>
+        <figure>
+          <button class="agent"><span class="avatar av-greta">G</span><span class="agent__body"><span class="agent__row"><span class="agent__name">Greta</span><span class="agent__role">Revisione codice</span><time class="agent__time">12:30</time></span><span class="agent__sub"><span class="ticks is-done"><svg class="i"><use href="#i-checks"/></svg></span><span class="txt">Controlla la PR #214 prima di stasera</span></span></span></button>
+          <figcaption><b>✓✓ viola</b> fatto</figcaption>
+        </figure>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Addestramento -->
+  <section class="section" id="sec-training">
+    <header>
+      <h2>Chat di addestramento con il grilling</h2>
+      <p>Rodrigo ti interroga a giri. Ogni giro è una scheda interattiva con le risposte che consiglia già selezionate e il motivo. Alla fine del giro arriva una sola scheda con le modifiche al profilo. A destra, la scheda «Decisioni» del pannello mostra cosa è deciso e cosa manca; accanto resta il contesto di Rodrigo.</p>
+      <ul class="notes">
+        <li>Estende l'ask_user di AuraChat: consigliata, motivo, «Accetta tutte»</li>
+        <li>Fatti cercati da Rodrigo, decisioni chieste a te</li>
+        <li>Barra dei messaggi: i tuoi messaggi sì, le risposte al grilling no</li>
+        <li>Decisioni del primo giro ancora da confermare</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Espandi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <div class="workspace full">
+            <div class="chat">
+              <div class="chat-head">
+                <span class="avatar md av-rodrigo">R</span>
+                <span class="who"><strong>Addestramento · Rodrigo</strong><span>Project Manager · profilo v7 · 14 regole</span></span>
+                <button class="chip ghost" data-chat="rodrigo"><svg class="i"><use href="#i-msg"/></svg>Torna alla chat</button>
+                <button class="icon-btn" data-panel-toggle aria-pressed="true" aria-label="Apri / chiudi pannello laterale" title="Apri / chiudi pannello laterale"><svg class="i"><use href="#i-panel"/></svg></button>
+              </div>
+              <div class="messages">
+                <span class="day">30 novembre</span>
+                <div class="umsg" data-created-at="2026-11-30T18:02:00+01:00"><div class="umsg__text">Le notifiche sul telefono solo se ti ho aperto da poco</div><div class="umsg__meta">18:02</div></div>
+                <div class="umsg" data-created-at="2026-11-30T18:09:00+01:00"><div class="umsg__text">Il riepilogo settimanale va il venerdì alle 18</div><div class="umsg__meta">18:09</div></div>
+                <div class="umsg" data-created-at="2026-11-30T18:14:00+01:00"><div class="umsg__text">Sui progetti Auralisys preferisco Claude</div><div class="umsg__meta">18:14</div></div>
+                <div class="umsg" data-created-at="2026-11-30T18:19:00+01:00"><div class="umsg__text">Giro 1 ok, applica le modifiche</div><div class="umsg__meta">18:19</div></div>
+                <div class="amsg">
+                  <div class="amsg__head"><span class="avatar sm av-rodrigo">R</span><strong>Rodrigo</strong><time>18:20</time></div>
+                  <p>Giro 1 chiuso. Ecco cosa cambia nel profilo:</p>
+                  <div class="panel-card">
+                    <div class="pc-head"><span class="pc-title">Modifiche al profilo · v6 → v7</span><span class="pill ok"><svg class="i"><use href="#i-check"/></svg>Applicate</span><button class="link-btn">Torna alla v6</button></div>
+                    <div class="diff">
+                      <div class="add"><b>+</b><span>Le notifiche sul telefono solo se mi hai aperto negli ultimi 30 minuti.<small>Dalla tua risposta alla Q3 del giro 1</small></span></div>
+                      <div class="chg"><b>~</b><span>Il riepilogo settimanale si manda il venerdì alle 18:00, non il lunedì.<small>Dalla tua risposta alla Q2 del giro 1</small></span></div>
+                    </div>
+                 </div>
+                </div>
+                <span class="day">Oggi</span>
+                <div class="umsg" data-created-at="2026-12-01T09:24:00+01:00"><div class="umsg__text">Ripassiamo le regole sulle PR</div><div class="umsg__meta">09:24</div></div>
+                <div class="umsg" data-created-at="2026-12-01T09:30:00+01:00"><div class="umsg__text">Interrogami: cosa non ti è chiaro?</div><div class="umsg__meta">09:30</div></div>
+                <div class="amsg">
+                  <div class="amsg__head"><span class="avatar sm av-rodrigo">R</span><strong>Rodrigo</strong><time>09:31</time></div>
+                  <p>Due cose da chiarire: nelle chat di lavoro mi hai corretto tre volte su quando aprire le PR, e la regola sul limite d'uso contraddice quello che hai scritto il 30 novembre. Giro 2:</p>
+                  <div class="grill">
+                    <div class="grill__head"><span class="t">Giro 2</span><span class="s">4 domande · 1 risposta</span><button class="btn ghost"><svg class="i"><use href="#i-checks"/></svg>Accetta tutte le consigliate</button></div>
+                    <div class="steps"><span class="done">Q1 · PR</span><span class="now">Q2 · Limite d'uso</span><span>Q3 · Revisione</span><span>Q4 · Avvisi</span></div>
+                    <div class="q"><small>Q2 di 4</small>Se Codex si ferma per il limite d'uso, dove continuo?</div>
+                    <div class="hint">Una risposta · <kbd>1</kbd>–<kbd>4</kbd> per scegliere</div>
+                    <div class="opts">
+                      <button class="opt is-on"><span class="radio"></span><span class="grow">Su Claude Code nei progetti Auralisys, qui su AuraChat negli altri</span><span class="pill acc">Consigliata</span><kbd>1</kbd></button>
+                      <button class="opt"><span class="radio"></span><span class="grow">Sempre qui su AuraChat</span><kbd>2</kbd></button>
+                      <button class="opt"><span class="radio"></span><span class="grow">Aspetto che il limite si azzeri e riprendo su Codex</span><kbd>3</kbd></button>
+                      <button class="opt"><span class="radio"></span><span class="grow">Chiedimelo ogni volta</span><kbd>4</kbd></button>
+                    </div>
+                    <div class="why"><svg class="i"><use href="#i-sparkle"/></svg><span><b>Perché la consiglio:</b> il 30 novembre hai scritto «sui progetti Auralisys preferisco Claude», e nel registro le ultime chat su Auralisys sono su Claude Code. <a href="#">Vai al messaggio</a></span></div>
+                    <div class="free"><span class="grow">Aggiungi una nota o scrivi la tua risposta…</span><button class="icon-btn" aria-label="Detta la risposta"><svg class="i"><use href="#i-mic"/></svg></button></div>
+                    <div class="grill__foot">
+                      <button class="btn ghost">Salta</button>
+                      <button class="btn ghost">Parliamone</button>
+                      <span class="grow"></span>
+                      <button class="btn secondary">Indietro</button>
+                      <button class="btn primary">Avanti</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="composer__box">
+                  <div class="composer__input">Insegna qualcosa a Rodrigo…</div>
+                  <div class="composer__bar">
+                    <button class="chip ghost"><svg class="i"><use href="#i-sparkle"/></svg>Interrogami</button>
+                    <button class="chip ghost">Esercitazione</button>
+                    <span class="grow"></span>
+                    <button class="send" aria-label="Invia"><svg class="i"><use href="#i-up"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="side tabbed" style="width:400px" data-tabs="dec:rodrigo,ctx:rodrigo" data-active="dec:rodrigo" aria-label="Pannello laterale">
+              <div class="ptabbar">
+                <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+                <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+                <div class="pwin">
+                  <button class="icon-btn" data-expand aria-pressed="false" aria-label="Espandi pannello" title="Espandi pannello"><svg class="i"><use href="#i-expand"/></svg></button>
+                  <button class="icon-btn" data-hide aria-label="Nascondi pannello" title="Nascondi pannello"><svg class="i"><use href="#i-panel"/></svg></button>
+                </div>
+              </div>
+              <div class="panes">
+              <div class="pane" data-pane="dec:rodrigo" role="tabpanel">
+              <div class="legend">
+                <span><svg class="i" style="color:var(--c-done)"><use href="#i-ok"/></svg>decisa</span>
+                <span><svg class="i" style="color:var(--c-glow)"><use href="#i-open"/></svg>aperta</span>
+                <span><svg class="i" style="color:var(--c-warning)"><use href="#i-clock"/></svg>rimandata</span>
+                <span><svg class="i"><use href="#i-blocked"/></svg>aspetta un'altra</span>
+              </div>
+              <div class="plan-head">
+                <div class="sum"><span><b>5</b> di 9 decise</span><span>giro 2 in corso</span></div>
+                <div class="pbar" aria-hidden="true"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="now"></i><i></i><i></i><i class="ok"></i><i class="ok"></i><i class="warn"></i></div>
+              </div>
+              <div class="map">
+                <div class="node parent is-closed"><svg class="i chev"><use href="#i-right"/></svg><span class="grow">Compiti</span><small>2 di 2</small><svg class="i s-ok"><use href="#i-ok"/></svg></div>
+                <div class="node parent"><svg class="i chev"><use href="#i-down"/></svg><span class="grow">Limiti d'uso</span><small>1 di 2</small></div>
+                <div class="node child"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Avviso prima del blocco</span><small>al 90%</small></div>
+                <div class="node child is-now"><span class="ring" title="Ne stiamo parlando adesso"></span><span class="grow">Dove continuare</span><small>adesso</small></div>
+                <div class="node parent"><svg class="i chev"><use href="#i-down"/></svg><span class="grow">Pull request</span><small>0 di 2</small></div>
+                <div class="node child"><svg class="i s-open"><use href="#i-open"/></svg><span class="grow">Aprire PR senza chiedere</span><small>giro 2</small></div>
+                <div class="node child"><svg class="i s-blocked"><use href="#i-blocked"/></svg><span class="grow">Chi le revisiona</span><small>dopo «Aprire PR»</small></div>
+                <div class="node parent"><svg class="i chev"><use href="#i-down"/></svg><span class="grow">Notifiche</span><small>2 di 3</small></div>
+                <div class="node child"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Finestra di 30 minuti</span></div>
+                <div class="node child"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Lingua e tono</span></div>
+                <div class="node child"><svg class="i s-later"><use href="#i-clock"/></svg><span class="grow">Orari di silenzio</span><small>rimandata</small></div>
+              </div>
+              <div class="box"><strong>Profilo v7 · 14 regole</strong><span>Prove: 6 su 6 superate · aggiornato il 30 novembre</span></div>
+              </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Chat normali -->
+  <section class="section">
+    <header>
+      <h2>Piano e domande in tutte le chat</h2>
+      <p>Il piano resta diviso in due: nelle chat normali è una lista piatta, nei Super agents è la mappa a gruppi. La lista prende dalla mappa la riga evidenziata, le note brevi, il motivo dei blocchi e la barra a segmenti, e tiene le linee delle dipendenze e il riquadro «in parallelo» di oggi. Le domande usano la scheda del grilling, con tutte le funzioni della scheda attuale.</p>
+      <ul class="notes">
+        <li>update_plan: nuovo campo facoltativo «note»</li>
+        <li>ask_user: «title» per i passi, «recommended» e «why»</li>
+        <li>Restano più risposte, nota libera, dettatura, bozze, più richieste, tasti 1–9</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Espandi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <div class="workspace full">
+            <div class="chat">
+              <div class="chat-head">
+                <span class="who"><strong>Refactor UI Spazio cliente</strong><span>Auralisys Website · DeepSeek</span></span>
+                <button class="icon-btn" data-panel-toggle aria-pressed="true" aria-label="Apri / chiudi pannello laterale" title="Apri / chiudi pannello laterale"><svg class="i"><use href="#i-panel"/></svg></button>
+              </div>
+              <div class="dock">
+                <div class="dock__head"><b>Piano</b><span>3 di 9</span><span class="pbar mini" aria-hidden="true"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="now"></i><i></i><i></i><i></i><i class="warn"></i><i></i></span><span class="grow"></span><button class="link-btn">Vedi tutto</button></div>
+                <div class="prow is-now"><span class="ring sm"></span><span class="grow">Palette dello Spazio cliente</span><small>ti ho chiesto</small></div>
+                <div class="prow is-warn"><svg class="i s-warn"><use href="#i-alert"/></svg><span class="grow">Test end-to-end</span><small>Playwright non installato</small></div>
+                <div class="prow"><svg class="i s-blocked"><use href="#i-blocked"/></svg><span class="grow">Stati vuoti e di errore</span><small>dopo «Palette»</small></div>
+              </div>
+              <div class="messages">
+                <div class="umsg" data-created-at="2026-12-01T11:30:00+01:00"><div class="umsg__text">Apri il progetto Auralisys Website</div><div class="umsg__meta">11:30</div></div>
+                <div class="umsg" data-created-at="2026-12-01T11:41:00+01:00"><div class="umsg__text">Leggi tokens.css prima di toccare i colori</div><div class="umsg__meta">11:41</div></div>
+                <div class="umsg" data-created-at="2026-12-01T11:54:00+01:00">
+                  <div class="umsg__text">Rifai la pagina profilo dello Spazio cliente, più pulita.</div>
+                  <div class="umsg__meta">11:54</div>
+                </div>
+                <div class="amsg">
+                  <p>Ho letto la pagina e i token di stile, e il layout a due colonne è pronto. Prima di toccare i colori ti chiedo tre cose.</p>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="grill">
+                  <div class="grill__head"><span class="t">Domande</span><span class="s">3 domande · 1 risposta</span><button class="btn ghost"><svg class="i"><use href="#i-checks"/></svg>Accetta tutte le consigliate</button><button class="icon-btn" aria-label="Chiudi e manda le risposte date" title="Chiudi e manda le risposte date"><svg class="i"><use href="#i-x"/></svg></button></div>
+                  <div class="steps n3"><span class="done">Layout</span><span class="now">Palette</span><span>Dati di prova</span></div>
+                  <div class="q"><small>Domanda 2 di 3</small>Che palette uso per lo Spazio cliente?</div>
+                  <div class="hint">Una risposta · <kbd>1</kbd>–<kbd>3</kbd> per scegliere</div>
+                  <div class="opts">
+                    <button class="opt is-on"><span class="radio"></span><span class="grow">Quella del sito Auralisys, viola e grafite</span><span class="pill acc">Consigliata</span><kbd>1</kbd></button>
+                    <button class="opt"><span class="radio"></span><span class="grow">Una nuova palette chiara</span><kbd>2</kbd></button>
+                    <button class="opt"><span class="radio"></span><span class="grow">Prima fammi vedere due prove</span><kbd>3</kbd></button>
+                  </div>
+                  <div class="why"><svg class="i"><use href="#i-sparkle"/></svg><span><b>Perché la consiglio:</b> tokens.css definisce già i colori del sito e le altre pagine li usano, così lo Spazio cliente resta coerente. <a href="#">Apri tokens.css</a></span></div>
+                  <div class="free"><span class="grow">Aggiungi una nota o scrivi la tua risposta…</span><button class="icon-btn" aria-label="Detta la risposta"><svg class="i"><use href="#i-mic"/></svg></button></div>
+                  <div class="grill__foot">
+                    <button class="btn ghost">Salta</button>
+                    <button class="btn ghost">Parliamone</button>
+                    <span class="grow"></span>
+                    <button class="btn secondary">Indietro</button>
+                    <button class="btn primary">Avanti</button>
+                  </div>
+                </div>
+                <div class="composer__box">
+                  <div class="composer__input">Scrivi un messaggio…</div>
+                  <div class="composer__bar">
+                    <button class="icon-btn" aria-label="Allega"><svg class="i"><use href="#i-plus"/></svg></button>
+                    <button class="chip ghost"><svg class="i"><use href="#i-shield"/></svg>Approva per me</button>
+                    <span class="grow"></span>
+                    <button class="chip ghost">DeepSeek <svg class="i"><use href="#i-down"/></svg></button>
+                    <button class="send" aria-label="Invia"><svg class="i"><use href="#i-up"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="side tabbed" style="width:400px" data-tabs="plan,team" data-active="plan" aria-label="Pannello laterale">
+              <div class="ptabbar">
+                <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+                <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+                <div class="pwin">
+                  <button class="icon-btn" data-expand aria-pressed="false" aria-label="Espandi pannello" title="Espandi pannello"><svg class="i"><use href="#i-expand"/></svg></button>
+                  <button class="icon-btn" data-hide aria-label="Nascondi pannello" title="Nascondi pannello"><svg class="i"><use href="#i-panel"/></svg></button>
+                </div>
+              </div>
+              <div class="panes">
+              <div class="pane" data-pane="plan" role="tabpanel">
+              <div class="plan-head">
+                <div class="sum"><span><b>3</b> di 9 completati</span><span>1 in corso · 1 bloccato</span></div>
+                <div class="pbar" aria-hidden="true"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="now"></i><i></i><i></i><i></i><i class="warn"></i><i></i></div>
+              </div>
+              <div class="plist">
+                <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Leggere la pagina attuale</span></div>
+                <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Raccogliere i token di stile</span><small>tokens.css</small></div>
+                <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Layout a due colonne</span></div>
+                <div class="prow is-now link"><span class="ring"></span><span class="grow">Palette dello Spazio cliente</span><small>ti ho chiesto</small></div>
+                <div class="prow link to-box"><svg class="i s-blocked"><use href="#i-blocked"/></svg><span class="grow">Stati vuoti e di errore</span><small>dopo «Palette»</small></div>
+                <div class="pgroup link">
+                  <small>in parallelo · dopo «Stati vuoti»</small>
+                  <div class="prow"><svg class="i s-blocked"><use href="#i-blocked"/></svg><span class="grow">Screenshot desktop</span></div>
+                  <div class="prow"><svg class="i s-blocked"><use href="#i-blocked"/></svg><span class="grow">Screenshot mobile</span></div>
+                </div>
+                <div class="prow is-warn"><svg class="i s-warn"><use href="#i-alert"/></svg><span class="grow">Test end-to-end</span><small>Playwright non installato</small></div>
+                <div class="prow"><svg class="i s-todo"><use href="#i-todo"/></svg><span class="grow">Aggiornare il changelog</span></div>
+              </div>
+              <div class="legend">
+                <span><svg class="i" style="color:var(--c-done)"><use href="#i-ok"/></svg>fatto</span>
+                <span><span class="ring sm" style="animation:none"></span>in corso</span>
+                <span><svg class="i"><use href="#i-todo"/></svg>da fare</span>
+                <span><svg class="i"><use href="#i-blocked"/></svg>aspetta un'altra</span>
+                <span><svg class="i" style="color:var(--c-warning)"><use href="#i-alert"/></svg>bloccato</span>
+              </div>
+              <div class="box"><strong>Aggiornato alle 11:58</strong><span>L'ordine è quello scelto dal modello. Le linee uniscono le voci che dipendono una dall'altra e diventano verdi quando la prima è fatta.</span></div>
+              </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+
+      <div class="states three" style="margin-top:28px">
+        <figure>
+          <div class="grill">
+            <div class="grill__head"><span class="t">Domande</span><span class="s">3 domande · 2 risposte</span><button class="icon-btn" aria-label="Chiudi e manda le risposte date"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="steps n3"><span class="done">Layout</span><span class="done">Palette</span><span class="now">Dati di prova</span></div>
+            <div class="q"><small>Domanda 3 di 3</small>Con quali dati provo la pagina?</div>
+            <div class="hint">Più risposte · <kbd>1</kbd>–<kbd>3</kbd> per spuntare</div>
+            <div class="opts">
+              <button class="opt is-on"><span class="check"><svg class="i"><use href="#i-check"/></svg></span><span class="grow">Clienti finti generati</span><span class="pill acc">Consigliata</span></button>
+              <button class="opt is-on"><span class="check"><svg class="i"><use href="#i-check"/></svg></span><span class="grow">Un export reale anonimo</span></button>
+              <button class="opt"><span class="check"><svg class="i"><use href="#i-check"/></svg></span><span class="grow">Solo stati vuoti</span></button>
+            </div>
+            <div class="grill__foot">
+              <button class="btn ghost">Salta</button>
+              <button class="btn ghost">Parliamone</button>
+              <span class="grow"></span>
+              <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-left"/></svg></button>
+              <button class="btn primary">Invia risposte</button>
+            </div>
+          </div>
+          <figcaption><b>Più risposte, ultimo passo</b> · caselle al posto dei pallini, «Invia risposte» chiude il giro</figcaption>
+        </figure>
+        <figure>
+          <div class="grill">
+            <div class="grill__head"><span class="t">Domande</span><span class="s">3 domande · 1 risposta</span><button class="icon-btn" aria-label="Chiudi e manda le risposte date"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="steps n3"><span class="done">Layout</span><span class="now">Palette</span><span>Dati di prova</span></div>
+            <div class="q"><small>Domanda 2 di 3</small>Che palette uso per lo Spazio cliente?</div>
+            <div class="opts">
+              <button class="opt is-on"><span class="radio"></span><span class="grow">Quella del sito Auralisys</span><span class="pill acc">Consigliata</span></button>
+              <button class="opt"><span class="radio"></span><span class="grow">Una nuova palette chiara</span></button>
+            </div>
+            <div class="rec" role="status"><span class="live"></span><span>0:07</span><span class="wave" aria-hidden="true"><i style="--h:8px"></i><i style="--h:14px"></i><i style="--h:20px"></i><i style="--h:12px"></i><i style="--h:18px"></i><i style="--h:9px"></i><i style="--h:16px"></i><i style="--h:22px"></i><i style="--h:11px"></i><i style="--h:6px"></i><i style="--h:15px"></i><i style="--h:19px"></i><i style="--h:10px"></i><i style="--h:13px"></i><i style="--h:7px"></i><i style="--h:17px"></i><i style="--h:12px"></i><i style="--h:8px"></i><i style="--h:14px"></i><i style="--h:6px"></i></span><button class="icon-btn" aria-label="Ferma e trascrivi"><svg class="i"><use href="#i-stop"/></svg></button><button class="icon-btn" aria-label="Annulla la dettatura"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="grill__foot">
+              <button class="btn ghost">Salta</button>
+              <button class="btn ghost">Parliamone</button>
+              <span class="grow"></span>
+              <button class="icon-btn" aria-label="Indietro"><svg class="i"><use href="#i-left"/></svg></button>
+              <button class="btn primary" disabled>Avanti</button>
+            </div>
+          </div>
+          <figcaption><b>Dettatura</b> · onda dal vivo, poi «trascrivo…»; Avanti torna attivo a testo pronto, Esc annulla</figcaption>
+        </figure>
+        <figure>
+          <div class="grill">
+            <div class="grill__head"><span class="t">Domande</span><span class="s">2 domande · 0 risposte</span><span class="req"><button class="icon-btn" aria-label="Richiesta precedente"><svg class="i"><use href="#i-left"/></svg></button>1 di 2<button class="icon-btn" aria-label="Richiesta successiva"><svg class="i"><use href="#i-right"/></svg></button></span><button class="icon-btn" aria-label="Chiudi e manda le risposte date"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="steps" style="grid-template-columns:repeat(2,1fr)"><span class="now">Cartella</span><span>Nome del file</span></div>
+            <div class="q"><small>Domanda 1 di 2</small>Dove salvo i nuovi componenti?</div>
+            <div class="opts">
+              <button class="opt"><span class="radio"></span><span class="grow">src/components/cliente</span></button>
+              <button class="opt"><span class="radio"></span><span class="grow">src/ui</span></button>
+            </div>
+            <div class="free"><span class="grow">Aggiungi una nota o scrivi la tua risposta…</span><button class="icon-btn" aria-label="Detta la risposta"><svg class="i"><use href="#i-mic"/></svg></button></div>
+            <div class="qerr" role="alert"><svg class="i"><use href="#i-alert"/></svg>Scegli un'opzione o scrivi una risposta.</div>
+            <div class="grill__foot">
+              <button class="btn ghost">Salta</button>
+              <button class="btn ghost">Parliamone</button>
+              <span class="grow"></span>
+              <button class="btn primary">Avanti</button>
+            </div>
+          </div>
+          <figcaption><b>Due richieste in attesa</b> · selettore «1 di 2», errore se premi Avanti senza risposta</figcaption>
+        </figure>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Pannello a schede -->
+  <section class="section" id="sec-tabs">
+    <header>
+      <h2>Pannello a schede e multitasking</h2>
+      <p>La proposta estende il pannello a schede già presente in AuraChat: schede da chiudere e riaprire, «+», Espandi e Nascondi. I Super agents aggiungono tre tipi di scheda: «Super agents», il contesto di un agente e le sue decisioni. Così, mentre lavori in una chat normale, vedi cosa fa la squadra senza uscire dalla chat.</p>
+      <ul class="notes">
+        <li>«Super agents» è la stessa lista di «Tutti», in versione stretta</li>
+        <li>Espandi sulla scheda «Super agents» = la pagina «Tutti»</li>
+        <li>Le schede degli agenti restano aperte quando cambi chat</li>
+        <li>Prova: chiudi una scheda, premi «+», clicca un agente</li>
+        <li>Dati dimostrativi; gli strumenti che richiedono l'app sono disattivati, non sostituiti</li>
+      </ul>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="win">
+        <div class="titlebar">
+          <button class="icon-btn" aria-label="Indietro" data-back><svg class="i"><use href="#i-back"/></svg></button>
+          <button class="icon-btn" aria-label="Avanti"><svg class="i"><use href="#i-forward"/></svg></button>
+          <button class="icon-btn" aria-label="Espandi barra laterale"><svg class="i"><use href="#i-sidebar"/></svg></button>
+          <span class="grow"></span>
+          <span class="winctl"><svg class="i"><use href="#i-min"/></svg></span><span class="winctl"><svg class="i"><use href="#i-max"/></svg></span><span class="winctl"><svg class="i"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="content">
+          <div class="workspace full">
+            <div class="chat" data-home>
+              <div class="chat-head">
+                <span class="who"><strong>Pagina prezzi</strong><span>Auralisys Website · DeepSeek</span></span>
+                <button class="icon-btn" data-panel-toggle aria-pressed="true" aria-label="Apri / chiudi pannello laterale" title="Apri / chiudi pannello laterale"><svg class="i"><use href="#i-panel"/></svg></button>
+              </div>
+              <div class="messages">
+                <span class="day">Oggi</span>
+                <div class="umsg" data-created-at="2026-12-01T11:02:00+01:00"><div class="umsg__text">Apri la pagina prezzi del sito</div><div class="umsg__meta">11:02</div></div>
+                <div class="umsg" data-created-at="2026-12-01T11:10:00+01:00"><div class="umsg__text">Usa gli stessi token dello Spazio cliente</div><div class="umsg__meta">11:10</div></div>
+                <div class="umsg" data-created-at="2026-12-01T11:36:00+01:00">
+                  <div class="umsg__text">Togli il piano Team, non lo vendiamo più.</div>
+                  <div class="umsg__meta">11:36</div>
+                </div>
+                <div class="amsg">
+                  <p>Tolto. Restano tre piani, a 9 €, 19 € e 39 € al mese; ho spostato la tabella di confronto sotto le card.</p>
+                </div>
+                <div class="umsg" data-created-at="2026-12-01T12:02:00+01:00">
+                  <div class="umsg__text">Aggiungi il piano annuale, con lo sconto del 20%.</div>
+                  <div class="umsg__meta">12:02</div>
+                </div>
+                <div class="amsg">
+                  <p>Ho aggiunto il selettore mensile e annuale e ricalcolato i tre prezzi: 9 €, 19 € e 39 € al mese diventano 86 €, 182 € e 374 € all'anno.</p>
+                </div>
+                <div class="umsg" data-created-at="2026-12-01T12:09:00+01:00">
+                  <div class="umsg__text">Controlla che regga anche su mobile.</div>
+                  <div class="umsg__meta">12:09</div>
+                </div>
+                <div class="work-row"><span class="spin"></span><span class="grow"><strong>Pagina prezzi</strong> · passo 4 di 6: screenshot a 390 px</span><time>0:42</time></div>
+              </div>
+              <div class="composer">
+                <div class="composer__box">
+                  <div class="composer__input">Scrivi un messaggio…</div>
+                  <div class="composer__bar">
+                    <button class="icon-btn" aria-label="Allega"><svg class="i"><use href="#i-plus"/></svg></button>
+                    <span class="grow"></span>
+                    <button class="chip ghost">DeepSeek <svg class="i"><use href="#i-down"/></svg></button>
+                    <button class="send" aria-label="Invia"><svg class="i"><use href="#i-up"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="side tabbed" style="width:420px" data-tabs="plan,team" data-active="team" aria-label="Pannello laterale">
+              <div class="ptabbar">
+                <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+                <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+                <div class="pwin">
+                  <button class="icon-btn" data-expand aria-pressed="false" aria-label="Espandi pannello" title="Espandi pannello"><svg class="i"><use href="#i-expand"/></svg></button>
+                  <button class="icon-btn" data-hide aria-label="Nascondi pannello" title="Nascondi pannello"><svg class="i"><use href="#i-panel"/></svg></button>
+                </div>
+              </div>
+              <div class="panes">
+                <div class="pane" data-pane="plan" role="tabpanel">
+                  <div class="plan-head">
+                    <div class="sum"><span><b>3</b> di 6 completati</span><span>1 in corso</span></div>
+                    <div class="pbar" aria-hidden="true"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="now"></i><i></i><i></i></div>
+                  </div>
+                  <div class="plist">
+                    <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Leggere la pagina prezzi</span></div>
+                    <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Togliere il piano Team</span></div>
+                    <div class="prow is-done link ok"><svg class="i s-ok"><use href="#i-ok"/></svg><span class="grow">Selettore mensile e annuale</span></div>
+                    <div class="prow is-now link"><span class="ring"></span><span class="grow">Screenshot su mobile</span><small>adesso</small></div>
+                    <div class="prow"><svg class="i s-todo"><use href="#i-todo"/></svg><span class="grow">Screenshot su desktop</span></div>
+                    <div class="prow"><svg class="i s-todo"><use href="#i-todo"/></svg><span class="grow">Aggiornare il changelog</span></div>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+
+      <div class="states two" style="margin-top:28px">
+        <figure>
+          <aside class="side tabbed" data-tabs="plan,team,new" data-active="new" aria-label="Pannello laterale: nuova scheda">
+            <div class="ptabbar">
+              <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+              <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+            <div class="panes"></div>
+          </aside>
+          <figcaption><b>Nuova scheda</b> · gli strumenti di oggi più «Super agents» (<kbd>Ctrl+Maiusc+U</kbd>) e una scheda per ogni agente</figcaption>
+        </figure>
+        <figure>
+          <aside class="side tabbed" data-tabs="team,ctx:lia" data-active="ctx:lia" aria-label="Pannello laterale: contesto di Lia">
+            <div class="ptabbar">
+              <div class="ptabs" role="tablist" aria-label="Schede del pannello"></div>
+              <button class="icon-btn" data-add aria-label="Nuova scheda" title="Nuova scheda"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+            <div class="panes"></div>
+          </aside>
+          <figcaption><b>Contesto di un agente</b> · cosa sta facendo, le chat che segue e a chi riporta; da qui apri la sua chat o l'addestramento</figcaption>
+        </figure>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- Notifiche -->
+  <section class="section">
+    <header>
+      <h2>Notifiche da Rodrigo</h2>
+      <p>Arrivano come il messaggio di una persona: avatar rotondo, nome in grassetto e risposta direttamente dalla notifica. In alto resta il nome dell'app, come per WhatsApp.</p>
+    </header>
+    <div class="fit-wrap"><div class="fit">
+      <div class="notif-stage">
+        <div class="surface win11">
+          <span class="label">Windows 11 · notifica sul PC</span>
+          <div class="toast">
+            <div class="toast__head"><svg class="logo"><use href="#logo"/></svg><span class="grow">AuraChat</span><svg class="i"><use href="#i-more"/></svg><svg class="i"><use href="#i-x"/></svg></div>
+            <div class="toast__body"><span class="avatar lg av-rodrigo">R</span><span class="txt"><b>Rodrigo</b>Ho finito «Spalletta e ganci»: il modello è pronto per la stampa. Ti ho lasciato il riepilogo in chat.</span></div>
+            <div class="toast__reply"><div>Rispondi a Rodrigo</div><button aria-label="Invia"><svg class="i"><use href="#i-send"/></svg></button></div>
+            <div class="toast__btn">Apri</div>
+          </div>
+        </div>
+        <div class="surface android">
+          <span class="label">Android · notifica sul telefono</span>
+          <div class="andro">
+            <div class="andro__head"><span class="appicon"><svg><use href="#logo"/></svg></span><span class="grow">AuraChat · adesso</span><svg class="i"><use href="#i-down"/></svg></div>
+            <div class="andro__msg"><span class="avatar av-rodrigo">R</span><span class="txt"><b>Rodrigo</b><span>Codex si è fermato su «Spalletta e ganci».</span><span>Ho preparato il passaggio: continuo qui?</span></span></div>
+            <div class="andro__actions"><span>Rispondi</span><span>Continua qui</span><span>Segna come letto</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <h3>Sul telefono, solo nei 30 minuti dopo che hai aperto la chat di Rodrigo</h3>
+        <p>Fuori dalla finestra il messaggio resta da leggere nella chat e la Cloud Function non parte. Sul PC la notifica di Windows arriva sempre.</p>
+        <div class="track">
+          <div class="axis"></div>
+          <div class="window" title="Finestra di 30 minuti, fino alle 12:20"><span>finestra di 30 min</span></div>
+          <div class="long"></div>
+          <div class="tick up acc" style="left:16.67%"><span class="ln"></span><span class="dot"></span><span class="lbl"><b>11:50</b>Apri la chat di Rodrigo sul telefono</span></div>
+          <div class="tick down ok" style="left:29.17%"><span class="ln"></span><span class="dot"></span><span class="lbl"><b>12:05</b>Messaggio di Rodrigo: notifica</span></div>
+          <div class="tick up acc" style="left:37.5%"><span class="ln"></span><span class="dot"></span><span class="lbl"><b>12:15</b>Gli affidi un compito lungo</span></div>
+          <div class="tick down no" style="left:58.33%"><span class="ln"></span><span class="dot"></span><span class="lbl"><b>12:40</b>Messaggio di Rodrigo: nessuna notifica, resta da leggere</span></div>
+          <div class="tick up ok end" style="left:83.33%"><span class="ln"></span><span class="dot"></span><span class="lbl"><b>13:10</b>Compito finito: notifica, perché lo avevi affidato nella finestra</span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <p class="footnote">Bozza, non fa parte del repository. Il blocco di Codex («Spalletta e ganci», limite settimanale al 99% che si azzera il 2 dicembre alle 17:47) è il caso reale trovato sul PC. Gli altri agenti, i messaggi, gli orari e i numeri sono di esempio.</p>
+</main>
+<script src="aurachat-native/runtime.js"></script>
+<script src="preview-chats.js"></script>
+<script>
+  const fit = () => document.querySelectorAll('.fit').forEach(el => {
+    const room = el.parentElement.clientWidth;
+    const hasChat = !!el.querySelector('.chat');
+    el.style.zoom = hasChat ? 1 : Math.min(1, room / 1240);
+    el.style.width = hasChat ? '100%' : '1240px';
+  });
+  addEventListener('resize', fit); fit();
+
+  (() => {
+    const $ = id => document.getElementById(id);
+    const hex = $('f-hex'), sigla = $('f-sigla'), box = $('hex-box'), err = $('hex-err');
+    if (!hex) return;
+    const pop = $('color-pop'), pickBtn = $('pick-btn'), sv = $('pk-sv'), hue = $('pk-hue'), knob = sv.querySelector('i');
+    let hsv = { h: 173, s: .72, v: .65 };
+    const toHex = ({ h, s, v }) => '#' + [5, 3, 1].map(n => {
+      const k = (n + h / 60) % 6;
+      return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0');
+    }).join('').toUpperCase();
+    const toHsv = h => {
+      const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+      const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+      let x = hsv.h;
+      if (d) x = (((max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360;
+      return { h: x, s: max ? d / max : 0, v: max };
+    };
+    const paint = () => {
+      [sv, hue].forEach(el => el.style.setProperty('--hue', hsv.h));
+      sv.style.setProperty('--s', hsv.s); sv.style.setProperty('--v', hsv.v);
+      knob.style.setProperty('--c', toHex(hsv));
+      hue.value = Math.round(hsv.h);
+      sv.setAttribute('aria-valuetext', `Saturazione ${Math.round(hsv.s * 100)}%, luminosità ${Math.round(hsv.v * 100)}%`);
+    };
+    const live = key => document.querySelectorAll(`[data-live${key ? '-' + key : ''}="greta"]`);
+    const parse = v => {
+      v = v.trim().replace(/^#/, '');
+      if (/^[0-9a-f]{3}$/i.test(v)) v = [...v].map(c => c + c).join('');
+      return /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toUpperCase() : null;
+    };
+    const mix = (h, to, k) => '#' + [1, 3, 5].map(i => {
+      const c = parseInt(h.slice(i, i + 2), 16);
+      return Math.round(c + (to - c) * k).toString(16).padStart(2, '0');
+    }).join('');
+    const apply = (h, fromPicker) => {
+      const g = `radial-gradient(circle at 30% 25%,${mix(h, 255, .45)} 0,${h} 50%,${mix(h, 0, .45)} 100%)`;
+      live().forEach(a => a.style.setProperty('--av', g));
+      $('swatch-pick').style.background = h;
+      if (!fromPicker) hsv = toHsv(h);
+      paint();
+      document.querySelectorAll('#swatches button').forEach(b => b.classList.toggle('is-on', b.dataset.hex === h));
+    };
+    const bad = on => { box.classList.toggle('is-bad', on); err.hidden = !on; hex.setAttribute('aria-invalid', on); };
+    const set = (h, fromPicker) => { hex.value = h; bad(false); apply(h, fromPicker); };
+    hex.addEventListener('input', () => {
+      const h = parse(hex.value);
+      bad(!h && hex.value.replace('#', '').length > 0);
+      if (h) apply(h);
+    });
+    hex.addEventListener('blur', () => { const h = parse(hex.value); if (h) { hex.value = h; bad(false); } });
+    $('swatches').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (b) set(b.dataset.hex);
+    });
+
+    const fromPicker = () => set(toHex(hsv), true);
+    const toggle = open => {
+      pop.hidden = !open; pickBtn.setAttribute('aria-expanded', open);
+      if (open) { paint(); sv.focus(); }
+    };
+    pickBtn.addEventListener('click', () => toggle(pop.hidden));
+    $('swatch-pick').addEventListener('click', () => toggle(pop.hidden));
+    const moveTo = e => {
+      const r = sv.getBoundingClientRect(), clamp = n => Math.min(1, Math.max(0, n));
+      hsv.s = clamp((e.clientX - r.left) / r.width); hsv.v = 1 - clamp((e.clientY - r.top) / r.height);
+      fromPicker();
+    };
+    sv.addEventListener('pointerdown', e => { sv.setPointerCapture(e.pointerId); moveTo(e); });
+    sv.addEventListener('pointermove', e => { if (sv.hasPointerCapture(e.pointerId)) moveTo(e); });
+    sv.addEventListener('keydown', e => {
+      const step = e.shiftKey ? .1 : .01, keys = { ArrowLeft: ['s', -step], ArrowRight: ['s', step], ArrowUp: ['v', step], ArrowDown: ['v', -step] };
+      if (!keys[e.key]) return;
+      e.preventDefault();
+      const [k, d] = keys[e.key];
+      hsv[k] = Math.min(1, Math.max(0, hsv[k] + d));
+      fromPicker();
+    });
+    hue.addEventListener('input', () => { hsv.h = +hue.value; fromPicker(); });
+    const drop = $('pk-drop');
+    if ('EyeDropper' in window) drop.addEventListener('click', () => new EyeDropper().open().then(r => { const h = parse(r.sRGBHex); if (h) set(h); }).catch(() => {}));
+    else drop.hidden = true;
+    pop.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); pickBtn.focus(); } });
+    document.addEventListener('pointerdown', e => { if (!pop.hidden && !$('color-field').contains(e.target)) toggle(false); });
+    hsv = toHsv(parse(hex.value)); paint();
+    sigla.addEventListener('input', () => {
+      const v = [...sigla.value].slice(0, 2).join('');
+      if (v !== sigla.value) sigla.value = v;
+      $('sigla-count').textContent = `${[...v].length}/2`;
+      live().forEach(a => { const p = a.querySelector('.presence'); a.textContent = v || '?'; if (p) a.append(p); });
+    });
+    const text = (id, key) => $(id).addEventListener('input', e => live(key).forEach(n => n.textContent = e.target.value || '…'));
+    text('f-name', 'name'); text('f-role', 'role');
+    $('dz-delete').addEventListener('click', () => { $('dz-ask').hidden = true; $('dz-confirm').hidden = false; $('dz-cancel').focus(); });
+    $('dz-cancel').addEventListener('click', () => { $('dz-confirm').hidden = true; $('dz-ask').hidden = false; $('dz-delete').focus(); });
+  })();
+
+  (() => {
+    const $ = id => document.getElementById(id);
+    const root = $('org-root'); if (!root) return;
+    const bossSel = $('os-boss'), cadSel = $('os-cad'), MAX = 4;
+    const cadence = { olga: 1 };
+    const all = () => [...root.querySelectorAll('li[data-id]')];
+    const byId = id => root.querySelector(`li[data-id="${id}"]`);
+    const node = l => l.querySelector(':scope > .onode');
+    const name = l => node(l).querySelector('b').textContent;
+    const role = l => node(l).querySelector('.r').textContent;
+    const av = l => node(l).querySelector('.avatar');
+    const avClass = l => [...av(l).classList].find(c => c.startsWith('av-'));
+    const initial = l => av(l).firstChild.textContent.trim();
+    const kids = l => { const ul = l.querySelector(':scope > ul'); return ul ? [...ul.children] : []; };
+    const bossOf = l => l.parentElement.closest('li[data-id]');
+    const siblings = l => [...l.parentElement.children].filter(x => x !== l);
+    const depth = l => { let d = 1; for (let b = bossOf(l); b; b = bossOf(b)) d++; return d; };
+    const height = l => 1 + Math.max(0, ...kids(l).map(height));
+    const list = n => n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + (/^[EÈ]/i.test(n[n.length - 1]) ? ' ed ' : ' e ') + n[n.length - 1];
+    const nbrs = l => [bossOf(l), ...kids(l), ...siblings(l)].filter(Boolean);
+    const chip = (cls, ini, label, title) => `<span class="peer" title="${title}"><span class="avatar sm ${cls}">${ini}</span>${label}</span>`;
+    const me = '<svg class="i" style="width:13px;height:13px"><use href="#i-user"/></svg>';
+    let sel = byId('rodrigo');
+
+    const render = () => {
+      all().forEach(l => node(l).setAttribute('aria-pressed', l === sel));
+      const b = bossOf(sel), team = kids(sel), n = name(sel);
+      $('os-av').className = `avatar lg ${avClass(sel)}`;
+      $('os-av').textContent = initial(sel);
+      $('os-name').textContent = n;
+      $('os-role').textContent = role(sel);
+      $('os-place').textContent = `Livello ${depth(sel)} · ` + (team.length ? `${team.length} ${team.length === 1 ? 'collaboratore' : 'collaboratori'}` : 'nessun collaboratore');
+
+      bossSel.innerHTML = '';
+      bossSel.add(new Option('Te · nessun capo', '', false, !b));
+      const h = height(sel);
+      all().filter(l => l !== sel).forEach(l => {
+        const loop = sel.contains(l), deep = depth(l) + h > MAX;
+        const o = new Option(name(l) + ' · ' + role(l) + (loop ? ' · nel suo ramo' : deep ? ` · oltre ${MAX} livelli` : ''), l.dataset.id, false, l === b);
+        o.disabled = loop || deep;
+        bossSel.add(o);
+      });
+      $('os-cad-to').textContent = b ? `a ${name(b)}` : 'a te';
+      cadSel.selectedIndex = cadence[sel.dataset.id] || 0;
+
+      $('os-n').textContent = team.length;
+      $('os-team').innerHTML = team.length
+        ? team.map(k => `<div class="row"><span class="avatar sm ${avClass(k)}">${initial(k)}</span><span class="grow">${name(k)}</span><small>${role(k)}</small></div>`).join('')
+        : '<p class="note-s">Nessuno. Per affidargli qualcuno, scegli lui in «Riporta a» di un altro agente.</p>';
+
+      const peers = (b ? [] : [chip('av-me', me, 'Tu', 'Il suo capo')])
+        .concat(nbrs(sel).map(p => chip(avClass(p), initial(p), name(p), p === b ? 'Il suo capo' : bossOf(p) === sel ? 'Della sua squadra' : 'Collega, stesso capo')));
+      $('os-peers').innerHTML = peers.join('');
+
+      const via = new Map([[sel, null]]), q = [];
+      nbrs(sel).forEach(p => { via.set(p, p); q.push(p); });
+      while (q.length) { const c = q.shift(); nbrs(c).forEach(p => { if (!via.has(p)) { via.set(p, via.get(c)); q.push(p); } }); }
+      const groups = new Map();
+      all().forEach(l => { const hop = via.get(l); if (hop && hop !== l) groups.set(hop, [...(groups.get(hop) || []), name(l)]); });
+      $('os-via').textContent = groups.size
+        ? [...groups].map(([hop, names]) => `Con ${list(names)} passa da ${name(hop)}.`).join(' ')
+        : 'Scrive direttamente a tutta la squadra.';
+
+      $('os-perm').textContent = b
+        ? `Arrivano con «${n}, via ${name(b)}». ${name(b)} li vede, ma non può approvarli né cambiarli.`
+        : `Arrivano con il nome di ${n}, senza nessuno in mezzo.`;
+
+      const levels = Math.max(...all().map(depth));
+      $('org-count').textContent = `${all().length} agenti · ${levels} ${levels === 1 ? 'livello' : 'livelli'}`;
+    };
+
+    root.addEventListener('click', e => {
+      const b = e.target.closest('button.onode'); if (!b) return;
+      sel = b.parentElement; render();
+    });
+    cadSel.addEventListener('change', () => { cadence[sel.dataset.id] = cadSel.selectedIndex; });
+    bossSel.addEventListener('change', () => {
+      const target = bossSel.value ? byId(bossSel.value) : null;
+      const move = () => {
+        const from = sel.parentElement;
+        let ul = target ? target.querySelector(':scope > ul') : root;
+        if (!ul) { ul = document.createElement('ul'); target.append(ul); }
+        const flow = sel.querySelector(':scope > .flow'); if (flow) flow.remove();
+        ul.append(sel);
+        if (from !== root && !from.children.length) from.remove();
+        render();
+      };
+      const nodes = [...document.querySelectorAll('#org .onode')];
+      if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        nodes.forEach((o, i) => o.style.viewTransitionName = 'org-' + i);
+        document.startViewTransition(move).finished.finally(() => nodes.forEach(o => o.style.viewTransitionName = ''));
+      } else move();
+    });
+
+    document.querySelectorAll('.seg [data-go]').forEach(b => b.addEventListener('click', () => $(b.dataset.go).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })));
+    const tb = $('thread-btn');
+    tb.addEventListener('click', () => { const open = tb.getAttribute('aria-expanded') !== 'true'; tb.setAttribute('aria-expanded', open); $('thread-msgs').hidden = !open; });
+    render();
+  })();
+
+  // Vista chat unica: barra dei messaggi e pannello a schede
+  (() => {
+    const svg = id => `<svg class="i"><use href="#${id}"/></svg>`;
+    const AG = [
+      { id: 'olga', n: 'Olga', r: 'Product Owner', a: 'O', boss: 'te', st: 'i-clock', t: 'riepilogo per te alle 18:00', note: 'Raccoglie i riepiloghi di Rodrigo ed Ettore', rules: 6, v: 3, lvl: 1, oo: 1,
+        chats: [['Claude', 'Roadmap AuraChat v3', ''], ['AuraChat', 'Riepiloghi settimanali', 'ok']], queue: [['Riepilogo della giornata per te', 'oggi 18:00']],
+        ask: 'Cosa metti nel riepilogo di stasera?', reply: 'Il passaggio da Codex di Rodrigo, la PR #214 di Greta e le due domande di Lia ancora aperte. Te lo mando alle 18:00.' },
+      { id: 'rodrigo', n: 'Rodrigo', r: 'Project Manager', a: 'R', pres: '', boss: 'Olga', st: 'typing', t: 'sta scrivendo', rules: 14, v: 7, lvl: 2, oo: 2,
+        ask: 'Ok, avvisami quando hai finito.', reply: 'Riprendo «Spalletta e ganci» da dove si è fermato Codex e ti scrivo appena finisco.' },
+      { id: 'greta', n: 'Greta', r: 'Revisione codice', a: 'G', pres: '', boss: 'Rodrigo', st: 'ticks', t: 'Tu: Controlla la PR #214 prima di stasera', note: 'Ha letto il tuo messaggio alle 11:41', rules: 9, v: 4, lvl: 3, oo: 3,
+        chats: [['Codex', 'PR #214 · accesso con passkey', 'run'], ['AuraChat', 'Revisione di tokens.css', 'ok'], ['AuraChat', 'Refactor UI Spazio cliente Auralisys', '']], queue: [['Revisione della PR #214', 'oggi 19:00']],
+        ask: 'Controlla la PR #214 prima di stasera.', reply: 'La sto leggendo: 14 file, 2 commenti finora. Ti scrivo entro le 19.' },
+      { id: 'bruno', n: 'Bruno', r: 'Test', a: 'B', boss: 'Rodrigo', st: 'i-clock', t: 'in coda · 2 attività', note: 'Parte quando Greta chiude la revisione della PR #214', rules: 5, v: 2, lvl: 3, oo: 4,
+        chats: [['AuraChat', 'Pagina prezzi', 'run'], ['Claude', 'Test end-to-end Spazio cliente', '']], queue: [['Screenshot della pagina prezzi su mobile', 'dopo Greta'], ['Test del selettore annuale', 'dopo Greta']],
+        ask: 'Quando parti con i test della pagina prezzi?', reply: 'Appena Greta chiude la PR #214. Ho in coda gli screenshot su mobile e il test del selettore annuale.' },
+      { id: 'lia', n: 'Lia', r: 'Design UI', a: 'L', pres: 'wait', boss: 'Rodrigo', st: 'wait', t: 'ti aspetta · 2 domande sulla palette', note: 'Rispondi nella sua chat: senza risposta non tocca i colori', rules: 7, v: 3, lvl: 3, oo: 5,
+        chats: [['AuraChat', 'Refactor UI Spazio cliente Auralisys', 'wait']], queue: [],
+        ask: 'Come va la palette dello Spazio cliente?', reply: 'Prima di andare avanti mi servono due risposte: tengo il viola del marchio come accento? E gli errori li vuoi rossi o rosati?' },
+      { id: 'ettore', n: 'Ettore', r: 'Documentazione', a: 'E', boss: 'Olga', st: 'i-pause', t: 'in pausa dal 24 novembre', note: 'Riparte quando lo riattivi dalle impostazioni', rules: 3, v: 1, lvl: 2, oo: 6, paused: true,
+        chats: [], queue: [],
+        ask: 'Riprendi la documentazione dell\'API?', reply: 'Sono in pausa dal 24 novembre. Riattivami dalle impostazioni e riparto dal changelog.' },
+    ];
+    const ag = id => AG.find(a => a.id === id);
+    const TOOLS = [
+      ['team', 'Super agents', 'i-users', 'Ctrl+Maiusc+U', 'Nuovo · 6 agenti · <b>1 ti aspetta</b>'],
+      ['plan', 'Piano', 'i-plan', 'Ctrl+Maiusc+P', 'il piano di questa chat'],
+      ['git', 'Modifiche', 'i-git', 'Ctrl+Maiusc+G', 'Auralisys Website'],
+      ['terminal', 'Terminale', 'i-terminal', '', 'nuovo terminale nel progetto'],
+      ['shells', 'Shell', 'i-shell', 'Ctrl+Maiusc+S', 'shell gestite dal modello'],
+      ['agents', 'Subagenti', 'i-bot', 'Ctrl+Maiusc+A', 'gli agenti lanciati da questa chat'],
+      ['outputs', 'Output', 'i-file', 'Ctrl+Maiusc+O', 'file prodotti'],
+      ['sources', 'Fonti', 'i-sources', 'Ctrl+Maiusc+F', 'pagine consultate'],
+    ];
+    const tool = k => TOOLS.find(t => t[0] === k);
+    const previewTools = new Set(['team', 'plan']);
+    const rodrigoMessages = document.querySelector('.chat [data-training="rodrigo"]').closest('.chat').querySelector('.messages').cloneNode(true);
+    const trainingMessages = document.querySelector('#sec-training .messages').cloneNode(true);
+    const boss = a => a.boss === 'te' ? 'te' : a.boss;
+    const avatar = (a, size, pres = true) => `<span class="avatar ${size} av-${a.id}">${a.a}${pres && 'pres' in a ? `<i class="presence ${a.pres}"></i>` : ''}</span>`;
+    const status = a => a.st === 'typing' ? `<span class="cm__st st-typing"><span class="txt">sta scrivendo<span class="dots"><i></i><i></i><i></i></span></span></span>`
+      : a.st === 'ticks' ? `<span class="cm__st"><span class="ticks">${svg('i-checks')}</span><span class="txt">${a.t}</span></span>`
+      : a.st === 'wait' ? `<span class="cm__st st-wait">${svg('i-alert')}<span class="txt">${a.t}</span></span>`
+      : `<span class="cm__st">${svg(a.st)}<span class="txt">${a.t}</span></span>`;
+    const hexOf = a => {
+      const el = document.createElement('i'); el.className = 'av-' + a.id; document.body.append(el);
+      const m = getComputedStyle(el).getPropertyValue('--av').match(/#[0-9a-f]{6}/gi); el.remove();
+      return m ? (m[1] || m[0]).toUpperCase() : '';
+    };
+    const dot = s => ({ run: '<span class="spin" title="In corso"></span>', ok: '<span class="sdot ok" title="Conclusa oggi"></span>', err: '<span class="sdot err" title="Ferma"></span>', wait: '<span class="sdot" style="background:var(--c-warning);opacity:1" title="Aspetta te"></span>' })[s] || '<span class="sdot" title="Conclusa"></span>';
+    const FILTERS = [['all', 'Tutti', 6], ['active', 'Attivi', 5], ['wait', 'Ti aspettano', 1], ['paused', 'In pausa', 1]];
+    const show = (a, f) => f === 'all' || (f === 'active' && !a.paused) || (f === 'wait' && a.st === 'wait') || (f === 'paused' && a.paused);
+
+    const teamHTML = () => `
+      <div class="team-head"><div><b>Super agents</b><span>6 agenti · 5 attivi</span></div>
+        <div class="seg" role="tablist" aria-label="Vista"><button role="tab" data-view="list" aria-label="Elenco" title="Elenco">${svg('i-list')}</button><button role="tab" data-view="org" aria-label="Organigramma" title="Organigramma">${svg('i-org')}</button></div></div>
+      <div class="filters sm" role="tablist" aria-label="Filtra">${FILTERS.map(([k, l, n]) => `<button class="chip" role="tab" data-f="${k}">${l} <span class="num">${n}</span></button>`).join('')}</div>
+      <div class="clist">
+        <div class="cm me" style="--oo:0;--lvl:0"><span class="cm__open"><span class="avatar md av-me">${svg('i-user')}</span><span class="cm__body"><span class="cm__name"><b>Tu</b><span>ricevi i riepiloghi di Olga</span></span></span></span></div>
+        ${AG.map((a, i) => `<div class="cm${a.paused ? ' is-paused' : ''}" data-id="${a.id}" style="--o:${i};--oo:${a.oo};--lvl:${a.lvl}">
+          <button class="cm__open" data-open="ctx:${a.id}" title="Contesto di ${a.n}">${avatar(a, 'md')}<span class="cm__body"><span class="cm__name"><b>${a.n}</b><span>${a.r}</span></span>${status(a)}</span></button>
+          <div class="cm__act"><button class="icon-btn" data-chat="${a.id}" aria-label="Apri la chat di ${a.n}" title="Apri chat">${svg('i-msg')}</button><button class="icon-btn" data-open="dec:${a.id}" aria-label="Decisioni di ${a.n}" title="Decisioni dell'addestramento">${svg('i-cap')}</button><button class="icon-btn" data-set="${a.id}" aria-label="Impostazioni di ${a.n}" title="Impostazioni">${svg('i-gear')}</button></div>
+        </div>`).join('')}
+      </div>
+      <div class="team-foot"><button class="btn sm ghost">${svg('i-plus')}Nuovo agente</button><button class="btn sm ghost" data-all>${svg('i-expand')}Vedi tutti</button></div>`;
+    const settingsHTML = a => `
+      <div class="set-back"><button class="icon-btn" data-unset aria-label="Torna ai Super agents" title="Torna ai Super agents">${svg('i-back')}</button><b>Impostazioni di ${a.n}</b></div>
+      <div class="who-card">${avatar(a, 'lg')}<div class="who-card__t"><b>${a.n}</b><span>${a.r} · riporta a ${boss(a)} · ${a.rules} regole</span></div></div>
+      <div class="set-fields">
+        <div><span>Nome</span><span class="inp">${a.n}</span></div>
+        <div><span>Ruolo</span><span class="inp">${a.r}</span></div>
+        <div><span>Colore</span><span class="inp"><i class="av-${a.id}" style="background:var(--av)"></i>${hexOf(a)}</span></div>
+        <div><span>Sigla, massimo 2 caratteri</span><span class="inp">${a.a}</span></div>
+        <div><span>Riporta a</span><span class="inp"><span class="grow">${a.boss === 'te' ? 'Tu' : a.boss}</span>${svg('i-down')}</span></div>
+      </div>
+      <div class="actions"><button class="btn sm secondary">${a.paused ? 'Riattiva' : svg('i-pause') + 'Metti in pausa'}</button><button class="btn sm danger">${svg('i-trash')}Elimina ${a.n}</button></div>
+      <p class="pane-note">Mockup delle impostazioni nella scheda. Nell'app riuseranno lo stesso editor di «Tutti»; qui i campi sono illustrativi. Il selettore interattivo è nella sezione Impostazioni della presentazione.</p>`;
+    const ctxHTML = a => {
+      const icon = a.st === 'wait' ? `<svg class="i" style="color:var(--c-warning)"><use href="#i-alert"/></svg>` : a.st === 'ticks' ? `<svg class="i" style="color:var(--c-glow)"><use href="#i-checks"/></svg>` : `<svg class="i" style="color:var(--c-quiet)"><use href="#${a.st}"/></svg>`;
+      return `
+      <div class="who-card">${avatar(a, 'lg')}<div class="who-card__t"><b>${a.n}</b><span>${a.r} · riporta a ${boss(a)} · ${a.rules} regole</span></div></div>
+      <div class="actions"><button class="btn sm primary" data-chat="${a.id}">${svg('i-msg')}Apri chat</button><button class="btn sm secondary" data-open="dec:${a.id}">${svg('i-cap')}Decisioni</button></div>
+      <div><h4>Adesso</h4><div class="box"><strong>${icon}${a.t}</strong><span>${a.note}</span></div></div>
+      <div><h4>Chat che segue <span>${a.chats.length || 'nessuna'}</span></h4>${a.chats.length ? `<div class="rows">${a.chats.map(([t, l, s]) => `<div class="row"><span class="tool-tag">${t}</span><span class="grow">${l}</span>${dot(s)}</div>`).join('')}</div>` : ''}</div>
+      <div><h4>Attività in coda <span>${a.queue.length || 'nessuna'}</span></h4>${a.queue.length ? `<div class="rows">${a.queue.map(([l, w]) => `<div class="row"><svg class="i" style="color:var(--c-quiet)"><use href="#i-clock"/></svg><span class="grow">${l}</span><small>${w}</small></div>`).join('')}</div>` : ''}</div>
+      <p class="pane-note">Scheda legata a ${a.n}, non a questa chat: resta aperta quando passi a un'altra chat.</p>`;
+    };
+    const decHTML = a => `
+      <div class="plan-head"><div class="sum"><span><b>${a.rules}</b> regole</span><span>profilo v${a.v}</span></div></div>
+      <div class="empty"><p>Nessun giro di grilling salvato in questo esempio per ${a.n}.</p><button class="btn sm secondary" data-training="${a.id}">${svg('i-cap')}Apri l'addestramento</button></div>
+      <p class="pane-note">Scheda legata a ${a.n}: resta aperta quando passi a un'altra chat.</p>`;
+    const newHTML = () => `
+      <div><h5>Strumenti</h5><div class="ptools">${TOOLS.map(([k, l, i, kb, info]) => `<button ${previewTools.has(k) ? `data-open="${k}"` : 'disabled title="Richiede AuraChat; non eseguito in questa anteprima"'}${k === 'team' ? ' class="is-new"' : ''}>${svg(i)}<span class="t">${l}</span>${kb ? `<kbd>${kb}</kbd>` : ''}<span class="info">${previewTools.has(k) ? info : 'Disponibile nell’app · non simulato qui'}</span></button>`).join('')}</div></div>
+      <div><h5>Super agents</h5><div class="avrow">${AG.map(a => `<button data-open="ctx:${a.id}" title="Contesto di ${a.n}">${avatar(a, 'md')}<span>${a.n}</span></button>`).join('')}</div></div>`;
+    const head = key => {
+      const [t, id] = key.split(':');
+      if (t === 'ctx') return { icon: avatar(ag(id), '', false), l: ag(id).n, title: `Contesto di ${ag(id).n}` };
+      if (t === 'dec') return { icon: avatar(ag(id), '', false), l: 'Decisioni', title: `Decisioni di ${ag(id).n}` };
+      if (t === 'new') return { icon: svg('i-globe'), l: 'Nuova scheda', title: 'Nuova scheda' };
+      const [, l, i] = tool(t); return { icon: svg(i), l, title: l };
+    };
+
+    document.querySelectorAll('.pane[data-pane]').forEach(p => p.dataset.static = '');
+    let uid = 0, newN = 0;
+    const ctl = new Map();
+
+    document.querySelectorAll('.side.tabbed').forEach(aside => {
+      const tablist = aside.querySelector('.ptabs'), panes = aside.querySelector('.panes');
+      const ws = aside.closest('.workspace'), chat = ws?.querySelector(':scope > .chat');
+      const expBtn = aside.querySelector('[data-expand]');
+      const pid = 'pt' + (++uid);
+      const fresh = () => 'new:' + (++newN);
+      let tabs = aside.dataset.tabs.split(',').map(k => k === 'new' ? fresh() : k);
+      let active = aside.dataset.active === 'new' ? tabs.find(k => k.startsWith('new')) : aside.dataset.active;
+      let lastCtx = null;
+      let home = null;
+      const homePlan = panes.querySelector('[data-pane="plan"]')?.cloneNode(true);
+      const domId = key => `${pid}-${key.replace(':', '-')}`;
+
+      const renderTeam = p => {
+        if (p.dataset.ts) { p.innerHTML = settingsHTML(ag(p.dataset.ts)); return; }
+        p.innerHTML = teamHTML();
+        const f = p.dataset.tf || 'all', org = p.dataset.tv === 'org';
+        p.querySelectorAll('[data-f]').forEach(b => { const on = b.dataset.f === f; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', on); });
+        p.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-selected', b.dataset.view === (org ? 'org' : 'list')));
+        p.querySelector('.clist').classList.toggle('is-org', org);
+        p.querySelectorAll('.cm[data-id]').forEach(c => { c.hidden = !show(ag(c.dataset.id), f); c.classList.toggle('is-sel', c.dataset.id === lastCtx); });
+      };
+      const fill = (p, key) => {
+        const [t, id] = key.split(':');
+        if (t === 'team') { p.dataset.tf = 'all'; p.dataset.tv = 'list'; renderTeam(p); }
+        else if (t === 'new') { p.classList.add('ntab'); p.innerHTML = newHTML(); }
+        else if (t === 'ctx') p.innerHTML = ctxHTML(ag(id));
+        else if (t === 'dec') p.innerHTML = decHTML(ag(id));
+        else if (t === 'plan') p.innerHTML = '<div class="empty"><p>Nessun piano in questa chat.</p></div>';
+        else throw new Error(`Unsupported preview tab: ${key}`);
+      };
+      const paneOf = key => {
+        let p = [...panes.children].find(x => x.dataset.pane === key);
+        if (p) return p;
+        const sel = `.pane[data-static][data-pane="${key}"]`;
+        const src = key === 'plan' ? (!home && homePlan) : document.querySelector(sel);
+        if (src) { p = src.cloneNode(true); delete p.dataset.static; }
+        else { p = document.createElement('div'); p.className = 'pane'; p.dataset.pane = key; fill(p, key); }
+        panes.append(p); return p;
+      };
+      const syncToggle = () => ws?.querySelectorAll('[data-panel-toggle]').forEach(b => b.setAttribute('aria-pressed', !aside.hidden));
+      const setExpanded = on => {
+        if (!ws || !expBtn) return;
+        ws.classList.toggle('is-expanded', on);
+        const l = on ? 'Torna alla vista affiancata' : 'Espandi pannello';
+        expBtn.setAttribute('aria-pressed', on); expBtn.setAttribute('aria-label', l); expBtn.title = l;
+        expBtn.querySelector('use').setAttribute('href', on ? '#i-collapse' : '#i-expand');
+      };
+      const render = focus => {
+        tablist.innerHTML = tabs.map(key => {
+          const h = head(key), on = key === active;
+          return `<div class="ptab${on ? ' is-on' : ''}" role="presentation" data-key="${key}"><button class="ptab__sel" role="tab" id="${domId(key)}" aria-selected="${on}" aria-controls="${domId(key)}-pane" tabindex="${on ? 0 : -1}" title="${h.title}">${h.icon}<span class="lbl">${h.l}</span></button><button class="ptab__x" tabindex="-1" aria-label="Chiudi scheda ${h.title}" title="Chiudi scheda">${svg('i-x')}</button></div>`;
+        }).join('');
+        [...panes.children].forEach(p => { if (!tabs.includes(p.dataset.pane) && !('static' in p.dataset)) p.remove(); else p.hidden = true; });
+        if (active) {
+          const p = paneOf(active);
+          p.hidden = false; p.id = domId(active) + '-pane'; p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', domId(active));
+          if (active.startsWith('ctx:')) lastCtx = active.slice(4);
+        }
+        panes.querySelectorAll('.cm[data-id]').forEach(c => c.classList.toggle('is-sel', c.dataset.id === lastCtx));
+        const on = tablist.querySelector('.is-on');
+        if (on) { if (on.offsetLeft < tablist.scrollLeft) tablist.scrollLeft = on.offsetLeft; else if (on.offsetLeft + on.offsetWidth > tablist.scrollLeft + tablist.clientWidth) tablist.scrollLeft = on.offsetLeft + on.offsetWidth - tablist.clientWidth; if (focus) on.querySelector('.ptab__sel').focus(); }
+      };
+      const select = (key, focus) => { active = key; render(focus); };
+      const showPanel = () => { aside.hidden = false; if (!tabs.length) { tabs = [fresh()]; active = tabs[0]; } syncToggle(); render(); };
+      const hidePanel = () => { aside.hidden = true; setExpanded(false); syncToggle(); };
+      const open = (key, from) => {
+        if (tabs.includes(key)) { if (from && from !== key) tabs = tabs.filter(k => k !== from); }
+        else if (from) tabs[tabs.indexOf(from)] = key;
+        else tabs.push(key);
+        if (aside.hidden) aside.hidden = false, syncToggle();
+        select(key);
+      };
+      const close = key => {
+        const i = tabs.indexOf(key); if (i < 0) return;
+        tabs.splice(i, 1);
+        if (active === key) active = tabs[i] || tabs[i - 1] || null;
+        if (!tabs.length) {
+          if (chat) { render(); hidePanel(); return; }
+          tabs = [fresh()]; active = tabs[0];
+        }
+        render(true);
+      };
+
+      const openChat = (id, training = false) => {
+        const a = ag(id);
+        if (!chat) { document.getElementById('sec-tutti')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
+        const fixture = previewChats.get(chat);
+        if (!home) home = { nodes: [...fixture.box.childNodes], saved: fixture.scroll.snapshot() };
+        chat.querySelectorAll(':scope > .alt').forEach(el => el.remove());
+        chat.querySelectorAll(':scope > .chat-head, :scope > .dock, :scope > .composer').forEach(el => el.hidden = true);
+        const pressed = !aside.hidden;
+        chat.insertAdjacentHTML('afterbegin', `
+          <div class="chat-head alt">${avatar(a, 'md', false)}<span class="who"><strong>${training ? 'Addestramento · ' : ''}${a.n}</strong><span>${a.r} · ${training ? 'chat di addestramento' : 'chat diretta'} · riporta a ${boss(a)}</span></span>
+            <button class="chip ghost" ${training ? `data-chat="${id}"` : `data-training="${id}"`}>${svg(training ? 'i-msg' : 'i-cap')}${training ? 'Torna alla chat' : 'Addestramento'}</button>
+            <button class="icon-btn" data-panel-toggle aria-pressed="${pressed}" aria-label="Apri / chiudi pannello laterale" title="Apri / chiudi pannello laterale">${svg('i-panel')}</button></div>`);
+        if (training && id === 'rodrigo') fixture.box.replaceChildren(...[...trainingMessages.childNodes].map(n => n.cloneNode(true)));
+        else if (!training && id === 'rodrigo') fixture.box.replaceChildren(...[...rodrigoMessages.childNodes].map(n => n.cloneNode(true)));
+        else if (training) fixture.box.innerHTML = `<div class="umsg" data-created-at="2026-12-01T12:15:00+01:00"><div class="umsg__text">Ripassiamo le tue regole, ${a.n}.</div><div class="umsg__meta">12:15</div></div>
+          <div class="amsg"><p>Partiamo dal mio ruolo: ${a.r}. Quali decisioni vuoi che riporti a ${boss(a)}?</p></div>`;
+        else fixture.box.innerHTML = `<span class="day">Oggi</span>
+          <div class="umsg" data-created-at="2026-12-01T09:05:00+01:00"><div class="umsg__text">Buongiorno, novità?</div><div class="umsg__meta">09:05</div></div>
+          <div class="umsg" data-created-at="2026-12-01T12:10:00+01:00"><div class="umsg__text">${a.ask}</div><div class="umsg__meta">12:10</div></div>
+          <div class="amsg"><div class="amsg__head">${avatar(a, 'sm', false)}<strong>${a.n}</strong><time>12:10</time></div><p>${a.reply}</p></div>`;
+        chat.insertAdjacentHTML('beforeend', `
+          <div class="composer alt"><div class="composer__box"><div class="composer__input">${training ? 'Insegna qualcosa a' : 'Scrivi a'} ${a.n}…</div><div class="composer__bar"><button class="icon-btn" aria-label="Allega">${svg('i-plus')}</button><span class="grow"></span><button class="send" aria-label="Invia">${svg('i-up')}</button></div></div></div>`);
+        setExpanded(false);
+        panes.querySelector('[data-pane="plan"]')?.remove();
+        fixture.refresh({ following: true, top: 0 });
+        open((training ? 'dec:' : 'ctx:') + id);
+      };
+      const back = ws?.closest('.win')?.querySelector('.titlebar [aria-label="Indietro"]');
+      back?.addEventListener('click', () => {
+        if (!home) return;
+        const fixture = previewChats.get(chat);
+        chat.querySelectorAll(':scope > .alt').forEach(el => el.remove());
+        chat.querySelectorAll(':scope > .chat-head, :scope > .dock, :scope > .composer').forEach(el => el.hidden = false);
+        fixture.box.replaceChildren(...home.nodes);
+        fixture.refresh(home.saved);
+        home = null;
+        panes.querySelector('[data-pane="plan"]')?.remove();
+        render();
+        syncToggle();
+      });
+
+      aside.addEventListener('click', e => {
+        const t = e.target;
+        const x = t.closest('.ptab__x'); if (x) return close(x.closest('.ptab').dataset.key);
+        const s = t.closest('.ptab__sel'); if (s) return select(s.closest('.ptab').dataset.key);
+        if (t.closest('[data-add]')) { const n = fresh(); tabs.push(n); return select(n, true); }
+        if (t.closest('[data-expand]')) return setExpanded(!ws.classList.contains('is-expanded'));
+        if (t.closest('[data-hide]')) return hidePanel();
+        if (t.closest('[data-all]')) { if (expBtn) return setExpanded(true); return document.getElementById('sec-tutti')?.scrollIntoView({ behavior: 'smooth' }); }
+        const pane = t.closest('.pane');
+        const f = t.closest('[data-f]'); if (f) { pane.dataset.tf = f.dataset.f; pane.dataset.tv = 'list'; renderTeam(pane); return pane.querySelector(`[data-f="${f.dataset.f}"]`).focus(); }
+        const v = t.closest('[data-view]'); if (v) { pane.dataset.tv = v.dataset.view; if (v.dataset.view === 'org') pane.dataset.tf = 'all'; renderTeam(pane); return pane.querySelector(`[data-view="${v.dataset.view}"]`).focus(); }
+        const st = t.closest('[data-set]'); if (st) { pane.dataset.ts = st.dataset.set; renderTeam(pane); return pane.querySelector('[data-unset]').focus(); }
+        if (t.closest('[data-unset]')) { const id = pane.dataset.ts; delete pane.dataset.ts; renderTeam(pane); return pane.querySelector(`[data-set="${id}"]`)?.focus(); }
+        const c = t.closest('[data-chat]'); if (c) return openChat(c.dataset.chat);
+        const tr = t.closest('[data-training]'); if (tr) return openChat(tr.dataset.training, true);
+        const o = t.closest('[data-open]'); if (o) return open(o.dataset.open, o.closest('.ntab') ? active : null);
+      });
+      aside.addEventListener('mousedown', e => { if (e.button === 1 && e.target.closest('.ptab')) e.preventDefault(); });
+      aside.addEventListener('auxclick', e => { const tab = e.target.closest('.ptab'); if (e.button === 1 && tab) close(tab.dataset.key); });
+      tablist.addEventListener('keydown', e => {
+        const i = tabs.indexOf(active), n = tabs.length;
+        const k = { ArrowRight: tabs[(i + 1) % n], ArrowLeft: tabs[(i - 1 + n) % n], Home: tabs[0], End: tabs[n - 1] }[e.key];
+        if (e.key === 'Delete') { e.preventDefault(); return close(active); }
+        if (k) { e.preventDefault(); select(k, true); }
+      });
+      chat?.addEventListener('click', e => {
+        if (e.target.closest('[data-panel-toggle]')) return aside.hidden ? showPanel() : hidePanel();
+        const tr = e.target.closest('[data-training]'); if (tr) return openChat(tr.dataset.training, true);
+        const c = e.target.closest('[data-chat]'); if (c) return openChat(c.dataset.chat);
+        const o = e.target.closest('.alt [data-open]'); if (o) open(o.dataset.open);
+      });
+      ctl.set(aside, { open });
+      render();
+    });
+
+  })();
+</script>
+</body>
+</html>

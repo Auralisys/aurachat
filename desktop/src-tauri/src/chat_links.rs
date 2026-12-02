@@ -154,12 +154,11 @@ fn place(tree: &mut ChatData, parent: &str, child: Conversation) -> Result<(), S
 }
 
 fn conversation(id: &str, parent: &Conversation, request: &Request) -> Conversation {
-    let now = data::now_millis();
-    Conversation {
-        id: id.into(), title: request.title.clone(), title_state: Some("manual".into()), model: parent.model.clone(),
-        linked_from: request.linked.then(|| parent.id.clone()), messages: vec![], created_at: now, updated_at: now,
-        context_tokens: 0, messages_loaded: true, revision: None, usage: Default::default(),
-    }
+    let mut child = Conversation::new(id, &request.title);
+    child.title_state = Some("manual".into());
+    child.model = parent.model.clone();
+    child.linked_from = request.linked.then(|| parent.id.clone());
+    child
 }
 
 pub async fn create(runtime: &Runtime, arguments: &Value) -> Result<Value, String> {
@@ -169,17 +168,17 @@ pub async fn create(runtime: &Runtime, arguments: &Value) -> Result<Value, Strin
     let id = new_id();
     {
         let _save = state.history_save_lock.lock().await;
-        let auth = crate::firebase_auth(&state)?;
         if state.firestore.uid().as_deref() != Some(runtime.owner.as_str()) { return Err("login_required".into()); }
-        let mut tree = state.data.lock().unwrap().clone();
-        let parent = tree.find_conversation(&runtime.conversation).ok_or("conversation_not_found")?.clone();
-        place(&mut tree, &runtime.conversation, conversation(&id, &parent, &request))?;
-        state.firestore.save_tree(&runtime.owner, &auth, &tree).await?;
-        *state.data.lock().unwrap() = state.firestore.cached_tree(&runtime.owner).unwrap_or(tree);
+        let local = state.data.lock().unwrap().clone();
+        state.store.edit_tree(&runtime.owner, |tree| {
+            let parent = tree.find_conversation(&runtime.conversation).ok_or("conversation_not_found")?.clone();
+            place(tree, &runtime.conversation, conversation(&id, &parent, &request))
+        })?;
+        *state.data.lock().unwrap() = state.store.refreshed(&runtime.owner, &local)?;
     }
     // The first turn of a created chat cannot create more chats.
     state.spawned_chats.lock().unwrap().insert(id.clone(), 1);
-    let message = ChatMessage { role: "user".into(), content: request.message.clone(), attachments: vec![], feedback: None,
+    let message = ChatMessage { mentions:vec![], author: None, profile_version: None, role: "user".into(), content: request.message.clone(), attachments: vec![], feedback: None,
         activity: vec![], created_at: Some(data::now_millis()), pastes: vec![] };
     let _ = app.emit("companion-started", json!({"conversation_id": id, "content": request.message, "message": message, "keep_count": 0}));
     start(app, runtime.owner.clone(), id.clone(), request.message);
@@ -202,7 +201,7 @@ pub fn message(runtime: &Runtime, arguments: &Value) -> Result<Value, String> {
     let state = app.state::<AppState>();
     let (target, own) = resolve(&state, runtime, &request.chat_id)?;
     let content = framed(&own, &runtime.conversation, &request.text);
-    let message = ChatMessage { role: "user".into(), content: content.clone(), attachments: vec![], feedback: None,
+    let message = ChatMessage { mentions:vec![], author: None, profile_version: None, role: "user".into(), content: content.clone(), attachments: vec![], feedback: None,
         activity: vec![], created_at: Some(data::now_millis()), pastes: vec![] };
     let outcome = |status: &str| json!({"status": status, "chat_id": target.id, "title": target.title,
         "note": "Does not wait: any reply arrives later as a message from that chat."});
@@ -237,8 +236,7 @@ pub async fn consult(runtime: &Runtime, arguments: &Value) -> Result<Consult, St
     let needs_load = state.data.lock().unwrap().find_conversation(&target.id).is_some_and(|chat| !chat.messages_loaded);
     if needs_load {
         let _save = state.history_save_lock.lock().await;
-        let auth = crate::firebase_auth(&state)?;
-        let chat = state.firestore.load_conversation(&runtime.owner, &auth, &target.id).await?;
+        let chat = state.store.load_conversation(&runtime.owner, &target.id)?;
         if let Some(cached) = state.data.lock().unwrap().find_conversation_mut(&target.id) { *cached = chat; }
     }
     let messages = state.data.lock().unwrap().find_conversation(&target.id).map(|chat| chat.messages.clone()).ok_or("conversation_not_found")?;
@@ -249,7 +247,7 @@ pub async fn consult(runtime: &Runtime, arguments: &Value) -> Result<Consult, St
 fn start(app: tauri::AppHandle, owner: String, id: String, message: String) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let result = crate::run_chat(app.clone(), state, id.clone(), message, None, vec![], Some(false), None, Some(owner)).await;
+        let result = crate::run_chat(app.clone(), state, id.clone(), message, None, vec![], Some(false), None, Some(owner), vec![]).await;
         if let Err(error) = &result { eprintln!("Chat started by another chat failed: {error}"); }
         app.state::<AppState>().spawned_chats.lock().unwrap().remove(&id);
         let _ = app.emit("companion-updated", json!({"conversation_id": id,

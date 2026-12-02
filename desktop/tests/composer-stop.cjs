@@ -33,7 +33,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const chatCalls=()=>page.evaluate(()=>window.__calls.filter(c=>c.cmd==='chat').length);
 
-  await page.click('#btn-new-chat');
+  await page.keyboard.press('Control+n');
   await page.fill('#composer-input','Prima domanda');await page.click('#composer-send');
   await page.waitForFunction(()=>Object.keys(window.__runs).length===1);
   const id=await page.evaluate(()=>Object.keys(window.__runs)[0]);

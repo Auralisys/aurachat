@@ -18,7 +18,7 @@ const {chromium}=require('playwright');const {readFileSync}=require('node:fs');c
  await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
  assert.equal(await page.locator('#composer-send').isDisabled(),true);
  assert.equal(await page.locator('.empty').count(),0);
- assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.cmd==='get_conversation').length),2,'Load the active chat and preload the recent chat');
+ assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.cmd==='get_conversation').length),1,'Only the active chat is read from aurachat.db: no background preload');
  // Switching before a response cannot put one chat's messages in another chat.
  await page.locator('#recents-section > summary').click();
  await page.getByRole('button',{name:'Chat b',exact:true}).click();await page.waitForFunction(()=>window.__loads.b);
@@ -29,6 +29,6 @@ const {chromium}=require('playwright');const {readFileSync}=require('node:fs');c
  await page.locator('#snackbar').waitFor({state:'visible'});assert.equal(await page.locator('#composer-send').isDisabled(),true);
  await page.getByRole('button',{name:'Chat a',exact:true}).click();await page.evaluate(()=>window.__loads.a.resolve());await page.locator('#messages').getByText('Risposta a',{exact:true}).waitFor();
  assert.equal(await page.locator('#composer-send').isEnabled(),true);assert.deepEqual(errors,[]);
- console.log('PASS: metadata-only startup, lazy loading, send blocked until loaded, navigation race isolation, load failure and retry; mocked Firestore.');
+ console.log('PASS: metadata-only startup, lazy loading, send blocked until loaded, navigation race isolation, load failure and retry; mocked aurachat.db commands.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

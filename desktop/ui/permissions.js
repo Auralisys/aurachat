@@ -53,12 +53,16 @@ function renderPermissionRequests() {
     } else replacement.append(approvalDetails(item));
     if (item.status === 'pending') {
       const actions = document.createElement('div');actions.className = 'approval-card__actions';
-      for (const [allow, key] of [[false,'permissions.deny'],[true,chatScoped ? 'permissions.allow_chat' : 'permissions.allow_once']]) {
-        const button = document.createElement('button');button.type = 'button';button.textContent = t(key);button.className = allow ? 'approval-allow' : 'approval-deny';
+      // Plan §12: references and computer use can be allowed once, for this chat or for 10 minutes.
+      const choices = chatScoped
+        ? [[false,'permissions.deny',null,'approval-deny'],[true,'permissions.allow_this_time','once','approval-option'],[true,'permissions.allow_chat','chat_session','approval-option'],[true,'permissions.allow_ten_minutes','ten_minutes','approval-allow']]
+        : [[false,'permissions.deny',null,'approval-deny'],[true,'permissions.allow_once',null,'approval-allow']];
+      for (const [allow, key, scope, className] of choices) {
+        const button = document.createElement('button');button.type = 'button';button.textContent = t(key);button.className = className;
         button.onclick = async () => {
           actions.querySelectorAll('button').forEach(b => b.disabled = true);
           try {
-            await conversationCommand('resolve_approval',{conversation_id:item.conversation_id,id:item.id,allow,...(chatScoped && allow ? {scope:'chat_session'} : {})});
+            await conversationCommand('resolve_approval',{conversation_id:item.conversation_id,id:item.id,allow,...(scope ? {scope} : {})});
             retainApproval({...item,status:allow ? 'approved' : 'denied'});renderPermissionRequests();renderSidebar();
           }
           catch(e) {composerStatus(localizeError(e));actions.querySelectorAll('button').forEach(b => b.disabled = false);}

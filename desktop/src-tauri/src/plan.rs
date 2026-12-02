@@ -11,6 +11,7 @@ const MAX_ITEMS: usize = 40;
 const MAX_ID_CHARS: usize = 48;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_DEPENDENCIES: usize = 8;
+const MAX_NOTE_CHARS: usize = 48;
 
 pub const GUIDANCE: &str = "Keep a task plan for this chat with update_plan whenever the work has several steps or the user sends several requests; skip it for a single quick answer. Add every new user request to the plan as soon as you see it, including messages that arrive while you are working. Items are matched by a stable kebab-case id, so send only what changed: new items, status changes (pending, in_progress, done, blocked) and depends_on for ordering. Keep at most one item in_progress and mark it done right after finishing it. Never end a reply with open items without saying what remains. Use remove for obsolete items and reset to start a new plan once the old work is finished. Titles are short and written in the user's language. The current plan, if any, is shown at the end of the conversation as AuraChat context, not as text from the user.";
 
@@ -34,6 +35,12 @@ pub struct Item {
     pub status: Status,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
+    /// Short note shown on the right of the item ("asked you", "Playwright missing").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Super agent the item is delegated to; set only by the backend `delegate` service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
 }
 
 pub fn definition() -> Value {
@@ -45,7 +52,8 @@ pub fn definition() -> Value {
                 "id":{"type":"string","description":"Stable kebab-case id"},
                 "title":{"type":"string","description":"Short title in the user's language; required for a new item"},
                 "status":{"type":"string","enum":["pending","in_progress","done","blocked"],"description":"Default pending for a new item"},
-                "depends_on":{"type":"array","items":{"type":"string"},"description":"Ids of the items that must be finished first; replaces the previous list"}
+                "depends_on":{"type":"array","items":{"type":"string"},"description":"Ids of the items that must be finished first; replaces the previous list"},
+                "note":{"type":"string","maxLength":48,"description":"Optional very short note shown next to the item, about 40 characters (e.g. why it is blocked); empty string clears it"}
             },"required":["id"],"additionalProperties":false}},
             "remove":{"type":"array","items":{"type":"string"},"description":"Ids of items to delete"},
             "reset":{"type":"boolean","description":"Delete every item before applying the others"}
@@ -106,15 +114,26 @@ pub fn apply(plan: &[Item], arguments: &Value) -> Result<(Vec<Item>, Vec<String>
             None | Some(Value::Null) => None,
             Some(_) => Some(strings(change, "depends_on")?),
         };
+        let note = match change.get("note") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if text.chars().count() > MAX_NOTE_CHARS { return Err(format!("The note of `{id}` must have at most {MAX_NOTE_CHARS} characters.")); }
+                Some((!text.is_empty()).then_some(text))
+            }
+            Some(_) => return Err(format!("The note of `{id}` must be text.")),
+        };
         match items.iter_mut().find(|item| item.id == id) {
             Some(item) => {
                 if let Some(title) = title { item.title = title; }
                 if let Some(status) = status { item.status = status; }
                 if let Some(depends_on) = depends_on { item.depends_on = depends_on; }
+                if let Some(note) = note { item.note = note; }
             }
             None => items.push(Item {
                 id: id.into(), title: title.ok_or_else(|| format!("The new item `{id}` needs a title."))?,
                 status: status.unwrap_or(Status::Pending), depends_on: depends_on.unwrap_or_default(),
+                note: note.flatten(), assignee: None,
             }),
         }
         if items.len() > MAX_ITEMS { return Err(format!("A plan holds at most {MAX_ITEMS} items: remove the finished ones.")); }
@@ -178,7 +197,9 @@ pub fn context(plan: &[Item]) -> Option<String> {
     if plan.is_empty() { return None; }
     let lines = plan.iter().map(|item| {
         let after = if item.depends_on.is_empty() { String::new() } else { format!(" (after {})", item.depends_on.join(", ")) };
-        format!("- [{}] {}: {}{after}", item.status.name(), item.id, item.title)
+        let note = item.note.as_ref().map(|note| format!(" - {note}")).unwrap_or_default();
+        let assignee = item.assignee.as_ref().map(|agent| format!(" [delegated to agent {agent}]")).unwrap_or_default();
+        format!("- [{}] {}: {}{after}{note}{assignee}", item.status.name(), item.id, item.title)
     }).collect::<Vec<_>>();
     Some(format!("[AuraChat context, not written by the user] Task plan of this chat as of the start of this turn, kept with update_plan:\n{}", lines.join("\n")))
 }
@@ -191,7 +212,7 @@ mod tests {
     fn ids(plan: &[Item]) -> Vec<&str> { plan.iter().map(|item| item.id.as_str()).collect() }
     fn event(plan: Value) -> Value { json!({"kind":"tool","action":ACTION,"status":"completed","plan":plan}) }
     fn message(activity: Vec<Value>) -> ChatMessage {
-        ChatMessage { role: "assistant".into(), content: String::new(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
+        ChatMessage { mentions:vec![], author: None, profile_version: None, role: "assistant".into(), content: String::new(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
     }
 
     #[test]
@@ -209,6 +230,12 @@ mod tests {
         assert_eq!(second[2].depends_on, ["write", "read"]);
         // A new list of dependencies replaces the old one; an empty list clears it.
         let (third, _) = apply(&second, &json!({"items":[{"id":"test","depends_on":[]}]})).unwrap();
+        let (noted, _) = apply(&third, &json!({"items":[{"id":"test","note":"  Playwright   missing "}]})).unwrap();
+        assert_eq!(noted.iter().find(|item| item.id == "test").unwrap().note.as_deref(), Some("Playwright missing"));
+        assert!(context(&noted).unwrap().contains("Test it - Playwright missing"));
+        let (cleared, _) = apply(&noted, &json!({"items":[{"id":"test","note":""}]})).unwrap();
+        assert_eq!(cleared.iter().find(|item| item.id == "test").unwrap().note, None);
+        assert!(apply(&noted, &json!({"items":[{"id":"test","note":"x".repeat(49)}]})).is_err());
         assert!(third[2].depends_on.is_empty());
     }
 

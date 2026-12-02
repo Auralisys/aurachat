@@ -2,10 +2,23 @@ import 'composer_attachments.dart';
 
 /// Session-only outbox. Never infer completion from a missing/stale heartbeat.
 class QueuedDraft {
-  QueuedDraft(this.id, this.text, [this.attachments = const []]);
+  QueuedDraft(
+    this.id,
+    this.text, [
+    this.attachments = const [],
+    this.agentIds = const [],
+    this.paths = const [],
+  ]);
   final String id;
   String text;
   final List<ComposerAttachment> attachments;
+
+  /// Mentioned agents and file paths (plan §12), sent with the chat request.
+  final List<String> agentIds, paths;
+
+  /// Mentioned agents answer in a turn of their own: such a message is never
+  /// sent as guidance of a running turn (as on desktop).
+  bool get canGuide => agentIds.isEmpty;
 }
 
 class ConversationQueue {
@@ -46,6 +59,7 @@ class ConversationQueue {
 
   bool begin(QueuedDraft draft, {bool asGuide = false}) {
     if (operation != null || !drafts.contains(draft)) return false;
+    if (asGuide && !draft.canGuide) return false;
     if (!asGuide && (!canFlush || drafts.first != draft)) return false;
     operation = draft;
     steering = asGuide;
@@ -86,6 +100,13 @@ class ConversationQueue {
   }
 
   bool remove(QueuedDraft draft) => operation == null && drafts.remove(draft);
+
+  /// Moves a waiting draft to the front: it leaves with the next turn.
+  bool promote(QueuedDraft draft) {
+    if (operation != null || !drafts.remove(draft)) return false;
+    drafts.insert(0, draft);
+    return true;
+  }
 }
 
 class PendingGuide {

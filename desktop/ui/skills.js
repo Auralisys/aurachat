@@ -133,7 +133,7 @@ function setupProjectSkills() {
       rows = catalog.skills.filter(skill => `${skill.name} ${skill.description}`.toLowerCase().includes(search))
         .map(skill => ({...skill, duplicate:counts.get(skill.name) > 1}));
       if (!rows.length && search.length > 0) { closeDropdown(); return; }
-      status.textContent = rows.some(skill => skill.duplicate) ? t('skills.duplicate') : t('skills.keys');
+      status.textContent = !rows.length ? t('skills.no_match') : rows.some(skill => skill.duplicate) ? t('skills.duplicate') : t('skills.keys');
       if (catalog.truncated) status.textContent += ` ${t('skills.truncated')}`;
       rows.forEach((skill, index) => {
         const row = document.createElement('button');row.type = 'button';row.tabIndex = -1;

@@ -45,7 +45,6 @@ const state = {
   preparing: false,
   loadingConversation: false,
   conversationLoadFailed: false,
-  preloaded: new Map(),
   conversationLoadEpoch: 0,
   changingModel: false,
   navigation: [],
@@ -271,13 +270,15 @@ function renderSidebar() {
   const owners = new Map();
   for (const project of state.data.projects) for (const chat of project.conversations) owners.set(chat.id,project);
   recent.replaceChildren();
-  appendChatTree(recent,allConversations().sort((a,b) => b.updated_at-a.updated_at),'recents',chat => owners.get(chat.id),12);
+  // v3:ui-a: agent chats (direct, training, team management) live under «Super agents», not in Recenti.
+  appendChatTree(recent,allConversations().filter(c => !window.saAgents?.isAgentChat(c)).sort((a,b) => b.updated_at-a.updated_at),'recents',chat => owners.get(chat.id),12);
   if (!recent.children.length) {
     const create = document.createElement('button');create.className = 'tree-empty-action';create.textContent = t('sidebar.new_chat');create.onclick = () => newChat();
     recent.appendChild(create);
   }
   populateProjectMenu();
   refreshChatCards();
+  window.saAgents?.renderSidebar(); // v3:ui-a
 }
 
 const ICONS = {
@@ -538,8 +539,9 @@ function projectEl(project) {
   el.className = 'tree-project';el.dataset.projectId = project.id;
   el.appendChild(projectHeadEl(project));
   const chats = document.createElement('div');chats.className = 'tree-project__chats';
-  appendChatTree(chats, project.conversations, 'projects', () => project);
-  if (!project.conversations.length) {
+  const shown = project.conversations.filter(c => !window.saAgents?.isAgentChat(c)); // v3:ui-a
+  appendChatTree(chats, shown, 'projects', () => project);
+  if (!shown.length) {
     const empty = document.createElement('button');empty.className = 'tree-empty-action';
     empty.textContent = t('project.first_chat');empty.onclick = () => newChat(project.id);
     chats.appendChild(empty);
@@ -763,7 +765,7 @@ function setupSidebarSections() {
       ]);
     };
   }
-  $('#btn-new-recent-chat').onclick = e => {e.preventDefault();e.stopPropagation();newChat();};
+  $('#btn-new-chat').onclick = e => {e.preventDefault();e.stopPropagation();newChat();}; // v3:ui-a: «Nuova chat» is the + of Recenti
 }
 
 // ===== Mutazioni =====
@@ -817,6 +819,7 @@ function renameConversation(id, title) {
 }
 
 function clearChat() {
+  window.saAgents?.closePage(); // v3:ui-a
   releaseRemoteTurn(state.activeConversationId);
   saveChatDraft();
   state.conversationLoadEpoch++;state.loadingConversation=false;
@@ -859,6 +862,7 @@ function restoreConversationHistory(id, conversation) {
 }
 
 async function openConversation(id, refresh = true, section = null) {
+  window.saAgents?.closePage(); // v3:ui-a
   saveChatDraft();
   if (id !== state.activeConversationId) releaseRemoteTurn(state.activeConversationId);
   const epoch=++state.conversationLoadEpoch;
@@ -878,8 +882,8 @@ async function openConversation(id, refresh = true, section = null) {
     group = group.parentElement.closest('.chat-children');
   }
   if (scope === 'projects' && found?.project) revealProject(found.project.id);
-  const freshPreload = state.preloaded.get(id) != null && Date.now() - state.preloaded.get(id) < 60000;
-  const needsLoad=found && !run?.pending && (run?.awaitingHistory || found.conversation.messages_loaded===false || (refresh && found.conversation.revision != null && !freshPreload));
+  // `get_conversation` reads `aurachat.db` only: reopening re-reads it locally, never Firestore.
+  const needsLoad=found && !run?.pending && (run?.awaitingHistory || found.conversation.messages_loaded===false || (refresh && found.conversation.revision != null));
   state.loadingConversation=!!needsLoad;
   restoreConversationHistory(id,found?.conversation);
   restoreChatDraft(id);
@@ -912,42 +916,6 @@ async function openConversation(id, refresh = true, section = null) {
     }
   }
   if (epoch === state.conversationLoadEpoch && !state.pendingConversations.has(id)) refreshRemoteTurn();
-}
-
-function preloadRecentConversations(excludeId) {
-  const byProject = new Map();
-  const standalone = [];
-  for (const conv of allConversations().slice().sort((a, b) => b.updated_at - a.updated_at)) {
-    if (conv.id === excludeId) continue;
-    const project = state.data.projects.find(p => p.conversations.some(c => c.id === conv.id));
-    if (project) {
-      const list = byProject.get(project.id) || [];
-      if (list.length < 5) { list.push(conv.id); byProject.set(project.id, list); }
-    } else if (standalone.length < 5) {
-      standalone.push(conv.id);
-    }
-  }
-  const ids = [];
-  const seen = new Set([excludeId]);
-  for (const list of byProject.values()) for (const id of list) if (!seen.has(id)) { seen.add(id); ids.push(id); }
-  for (const id of standalone) if (!seen.has(id)) { seen.add(id); ids.push(id); }
-  (async () => {
-    for (const id of ids) {
-      try { await preloadConversation(id); } catch (_) { /* background preload failure is non-fatal */ }
-    }
-  })();
-}
-
-async function preloadConversation(id) {
-  const found = findConversation(id);
-  if (!found || found.conversation.messages_loaded === true) return;
-  const conversation = await invoke('get_conversation', { conversation_id: id });
-  const target = findConversation(id);
-  if (!target) return;
-  Object.assign(target.conversation, conversation);
-  const baseline = state.persistedData && conversationInData(state.persistedData, id);
-  if (baseline) Object.assign(baseline, structuredClone(conversation));
-  state.preloaded.set(id, Date.now());
 }
 
 function rememberNavigation(id) {
@@ -1400,6 +1368,7 @@ function renderMessages() {
   if (empty) {
     renderedMessages.entries = [];
     box.innerHTML = emptyHTML();
+    window.saAgents?.afterRender(); // v3:ui-a
     chatScroll.afterRender(reading);
     chatRail.refresh();
     return;
@@ -1422,6 +1391,7 @@ function renderMessages() {
   reconcileChildren(box,nodes);
   if (state.busy) updateLiveTurn();
   renderThinkingStatus();
+  window.saAgents?.afterRender(); // v3:ui-a: agent chat header and message authors
   chatScroll.afterRender(reading);
   chatRail.refresh();
   updateThinkingTimer();
@@ -1562,7 +1532,8 @@ function updateComposerControls() {
   const notReady = state.preparing || state.loadingConversation || state.changingModel || activeConversation()?.conversation.messages_loaded === false;
   const busy = state.busy, run = state.runs.get(state.activeConversationId);
   const input = composerEl(), placeholderKey = busy ? 'chat.placeholder_steer' : 'chat.placeholder';
-  const placeholder = t(placeholderKey);
+  const trainingHint = typeof trainingComposerPlaceholder === 'function' ? trainingComposerPlaceholder() : null; // v3:grill
+  const placeholder = (!busy && (trainingHint || window.saAgents?.placeholder())) || t(placeholderKey); // v3:grill, v3:ui-a: agent chats address the agent
   input.dataset.i18nPlaceholder = placeholderKey;
   input.dataset.placeholder = placeholder;
   input.setAttribute('aria-placeholder', placeholder);
@@ -1701,7 +1672,7 @@ async function send() {
   if (waiting || queuedTurns.paused.has(id)) {
     composerStatus(t('chat.queued'));
     refreshQueue(id);
-    if (asGuide && state.runs.get(id)?.pending) {steerQueuedMessage(id,message);return;}
+    if (asGuide && state.runs.get(id)?.pending && !messageMentions(message).length) {steerQueuedMessage(id,message);return;}
     // Drain older drafts first; a new message never jumps the FIFO queue.
     if (!state.runs.get(id)?.pending) flushQueue(id);
     return;
@@ -2249,6 +2220,7 @@ function closeUsagePanel(restoreFocus) {
 
 // ===== Viste / modal =====
 function showView(name) {
+  window.saAgents?.closePage(); // v3:ui-a
   $('#view-onboarding').hidden = name !== 'onboarding';
   $('#view-chat').hidden = name !== 'chat';
   $('#sidebar').hidden = name !== 'chat';
@@ -2347,6 +2319,9 @@ async function init() {
   setupComposerExtras();
   setupSidebarSections();
   await setupActivity();
+  await setupPlanTeam(); // v3:grill
+  await setupGrillPanel(); // v3:grill
+  setupTraining(); // v3:grill
   await setupBrowser();
   await appWindow.listen('conversation-title-updated', ({payload}) => {
     if (payload?.email !== state.config.firebase_email || typeof payload.title !== 'string') return;
@@ -2410,6 +2385,7 @@ async function init() {
     windowSaveTimer = setTimeout(saveWindowState, 1000);
   });
   await setupChatProgress();
+  await setupSync();
   await setupPermissions();
   await setupQuestions();
   setupShell();
@@ -2427,7 +2403,7 @@ async function init() {
 
   // Sidebar
   $('#btn-new-project').addEventListener('click', newProject);
-  $('#btn-new-chat').addEventListener('click', () => newChat());
+  // v3:ui-a: #btn-new-chat is now the + of Recenti, bound with the section actions.
 
   // Composer
   setupComposerPastes();
@@ -2498,6 +2474,7 @@ async function init() {
     } finally { button.disabled = false; }
   });
   $('#retry-session').addEventListener('click', restoreSession);
+  $('#migrate-history').addEventListener('click', migrateHistory);
   await restoreSession();
 }
 
@@ -2544,12 +2521,14 @@ async function restoreSession() {
     if (errText(e) === 'session_expired' || errText(e) === 'login_required' || errText(e).startsWith('auth signIn 400:')) {
       showLogin(e);
     } else {
+      const migration = errText(e) === 'history_migration_required';
       showView('onboarding');
       $('#login-form').hidden = true;
       $('#onboarding-form-slot').hidden = true;
       $('#restore-error').hidden = false;
-      welcomeHeading('auth.restore_failed', 'auth.retry_note');
-      $('#restore-error-text').textContent = localizeError(e);
+      $('#migrate-history').hidden = !migration;
+      welcomeHeading(migration ? 'history.migration_title' : 'auth.restore_failed', migration ? 'history.migration_note' : 'auth.retry_note');
+      $('#restore-error-text').textContent = migration ? t('history.migration_detail') : localizeError(e);
     }
   } finally {
     if (!windowExpanded) {
@@ -2575,7 +2554,64 @@ async function enterChat() {
     openConversation(all[0].id);
   }
   showView('chat');
-  preloadRecentConversations(state.activeConversationId);
+}
+
+// ===== Sincronizzazione v3 =====
+let dataChangedTimer = null;
+async function applyRemoteChanges(changedId) {
+  if (state.preparing || [...state.runs.values()].some(run => run.pending && !run.external)) return;
+  const owner = state.config.firebase_email;
+  await dataSave;
+  const data = await invoke('get_data');
+  if (owner !== state.config.firebase_email) return;
+  applyChatData(data);
+  const activeId = state.activeConversationId;
+  if (activeId && !findConversation(activeId)) clearChat();
+  else if (activeId && (!changedId || changedId === activeId) && !state.runs.get(activeId)?.pending) {
+    const conversation = await invoke('get_conversation', {conversation_id: activeId});
+    const target = findConversation(activeId);
+    if (target && state.activeConversationId === activeId) {
+      Object.assign(target.conversation, conversation);
+      const baseline = state.persistedData && conversationInData(state.persistedData, activeId);
+      if (baseline) Object.assign(baseline, structuredClone(conversation));
+      restoreConversationHistory(activeId, conversation);renderMessages();updateContextInfo();
+    }
+  }
+  renderSidebar();updateComposerControls();
+}
+
+async function setupSync() {
+  await appWindow.listen('data-changed', ({payload}) => {
+    clearTimeout(dataChangedTimer);
+    dataChangedTimer = setTimeout(() => applyRemoteChanges(payload?.conversation_id).catch(error => showError(localizeError(error))), 150);
+  });
+  await appWindow.listen('sync-conflict', ({payload}) => {
+    if (payload?.conversation_id === state.activeConversationId) composerStatus(t(payload.deleted ? 'history.conflict_deleted' : 'history.conflict_merged'));
+  });
+  await appWindow.listen('sync-status', ({payload}) => {
+    document.body.dataset.sync = payload?.error ? 'error' : 'ok';
+    $('#account-button').title = payload?.error ? `${state.config.firebase_email} ? ${t('history.sync_error')}` : state.config.firebase_email;
+  });
+  await appWindow.listen('sync-progress', ({payload}) => {
+    const label = $('#boot-splash span');
+    if (label && payload?.total) label.textContent = t('history.downloading').replace('{done}', payload.done).replace('{total}', payload.total);
+  });
+  await appWindow.listen('history-migration-required', () => showError(t('errors.history_migration_required')));
+  const wake = () => { if (state.config.firebase_auth_set && document.visibilityState === 'visible') invoke('sync_now').catch(() => {}); };
+  window.addEventListener('focus', wake);
+  document.addEventListener('visibilitychange', wake);
+}
+
+async function migrateHistory() {
+  const button = $('#migrate-history');
+  button.disabled = true;
+  $('#restore-error-text').textContent = t('history.migrating');
+  try {
+    await invoke('migrate_history_v3');
+    await restoreSession();
+  } catch (e) {
+    $('#restore-error-text').textContent = localizeError(e);
+  } finally { button.disabled = false; }
 }
 
 init().catch(e => { showView('onboarding'); console.error('UI initialization failed'); }).finally(() => { $('#boot-splash').hidden = true; });
@@ -2777,7 +2813,7 @@ function setupShell() {
     }
   });
   $('.sidebar').addEventListener('click', event => {
-    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn')) setSidebar(true);
+    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all')) setSidebar(true); // v3:ui-a
   });
   $('#nav-back').onclick = () => navigateHistory(-1);
   $('#nav-forward').onclick = () => navigateHistory(1);

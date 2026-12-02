@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
@@ -15,8 +14,12 @@ import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'attachment_views.dart';
+import 'agent_avatar.dart';
 import 'companion.dart';
 import 'composer_attachments.dart';
+import 'consent_card.dart';
+import 'history_v3.dart';
+import 'mentions.dart';
 import 'ui.dart';
 import 'turn_history.dart';
 import 'skill_picker.dart';
@@ -219,6 +222,9 @@ class _LoginState extends State<Login> {
                           tooltip: obscured
                               ? 'Mostra password'
                               : 'Nascondi password',
+                          style: IconButton.styleFrom(
+                            foregroundColor: textColor,
+                          ),
                           onPressed: () => setState(() => obscured = !obscured),
                           icon: Icon(
                             obscured
@@ -290,6 +296,28 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   );
   final picker = ImagePicker();
   bool picking = false;
+  // `@` mentions picked in the composer; the chips follow the `@Name` still in
+  // the text, as in the prototype.
+  final mentionPool = <ComposerMention>[];
+  // Agents mentioned by the message being sent, for its pending bubble.
+  List<String> pendingMentions = const [];
+  // `project_paths` needs a conversation id even before a new chat exists.
+  final mentionDraftId = const Uuid().v4();
+  late final pathSearch = ProjectPathSearch((query, project) async {
+    final device = deviceId;
+    if (device == null) return const [];
+    final result = await api.control(
+      device,
+      conversationId ?? mentionDraftId,
+      'project_paths',
+      {'query': query, 'project_id': project},
+    );
+    return [
+      for (final file
+          in ((result['files'] as List?) ?? const []).whereType<Map>())
+        Map<String, dynamic>.from(file),
+    ];
+  });
   // Payloads of the message being sent, shown with the pending bubble.
   List<Map<String, dynamic>> pendingAttachments = const [];
   final scaffoldKey = GlobalKey<ScaffoldState>();
@@ -303,13 +331,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   // Prompt the chat opened on, frozen when its messages first arrive.
   int? landingAnchor;
   late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
-  deviceSubscription;
-  late final StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>
-  indexSubscription;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? messageSubscription,
-      approvalSubscription,
+  deviceSubscription,
+      projectSubscription,
+      conversationSubscription,
+      agentSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? approvalSubscription,
       questionSubscription,
       liveSubscription;
+  StreamSubscription<HistoryUpdate>? messageSubscription;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
   requestSubscription;
   final List<Map<String, dynamic>> devices = [];
@@ -318,7 +347,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       approvals = [],
       questions = [];
   Map<String, Map<String, dynamic>> liveTurns = {};
-  Map<String, dynamic> tree = {};
+  // v3 index sources (contracts §4.7): never `companion/state`.
+  Map<String, Map<String, dynamic>>? projectDocs, conversationDocs;
+  Map<String, Map<String, dynamic>> agentDocs = {};
+  ChatIndex index = const ChatIndex();
   String? deviceId,
       conversationId,
       projectId,
@@ -406,11 +438,44 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   };
   Map<String, dynamic>? get device =>
       devices.where((d) => d['id'] == deviceId).firstOrNull;
-  bool get online => device != null && deviceOnline(device!);
+
+  /// Reachable and on relay protocol 11+: older PCs are ignored (§4.7).
+  bool get online =>
+      device != null && deviceOnline(device!) && deviceSupported(device!);
+  bool get deviceOutdated => device != null && !deviceSupported(device!);
+  Map<String, dynamic>? get currentChat =>
+      chats.where((c) => c['id'] == conversationId).firstOrNull;
+  Map<String, Map<String, dynamic>> get agents => index.agents;
+
+  void rebuildIndex() {
+    final projects = projectDocs, conversations = conversationDocs;
+    if (projects == null || conversations == null) return;
+    index = buildIndex(
+      projects: projects,
+      conversations: conversations,
+      agents: agentDocs,
+    );
+    chats = index.chats;
+    notificationIndexReady = true;
+  }
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>> listenIndex(
+    Stream<QuerySnapshot<Map<String, dynamic>>> source,
+    void Function(Map<String, Map<String, dynamic>> docs) store,
+  ) => source.listen((snapshot) {
+    if (!mounted) return;
+    setState(() {
+      store({for (final doc in snapshot.docs) doc.id: doc.data()});
+      rebuildIndex();
+    });
+    openNotification();
+  }, onError: fail);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    composer.addListener(searchMentionPaths);
     push.foreground =
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     composerFocus.addListener(() {
@@ -440,11 +505,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             (a['last_seen'] as num?) ?? 0,
           ),
         );
-        deviceId ??=
-            prefs.getString('device_${widget.user.uid}') ??
-            devices.firstOrNull?['id'];
+        deviceId = busy && deviceId != null
+            ? deviceId
+            : preferredDevice(
+                devices,
+                deviceId ?? prefs.getString('device_${widget.user.uid}'),
+              );
         if (!busy) {
-          deviceId = onlineDeviceReplacement(devices, deviceId) ?? deviceId;
+          final replacement = onlineDeviceReplacement(devices, deviceId);
+          if (devices.any(
+            (d) => d['id'] == replacement && deviceSupported(d),
+          )) {
+            deviceId = replacement;
+          }
         }
         push.visibleDevice = deviceId;
         loading = false;
@@ -461,17 +534,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       }
       openNotification();
     }, onError: fail);
-    indexSubscription = api.index.listen((snapshot) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        tree = Map<String, dynamic>.from(snapshot.data()?['tree'] ?? {});
-        chats = chatIndex(tree);
-        notificationIndexReady = true;
-      });
-      openNotification();
-    }, onError: fail);
+    projectSubscription = listenIndex(
+      api.projects,
+      (docs) => projectDocs = docs,
+    );
+    conversationSubscription = listenIndex(
+      api.conversations,
+      (docs) => conversationDocs = docs,
+    );
+    agentSubscription = listenIndex(api.agents, (docs) => agentDocs = docs);
     clock = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) {
         setState(() {});
@@ -481,17 +552,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   /// Tells the desktop what is open on the phone. A chat signal enables its
-  /// completion pushes for 30 minutes; any signal makes the relay responsive.
+  /// completion pushes for 30 minutes; an agent chat's signal also follows
+  /// its agent (`agent:{id}`); any signal makes the relay responsive.
   void signalWatch() {
     final target = deviceId;
     final current = device;
     if (!push.foreground || target == null || current == null) return;
-    if (!deviceOnline(current) ||
-        ((current['protocol'] as num?)?.toInt() ?? 0) < watchProtocol) {
-      return;
-    }
+    if (!deviceOnline(current) || !deviceSupported(current)) return;
     final conversation = conversationId;
-    final key = '$target/${conversation ?? ''}';
+    final extra = conversation == null
+        ? const {'notify': false}
+        : watchExtra(currentChat);
+    final key = '$target/${conversation ?? ''}/${extra['agent_id'] ?? ''}';
     final now = DateTime.now().millisecondsSinceEpoch;
     if (!watchDue(watchSent[key], now)) return;
     watchSent[key] = now;
@@ -502,7 +574,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             conversation ?? const Uuid().v4(),
             '',
             action: 'watch',
-            extra: conversation == null ? const {'notify': false} : const {},
+            extra: extra,
           )
           .then<void>((_) {}, onError: (_) => watchSent.remove(key)),
     );
@@ -519,7 +591,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       subscription.cancel();
     }
     deviceSubscription.cancel();
-    indexSubscription.cancel();
+    projectSubscription.cancel();
+    conversationSubscription.cancel();
+    agentSubscription.cancel();
     messageSubscription?.cancel();
     approvalSubscription?.cancel();
     questionSubscription?.cancel();
@@ -540,6 +614,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     composerFocus.dispose();
     composer.dispose();
+    pathSearch.dispose();
     attachments.dispose();
     scroll.dispose();
     super.dispose();
@@ -846,60 +921,62 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (chat == null) {
       return;
     }
-    var latestSnapshot = 0;
     messageSubscription = api
-        .messages(conversationId!)
+        .history(conversationId!)
         .listen(
-          (snapshot) async {
+          (update) {
             if (!mounted || version != loadVersion) return;
-            final revision = ++latestSnapshot;
-            if (editHistoryReady) setState(() => editHistoryReady = false);
-            try {
-              final decoded = await api.decodeMessages(snapshot.docs);
-              if (!mounted ||
-                  version != loadVersion ||
-                  revision != latestSnapshot) {
-                return;
-              }
-              final wasLoading = loadingMessages;
-              final follow =
-                  wasLoading ||
-                  !scroll.hasClients ||
-                  scroll.positions.length == 1 &&
-                      scroll.position.extentAfter < 100;
-              // A chat at rest opens on its last exchange; one with a turn running,
-              // waiting or queued opens at the bottom, where it is moving.
-              final atRest =
-                  !(busy && requestConversation == conversationId) &&
-                  !liveRunning &&
-                  (currentQueue?.drafts.isEmpty ?? true) &&
-                  (currentGuides?.items.isEmpty ?? true);
+            final decoded = update.messages;
+            if (update.waiting == 'deleted') {
+              openLibrary();
+              setState(() => error = 'Questa chat è stata eliminata sul PC.');
+              return;
+            }
+            if (decoded == null) {
+              // Reader rules: keep what is shown until a complete version;
+              // a chat before its first complete push shows as empty.
               setState(() {
-                messages = decoded;
-                editHistoryReady =
-                    !snapshot.metadata.isFromCache &&
-                    decoded.indexed.every(
-                      (entry) => entry.$2['sequence'] == entry.$1,
-                    );
-                loadingMessages = false;
-                if (wasLoading) {
-                  landingAnchor = atRest ? lastPromptIndex(decoded) : null;
+                editHistoryReady = false;
+                if (update.waiting == 'missing' ||
+                    update.waiting == 'not_ready') {
+                  loadingMessages = false;
                 }
               });
-              // The list lands by itself when it is built; later snapshots only
-              // follow the bottom if the user is already there.
-              if (follow && !wasLoading) {
-                scrollToBottom(animated: scroll.hasClients);
+              return;
+            }
+            final wasLoading = loadingMessages;
+            final follow =
+                wasLoading ||
+                !scroll.hasClients ||
+                scroll.positions.length == 1 &&
+                    scroll.position.extentAfter < 100;
+            // A chat at rest opens on its last exchange; one with a turn running,
+            // waiting or queued opens at the bottom, where it is moving.
+            final atRest =
+                !(busy && requestConversation == conversationId) &&
+                !liveRunning &&
+                (currentQueue?.drafts.isEmpty ?? true) &&
+                (currentGuides?.items.isEmpty ?? true);
+            setState(() {
+              messages = decoded;
+              editHistoryReady =
+                  update.confirmed &&
+                  decoded.indexed.every(
+                    (entry) => entry.$2['sequence'] == entry.$1,
+                  );
+              loadingMessages = false;
+              if (wasLoading) {
+                landingAnchor = atRest ? lastPromptIndex(decoded) : null;
               }
-            } catch (e) {
-              if (version == loadVersion && revision == latestSnapshot) {
-                fail(e);
-              }
+            });
+            // The list lands by itself when it is built; later snapshots only
+            // follow the bottom if the user is already there.
+            if (follow && !wasLoading) {
+              scrollToBottom(animated: scroll.hasClients);
             }
           },
           onError: (Object e) {
             if (!mounted || version != loadVersion) return;
-            latestSnapshot++;
             editHistoryReady = false;
             fail(e);
           },
@@ -945,11 +1022,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   Future<void> send() async {
     if (pendingEditIndex != null && busy) return;
-    // Same as desktop: sending while dictating stops, transcribes, then sends.
-    if (micActive) {
-      await finishDictation(true);
-      return;
-    }
+    // Sending never ends a dictation: ✓ puts the transcript in the draft.
+    if (micActive) return;
     final text = composer.text.trim();
     if ((text.isEmpty && attachments.isEmpty) || !online) {
       return;
@@ -973,7 +1047,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           guideEdit == (deviceId, target) && liveTurnRunning(liveTurns[target]);
       guideEdit = null;
       late final ConversationQueue lane;
-      final draft = QueuedDraft(const Uuid().v4(), text, attachments.take());
+      final mention = buildMentionDraft(text, mentionPool);
+      final draft = QueuedDraft(
+        const Uuid().v4(),
+        mention.content,
+        attachments.take(),
+        mention.agentIds,
+        mention.paths,
+      );
       setState(() {
         lane = outbox.putIfAbsent((
           deviceId!,
@@ -992,6 +1073,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         }
         lane.drafts.add(draft);
         composer.clear();
+        mentionPool.clear();
       });
       scrollToBottom();
       flushQueues();
@@ -1000,12 +1082,55 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       return;
     }
     guideEdit = null;
-    await submitChat(text);
+    final mention = buildMentionDraft(text, mentionPool);
+    await submitChat(
+      mention.content,
+      typed: text,
+      mentions: mention.agentIds,
+      mentionExtra: mentionPayload(
+        mention.content,
+        agentIds: mention.agentIds,
+        paths: mention.paths,
+      ),
+    );
+  }
+
+  /// Updates the `project_paths` lookup for the `@` being typed.
+  void searchMentionPaths() {
+    final query = online && deviceId != null
+        ? atQuery(composer.text, composer.selection.baseOffset)
+        : null;
+    pathSearch.update(query, projectId);
+  }
+
+  /// Picks a row of the `@` list: the `@query` becomes `@Name `.
+  void pickMention(ComposerMention mention) {
+    final active = activeMentions(composer.text, mentionPool);
+    if (mention.agent &&
+        !active.contains(mention) &&
+        active.where((m) => m.agent).length >= maxAgentMentions) {
+      setState(() => error = 'Puoi menzionare al massimo 6 Super agents.');
+      return;
+    }
+    mentionPool
+      ..remove(mention)
+      ..add(mention);
+    insertMention(composer, mention);
+    composerFocus.requestFocus();
+  }
+
+  /// Opens a Super agent's direct chat from its `agent_reply` card.
+  void openAgentChat(String id) {
+    final known = chats.where((c) => c['id'] == id).firstOrNull;
+    selectChat(known ?? {'id': id, 'project_id': null});
   }
 
   Future<void> submitChat(
     String text, {
     ({SavedPromptEdit prompt, bool Function() current})? edit,
+    String? typed,
+    List<String> mentions = const [],
+    Map<String, dynamic> mentionExtra = const {},
   }) async {
     final isNew = conversationId == null;
     final id = conversationId ?? const Uuid().v4();
@@ -1021,6 +1146,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (edit != null) activeRequestId = null;
       error = null;
       pendingText = text;
+      pendingMentions = mentions;
       pendingEditIndex = edit?.prompt.index;
       pendingAttachments = payloads;
       requestConversation = id;
@@ -1034,7 +1160,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         text,
         newConversation: isNew,
         project: targetProject,
-        extra: {if (isNew && chosenModel != null) 'model': chosenModel},
+        extra: {
+          if (isNew && chosenModel != null) 'model': chosenModel,
+          if (edit == null) ...mentionExtra,
+        },
         attachments: payloads,
         edit: edit,
       );
@@ -1042,7 +1171,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (!mounted) {
         return;
       }
-      if (edit == null && composer.text.trim() == text) composer.clear();
+      if (edit == null && composer.text.trim() == (typed ?? text)) {
+        composer.clear();
+        mentionPool.clear();
+      }
       for (final lane in outbox.values.where(
         (q) =>
             q.device == targetDevice &&
@@ -1114,12 +1246,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         project: lane.project,
         action: guide ? 'steer' : 'chat',
         attachments: payloads,
+        extra: mentionPayload(
+          draft.text,
+          agentIds: draft.agentIds,
+          paths: draft.paths,
+          withMentions: !guide,
+        ),
       );
       if (!mounted) return;
       if (!guide) {
         lane.waitingRequest = request;
         requestConversation = lane.conversation;
         pendingText = draft.text;
+        pendingMentions = draft.agentIds;
         pendingAttachments = payloads;
         requestStatus = 'pending';
         activeRequestId = request;
@@ -1214,6 +1353,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final base = composer.text.trimRight();
     final merged = base.isEmpty ? draft.text : '$base\n${draft.text}';
     attachments.restore(draft.attachments);
+    for (final id in draft.agentIds) {
+      final name = agents[id]?['name'];
+      if (name is String && name.isNotEmpty) {
+        final mention = ComposerMention.agent(id, name);
+        mentionPool
+          ..remove(mention)
+          ..add(mention);
+      }
+    }
     setState(() {
       composer.value = TextEditingValue(
         text: merged,
@@ -1287,6 +1435,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       return;
     }
     if (liveTurnRunning(liveTurns[lane.conversation])) {
+      if (!draft.canGuide) {
+        setState(() => lane.promote(draft));
+        return;
+      }
       await dispatchQueued(lane, draft, guide: true);
       return;
     }
@@ -1441,12 +1593,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               leading: const Icon(Icons.computer_outlined),
               title: Text(d['name'] ?? 'Computer'),
               subtitle: Text(
-                deviceOnline(d) ? 'Disponibile' : 'Non raggiungibile',
+                !deviceSupported(d)
+                    ? 'Aggiorna AuraChat sul PC'
+                    : deviceOnline(d)
+                    ? 'Disponibile'
+                    : 'Non raggiungibile',
               ),
               trailing: d['id'] == deviceId
                   ? const Icon(Icons.check, color: orchid)
                   : null,
-              onTap: busy
+              onTap: busy || !deviceSupported(d)
                   ? null
                   : () {
                       selectDevice(d['id']);
@@ -1514,10 +1670,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             liveTurn: activeLive,
             anyRunning: workingChats.isNotEmpty || busy,
             messagesStream: api
-                .messages(id)
-                .map(
-                  (snapshot) => snapshot.docs.map((doc) => doc.data()).toList(),
-                ),
+                .history(id)
+                .map((update) => update.messages)
+                .where((messages) => messages != null)
+                .cast<List<Map<String, dynamic>>>(),
             liveStream: target == null
                 ? null
                 : api
@@ -1629,8 +1785,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Map<String, dynamic> get projects =>
-      Map<String, dynamic>.from(tree['projects'] ?? {});
+  Map<String, dynamic> get projects => index.projects;
 
   String? get permissionMode =>
       (device?['project_permissions'] as Map?)?[projectId] as String?;
@@ -1826,7 +1981,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Future<void> toggleMic() async {
     if (micTranscribing) return;
     if (micActive) {
-      await finishDictation(false);
+      await finishDictation();
       return;
     }
     if (!online) return;
@@ -1876,7 +2031,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       micTimer?.cancel();
       // The desktop model accepts up to two minutes; keep the upload small.
       micTimer = Timer(const Duration(seconds: 60), () {
-        if (micActive) unawaited(finishDictation(false));
+        if (micActive) unawaited(finishDictation());
       });
       if (mounted) setState(() => micActive = true);
     } catch (_) {
@@ -1886,7 +2041,17 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> finishDictation(bool sendAfter) async {
+  /// X while dictating: the recording is discarded, never uploaded or sent.
+  void cancelDictation() {
+    if (!micActive || micTranscribing) return;
+    micTimer?.cancel();
+    micPath = null;
+    unawaited(recorder.cancel().catchError(fail));
+    setState(() => micActive = false);
+  }
+
+  /// ✓ while dictating: the transcript joins the draft without sending.
+  Future<void> finishDictation() async {
     if (!micActive || micTranscribing) return;
     final version = loadVersion;
     final target = deviceId;
@@ -1923,7 +2088,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         selection: TextSelection.collapsed(offset: merged.length),
       );
       composerFocus.requestFocus();
-      if (sendAfter) await send();
     } catch (failure) {
       if (mounted && version == loadVersion) {
         setState(() => error = dictationError(failure));
@@ -1938,6 +2102,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Widget library({bool inDrawer = false, String query = ''}) => ChatLibrary(
     projects: projects,
     chats: chats,
+    agents: agents,
     selectedId: conversationId,
     query: query,
     working: workingChats,
@@ -1988,6 +2153,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       child: ChatLibrary(
                         projects: projects,
                         chats: chats,
+                        agents: agents,
                         query: query,
                         working: workingChats,
                         onSelect: (chat) {
@@ -2061,8 +2227,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       final pick = await showAttachmentSheet(
         context,
         imageRoom: attachments.imageRoom,
+        mention: true,
       );
       if (pick == null || !mounted) return;
+      if (pick == AttachmentPick.mention) {
+        startMention(composer);
+        composerFocus.requestFocus();
+        return;
+      }
       final List<AttachmentSource> sources;
       if (pick == AttachmentPick.files) {
         final files = await FilePicker.pickFiles();
@@ -2314,7 +2486,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 ),
                 Expanded(child: library(inDrawer: true)),
                 ListTile(
-                  leading: const Icon(Icons.description_outlined),
+                  leading: const SizedBox.square(
+                    dimension: 40,
+                    child: GlassSurface(
+                      child: Icon(Icons.description_outlined, color: textColor),
+                    ),
+                  ),
                   title: const Text('Skill'),
                   subtitle: const Text('Globali e di progetto sul PC'),
                   onTap: () {
@@ -2329,17 +2506,27 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     children: [
                       Row(
                         children: [
-                          FilledButton.icon(
-                            onPressed: busy
-                                ? null
-                                : () {
-                                    Navigator.pop(context);
-                                    newChat();
-                                  },
-                            icon: const AuraGlyph('new_chat', size: 20),
-                            label: const Text('Nuova chat'),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              heightFactor: 1,
+                              child: GlassSurface(
+                                emphasized: !busy,
+                                child: TextButton.icon(
+                                  style: glassButtonStyle(),
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          Navigator.pop(context);
+                                          newChat();
+                                        },
+                                  icon: const AuraGlyph('new_chat', size: 20),
+                                  label: const Text('Nuova chat'),
+                                ),
+                              ),
+                            ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 12),
                           RoundButton(
                             icon: Icons.logout_rounded,
                             label: 'Esci dall’account',
@@ -2387,7 +2574,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   ),
                   if (!online && !loading)
                     notice(
-                      device?['remote_enabled'] == false
+                      deviceOutdated
+                          ? outdatedPcMessage
+                          : device?['remote_enabled'] == false
                           ? 'Collegamento remoto da abilitare sul PC.'
                           : 'Apri AuraChat sul PC per inviare messaggi.',
                       'Scegli PC',
@@ -2454,6 +2643,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                     in visibleMessages.indexed)
                                   MessageView(
                                     message: message,
+                                    agents: agents,
+                                    onOpenAgentChat: openAgentChat,
+                                    byline: AgentByline.of(
+                                      message,
+                                      chat: currentChat,
+                                      agents: agents,
+                                    ),
                                     onEdit:
                                         canEdit &&
                                             SavedPromptEdit.answered(
@@ -2475,10 +2671,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                               m == messages.last,
                                         )))
                                   MessageView(
+                                    agents: agents,
                                     message: {
                                       'role': 'user',
                                       'content': pendingText,
                                       'attachments': pendingAttachments,
+                                      'mentions': [
+                                        for (final id in pendingMentions)
+                                          {'kind': 'agent', 'agent_id': id},
+                                      ],
                                     },
                                   ),
                                 if (liveUserBubble(
@@ -2488,7 +2689,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                       pending: pendingText,
                                     )
                                     case final bubble?)
-                                  MessageView(message: bubble),
+                                  MessageView(message: bubble, agents: agents),
                                 if (activeLiveTurn != null)
                                   ...((activeLiveTurn['segments'] as List?) ??
                                           const [])
@@ -2499,6 +2700,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                             segment,
                                           ),
                                           live: true,
+                                          agents: agents,
+                                          onOpenAgentChat: openAgentChat,
                                         ),
                                       ),
                                 if (activeLiveTurn != null &&
@@ -2517,6 +2720,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                             .isNotEmpty))
                                   MessageView(
                                     live: true,
+                                    agents: agents,
+                                    onOpenAgentChat: openAgentChat,
+                                    byline: AgentByline.of(
+                                      const {'role': 'assistant'},
+                                      chat: currentChat,
+                                      agents: agents,
+                                    ),
                                     onStopAgent: (id) => action(
                                       'stop_agent',
                                       extra: {'agent_id': id},
@@ -2643,108 +2853,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               )
                               .map(
                                 (approval) => Padding(
+                                  key: ValueKey('approval-${approval['id']}'),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 20,
                                     vertical: 8,
                                   ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Text(
-                                        switch (approval['action']?['kind']) {
-                                          'reference_access' =>
-                                            'Consentire la lettura del riferimento esterno?',
-                                          'computer' =>
-                                            'Consentire al modello di usare il computer?',
-                                          _ => 'È richiesta la tua approvazione',
-                                        },
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      if (approval['action']?['kind'] ==
-                                          'computer')
-                                        const Text(
-                                          'Il modello potrà vedere le finestre aperte e lo schermo del computer '
-                                          'e usare mouse e tastiera nelle altre app, mai nelle finestre di AuraChat. '
-                                          'Solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
-                                          'Il modello può cercare e aprire app. Screenshot e testo dei controlli richiesti '
-                                          'vengono inviati al modello configurato. Se usi mouse o tastiera, il modello aspetta '
-                                          '5 secondi di inattività. Ferma, nella fascia sul computer, annulla il turno.',
-                                        ),
-                                      if (approval['action']?['kind'] ==
-                                          'reference_access') ...[
-                                        SelectableText(
-                                          '${approval['action']['path']}',
-                                        ),
-                                        const Text(
-                                          'Sola lettura del percorso indicato e dei file al suo interno, '
-                                          'solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
-                                          'Nascondere la finestra non basta. Non viene aggiunto al progetto '
-                                          'e non autorizza scritture o comandi. I contenuti letti vengono '
-                                          'inviati al modello configurato.',
-                                        ),
-                                      ],
-                                      ExpansionTile(
-                                        tilePadding: EdgeInsets.zero,
-                                        title: const Text(
-                                          'Dettagli operazione',
-                                        ),
-                                        children: [
-                                          SelectableText(
-                                            const JsonEncoder.withIndent(
-                                              '  ',
-                                            ).convert(approval['action']),
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      Wrap(
-                                        alignment: WrapAlignment.end,
-                                        spacing: 8,
-                                        children: [
-                                          TextButton(
-                                            onPressed: () => action(
-                                              'approve',
-                                              extra: {
-                                                'approval_id': approval['id'],
-                                                'allow': false,
-                                              },
-                                            ),
-                                            child: const Text('Rifiuta'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () => action(
-                                              'approve',
-                                              extra: {
-                                                'approval_id': approval['id'],
-                                                'allow': true,
-                                                if (const [
-                                                  'reference_access',
-                                                  'computer',
-                                                ].contains(
-                                                  approval['action']?['kind'],
-                                                ))
-                                                  'scope': 'chat_session',
-                                              },
-                                            ),
-                                            child: Text(
-                                              const [
-                                                    'reference_access',
-                                                    'computer',
-                                                  ].contains(
-                                                    approval['action']?['kind'],
-                                                  )
-                                                  ? 'Consenti per questa chat'
-                                                  : 'Consenti una volta',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                  child: ConsentCard(
+                                    approval: approval,
+                                    onDecide: (allow, scope) => action(
+                                      'approve',
+                                      extra: {
+                                        'approval_id': approval['id'],
+                                        'allow': allow,
+                                        'scope': ?scope,
+                                      },
+                                    ),
                                   ),
                                 ),
                               )
@@ -2790,6 +2913,42 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                           hasProject: projectId != null,
                           skills: availableSkills,
                         ),
+                        MentionPicker(
+                          controller: composer,
+                          focus: composerFocus,
+                          agents: agents,
+                          search: pathSearch,
+                          enabled: online,
+                          projectName: projectId == null
+                              ? null
+                              : projectName ?? 'progetto',
+                          onPick: pickMention,
+                        ),
+                        ComposerTopChips(
+                          isNew: conversationId == null,
+                          projectLabel: projectName ?? 'Chat libera',
+                          deviceOnline: online,
+                          onProject: chooseContext,
+                          permissionMode: permissionMode,
+                          permissionLabel: permissionLabel,
+                          permissions: permissionChoices,
+                          onPermissionSelected: applyPermission,
+                          locked: turnBusy,
+                          onLocked: () => ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Non puoi cambiare i permessi mentre l’agente lavora.',
+                                ),
+                              ),
+                            ),
+                          modelName: modelName,
+                          models: modelChoices,
+                          selectedModel: selectedModelId,
+                          onModelSelected: selectModel,
+                          modelEnabled: online && !turnBusy,
+                        ),
                         ListenableBuilder(
                           listenable: attachments,
                           builder: (context, _) => AuraComposer(
@@ -2797,16 +2956,34 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             focusNode: composerFocus,
                             online: online,
                             busy: turnBusy,
+                            showControls: false,
                             allowQueue:
                                 conversationId != null &&
                                 pendingEditIndex == null,
                             onSend: send,
                             onStop: () => action('stop'),
                             onAttach: attachFiles,
-                            attachments: ComposerAttachmentStrip(
-                              files: attachments.items,
-                              preparing: attachments.preparing,
-                              onRemove: attachments.remove,
+                            attachments: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ListenableBuilder(
+                                  listenable: composer,
+                                  builder: (context, _) => MentionChips(
+                                    mentions: activeMentions(
+                                      composer.text,
+                                      mentionPool,
+                                    ),
+                                    agents: agents,
+                                    onRemove: (m) => removeMention(composer, m),
+                                  ),
+                                ),
+                                ComposerAttachmentStrip(
+                                  files: attachments.items,
+                                  preparing: attachments.preparing,
+                                  onRemove: attachments.remove,
+                                ),
+                              ],
                             ),
                             hasAttachments: attachments.isNotEmpty,
                             preparing: attachments.preparing > 0,
@@ -2823,6 +3000,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             onMic: online && !micTranscribing
                                 ? toggleMic
                                 : null,
+                            onMicCancel: cancelDictation,
                           ),
                         ),
                       ],
@@ -2952,29 +3130,100 @@ class MessageView extends StatelessWidget {
     this.onStopAgent,
     this.onStopShell,
     this.onEdit,
+    this.byline,
+    this.agents = const {},
+    this.onOpenAgentChat,
   });
   final Map<String, dynamic> message;
   final bool live;
   final ValueChanged<String>? onStopAgent, onStopShell;
   final VoidCallback? onEdit;
+
+  /// Live Super agents, to mark the `@Name` a user message mentioned.
+  final Map<String, Map<String, dynamic>> agents;
+
+  /// Opens a Super agent's direct chat from an `agent_reply` card.
+  final ValueChanged<String>? onOpenAgentChat;
+
+  /// The Super agent that wrote an assistant message; null for AuraChat.
+  final AgentByline? byline;
   @override
   Widget build(BuildContext context) {
     final user = message['role'] == 'user';
     if (!user) {
+      final turn = TurnHistory(
+        message: message,
+        live: live,
+        onStopAgent: onStopAgent,
+        onStopShell: onStopShell,
+        onOpenAgentChat: onOpenAgentChat,
+      );
+      final author = byline;
       return Padding(
         padding: const EdgeInsets.only(bottom: 28),
-        child: TurnHistory(
-          message: message,
-          live: live,
-          onStopAgent: onStopAgent,
-          onStopShell: onStopShell,
-        ),
+        child: author == null
+            ? turn
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    container: true,
+                    label: [author.name, ?author.subtitle].join(', '),
+                    excludeSemantics: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          AgentAvatar(
+                            author.look,
+                            size: 24,
+                            paused: author.paused,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              author.name,
+                              key: const ValueKey('message-author'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                          ),
+                          if (author.subtitle case final via?) ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                via,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: muted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  turn,
+                ],
+              ),
       );
     }
     final content = message['content'] as String? ?? '';
     final images = messageImages(message['attachments']);
     final files = messageFiles(message['attachments']);
     final hasText = content.trim().isNotEmpty;
+    final mentioned = [
+      for (final name in mentionedNames(message['mentions'], agents))
+        if (content.contains('@$name')) name,
+    ];
     // Same order as the desktop: images, text, then file chips.
     return Padding(
       padding: const EdgeInsets.only(bottom: 28),
@@ -3012,26 +3261,41 @@ class MessageView extends StatelessWidget {
                             borderRadius: BorderRadius.circular(24),
                           )
                         : null,
-                    child: MarkdownBody(
-                      data: content,
-                      selectable: true,
-                      styleSheet: MarkdownStyleSheet(
-                        p: const TextStyle(
-                          fontSize: 16,
-                          height: 1.6,
-                          color: textColor,
-                        ),
-                        code: const TextStyle(color: orchid, fontSize: 14),
-                        blockquoteDecoration: BoxDecoration(
-                          color: panel,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        codeblockDecoration: BoxDecoration(
-                          color: sidebar,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
+                    child: mentioned.isNotEmpty
+                        ? Text.rich(
+                            key: const ValueKey('mention-bubble'),
+                            TextSpan(
+                              style: const TextStyle(
+                                fontSize: 16,
+                                height: 1.6,
+                                color: textColor,
+                              ),
+                              children: mentionSpans(content, mentioned),
+                            ),
+                          )
+                        : MarkdownBody(
+                            data: content,
+                            selectable: true,
+                            styleSheet: MarkdownStyleSheet(
+                              p: const TextStyle(
+                                fontSize: 16,
+                                height: 1.6,
+                                color: textColor,
+                              ),
+                              code: const TextStyle(
+                                color: orchid,
+                                fontSize: 14,
+                              ),
+                              blockquoteDecoration: BoxDecoration(
+                                color: panel,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              codeblockDecoration: BoxDecoration(
+                                color: sidebar,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               ),

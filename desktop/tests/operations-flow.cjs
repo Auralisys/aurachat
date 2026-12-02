@@ -76,6 +76,18 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.getByRole('button',{name:'Consenti per questa chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.approval-card').length===0);
   assert.deepEqual(await page.evaluate(()=>__calls.find(c=>c.cmd==='resolve_approval'&&c.args.id==='computer-1').args),{conversation_id:'c',id:'computer-1',allow:true,scope:'chat_session'});
+  // Plan §12: chat-scoped consent offers once, this chat and 10 minutes; deny stays first and 10 minutes is the primary choice.
+  await page.evaluate(()=>__emitApproval({id:'reference-2',conversation_id:'c',turn_id:'t',status:'pending',reviewer:'user',action:{kind:'reference_access',path:'C:\\References\\Docs',is_directory:true,access:'read',scope:'chat_session'},created_at:Date.now()}));
+  await page.getByRole('button',{name:'Consenti per 10 minuti',exact:true}).waitFor();
+  assert.deepEqual(await page.locator('.approval-card__actions button').evaluateAll(buttons=>buttons.map(b=>[b.textContent,b.className])),
+    [['Rifiuta','approval-deny'],['Solo questa volta','approval-option'],['Consenti per questa chat','approval-option'],['Consenti per 10 minuti','approval-allow']]);
+  await page.getByRole('button',{name:'Consenti per 10 minuti',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.approval-card').length===0);
+  assert.deepEqual(await page.evaluate(()=>__calls.find(c=>c.cmd==='resolve_approval'&&c.args.id==='reference-2').args),{conversation_id:'c',id:'reference-2',allow:true,scope:'ten_minutes'});
+  await page.evaluate(()=>__emitApproval({id:'computer-2',conversation_id:'c',turn_id:'t',status:'pending',reviewer:'user',action:{kind:'computer',scope:'chat_session'},created_at:Date.now()}));
+  await page.getByRole('button',{name:'Solo questa volta',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.approval-card').length===0);
+  assert.deepEqual(await page.evaluate(()=>__calls.find(c=>c.cmd==='resolve_approval'&&c.args.id==='computer-2').args),{conversation_id:'c',id:'computer-2',allow:true,scope:'once'});
   await page.evaluate(()=>__emitApproval({id:'mcp-1',conversation_id:'c',turn_id:'t',status:'pending',reviewer:'user',action:{kind:'mcp',server:'global:fixture',tool:'lookup_record',arguments:{id:'123'}},created_at:Date.now()}));
   await page.getByText('global:fixture · lookup_record',{exact:true}).waitFor();
   await page.getByText('Mostra chiamata MCP',{exact:true}).click();

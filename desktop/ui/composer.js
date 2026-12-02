@@ -17,7 +17,7 @@ function composerTail(el = composerEl()) {
 function* composerNodes(root = composerEl()) {
   for (const node of root?.childNodes || []) {
     if (node.nodeType === Node.TEXT_NODE) yield {node, text:node.textContent};
-    else if (node.classList?.contains('paste-token')) yield {node, text:JSON.parse(node.dataset.pasteText), pasted:true, kind:node.dataset.mention};
+    else if (node.classList?.contains('paste-token')) yield {node, text:JSON.parse(node.dataset.pasteText), pasted:true, kind:node.dataset.mention, agent_id:node.dataset.agentId};
     else if (node.nodeName === 'BR') {
       // The final BR supplies the empty caret line, not another logical newline.
       if (root !== composerEl() || node !== composerTail(root)) yield {node, text:'\n'};
@@ -31,7 +31,7 @@ function composerText(root = composerEl()) {
 }
 
 function composerParts() {
-  return [...composerNodes()].map(({text, pasted, kind}) => pasted ? {text, pasted:true, ...(kind ? {kind} : {})} : {text});
+  return [...composerNodes()].map(({text, pasted, kind, agent_id}) => pasted ? {text, pasted:true, ...(kind ? {kind} : {}), ...(kind === 'agent' && agent_id ? {agent_id} : {})} : {text});
 }
 
 function composerPastedAt(offset) {
@@ -47,7 +47,10 @@ function setComposerParts(parts) {
   const el = composerEl();
   if (!el) return;
   document.querySelector('.paste-preview[open]')?.close();
-  el.replaceChildren(...parts.map(part => !part.pasted ? document.createTextNode(part.text) : part.kind === 'file' ? mentionToken(part.text) : pastedTextToken(part.text)));
+  el.replaceChildren(...parts.map(part => !part.pasted ? document.createTextNode(part.text)
+    : part.kind === 'file' ? mentionToken(part.text)
+    : part.kind === 'agent' ? agentMentionToken(window.saAgents?.ui?.byId(part.agent_id) || {id:part.agent_id, name:part.text.replace(/^@/, '')}, part.text)
+    : pastedTextToken(part.text)));
   if (el.lastChild?.nodeType === Node.TEXT_NODE && /\r?\n$/.test(el.lastChild.textContent)) el.append(document.createElement('br'));
   placeCaretAtEnd(el);
 }
@@ -275,6 +278,25 @@ function mentionToken(path) {
   return token;
 }
 
+// An agent `@` mention: the message keeps «@Name» as text and the chip's agent id travels in `mentions`.
+function agentMentionToken(agent, text = `@${agent.name}`) {
+  const token = document.createElement('span');
+  const paused = !!agent.state && (agent.state !== 'active' || agent.activity?.kind === 'paused');
+  token.className = `paste-token mention-token agent-mention${paused ? ' is-paused' : ''}`;token.contentEditable = 'false';token.tabIndex = 0;
+  token.dataset.pasteId = crypto.randomUUID();token.dataset.pasteText = JSON.stringify(text);
+  token.dataset.mention = 'agent';token.dataset.agentId = agent.id;
+  // Not a button: opening another chat from the composer would leave the draft behind.
+  token.setAttribute('role', 'img');
+  const label = `${t('mentions.agent')}: ${agent.name}${paused ? ` · ${t('mentions.paused')}` : ''}`;
+  token.setAttribute('aria-label', label);token.title = paused ? t('mentions.agent_paused').replace('{name}', agent.name) : label;
+  token.append(agentAvatar(agent, {size:'xs', presence:false}), document.createTextNode(agent.name));
+  if (paused) {
+    const note = document.createElement('span');note.className = 'agent-mention__note';note.textContent = `· ${t('mentions.paused')}`;
+    token.append(note);
+  }
+  return token;
+}
+
 function insertPastedNode(node) {
   const input = composerEl(), selection = window.getSelection();
   if (!selection?.rangeCount || !input.contains(selection.getRangeAt(0).commonAncestorContainer)) placeCaretAtEnd(input);
@@ -349,7 +371,8 @@ function openPastedText(token) {
 function setupComposerPastes() {
   const input = composerEl();
   input.addEventListener('keydown', armLiteralPaste);
-  const openToken = token => token.dataset.mention ? openMentionedPath(JSON.parse(token.dataset.pasteText)) : openPastedText(token);
+  const openToken = token => token.dataset.mention === 'agent' ? undefined
+    : token.dataset.mention ? openMentionedPath(JSON.parse(token.dataset.pasteText)) : openPastedText(token);
   input.addEventListener('click', event => {
     const token = event.target.closest('.paste-token');
     if (token) openToken(token);

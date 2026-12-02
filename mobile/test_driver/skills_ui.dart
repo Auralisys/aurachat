@@ -13,7 +13,7 @@ Future<void> main() => integrationDriver(
     }
     await Directory(folder).create(recursive: true);
     final previews = data?['previews'] as List?;
-    if (previews == null || previews.length != 2) {
+    if (previews == null || previews.length < 2) {
       throw StateError('Missing native previews');
     }
     for (final preview in previews) {

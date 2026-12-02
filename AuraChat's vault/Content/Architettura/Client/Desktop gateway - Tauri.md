@@ -1690,3 +1690,418 @@ reale `real_fixture_window_is_seen_clicked_and_typed` (ignorata,
 Unicode, ma il campo conteneva anche tre caratteri della tastiera fisica usata durante
 la prova; l'origine non è stata dimostrata e non è stata ripetuta con la seconda
 versione.
+
+## 1 dicembre 2026 — Cronologia v3: aurachat.db e sincronizzazione a delta
+
+Prima parte di AuraChat v3 (piano «cambiamenti incompatibili», sezioni 1–2 e
+Migrazione). Codice pronto e provato su fixture; **migrazione dei dati reali non
+eseguita e regole non pubblicate** (vedi [[Firebase - trasporto e push]]).
+
+- **Database locale** (`localdb.rs`, `store.rs`). Un file per account in
+  `config_dir/accounts/{uid}/aurachat.db`, SQLite incluso nell'app (rusqlite),
+  `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout` 5 s. Tabelle comuni:
+  `projects`, `conversations`, `messages` (una riga per `seq`, con `epoch` e `dirty`),
+  `messages_fts` (FTS5 `unicode61 remove_diacritics 2`), `outbox`, `sync_state`,
+  `sync_conflicts`, `permissions`, `meta`. I moduli che possiedono altre tabelle
+  (Super agents, registro) aggiungono il proprio script in `localdb::schemas()`.
+- **Lettura solo locale.** `get_data` scarica la cronologia solo al primo avvio su
+  quel PC (`meta.sync_ready`); `get_conversation` legge `aurachat.db` e non chiama
+  più Firestore. Il ramo `needsLoad` di `app.js` resta, ma rilegge il database
+  locale. Sparito `preloadRecentConversations`.
+- **Scrittura con outbox.** Ogni modifica è una transazione locale che aggiorna la
+  riga `outbox` dell'entità (`project:{id}`, `conversation:{id}`) con `version+1`.
+  Il task di sincronizzazione (`sync.rs`, ogni 20 s, subito dopo un accodamento o
+  quando la finestra torna in primo piano con `sync_now`) invia lo stato corrente
+  dell'entità con la precondizione `updateTime`, e cancella la riga solo se
+  `version` non è cambiata nel frattempo. Gli errori ritentano con attesa crescente
+  fino a 10 minuti.
+- **Pull a delta.** Query `synced_at > cursor` su `projects` e `conversations`
+  (pagine da 300), poi i messaggi da `remote_message_count` o, se `epoch` è
+  cambiata, da `rewritten_from`. `synced_at` è l'ora del server (`REQUEST_TIME`).
+  Una chat con un turno in corso non viene sovrascritta: l'`updateTime` saltato
+  resta in `defer:conversation:{id}` e viene riletto ai pull successivi finché non
+  è applicato o superato, anche se il turno finisce senza altre scritture.
+- **Conflitti per chat.** Non esiste più un indice unico: due PC che scrivono la
+  stessa chat si scontrano solo su quella. Il perdente conserva la propria copia in
+  `sync_conflicts` e la UI mostra «cronologia unita» o «chat eliminata altrove»
+  (`sync-conflict`). Una cancellazione (`deleted_at`) vince sempre.
+- **Riscritture lunghe.** Una modifica che non sta in un commit (≤ 400 scritture,
+  ≤ 2 MiB) scrive prima un lucchetto `writing = {device, epoch, from, count, at}` sui
+  metadati, con la precondizione, insieme a ciascun gruppo di messaggi; il commit
+  finale dei metadati lo rimuove. I lettori ignorano una chat con `writing.from <
+  message_count`, scartano messaggi con `epoch` maggiore dei metadati e rileggono
+  `updateTime` dopo il download. Un lucchetto più vecchio di 15 minuti viene preso
+  in carico solo da un PC che possiede la versione su cui si basava; oltre 30 minuti
+  qualunque PC lo ripara salvando entrambe le copie come conflitti. Le due
+  regressioni segnalate in revisione (gruppi di messaggi senza precondizione e
+  cursore avanzato oltre una chat saltata) sono state riprodotte con test falliti
+  prima della correzione.
+- **Cancellazioni come marcatori.** `deleted_at` invece della cancellazione: i
+  messaggi della chat si eliminano subito, il documento con il marcatore una volta
+  al giorno quando ha più di 30 giorni. Un PC che non
+  sincronizza da più di 30 giorni rifà un pull completo e considera eliminate le
+  chat che non trova più.
+- **Marcatore e versioni vecchie.** `users/{uid}.tree = {"schema_version":3}`.
+  Un account senza cronologia riceve il marcatore al primo avvio; uno con indice v2
+  restituisce `history_migration_required` e la schermata iniziale offre
+  «Migra la cronologia». Se un altro PC ripristina la v2, il task si ferma
+  (`history-migration-required`) invece di scrivere documenti v3: il marcatore si
+  rilegge all'avvio del task e poi, al massimo una volta ogni 20 s, solo quando ci
+  sono modifiche da inviare. Un PC inattivo non legge nulla; uno che continua a
+  scrivere si ferma entro un intervallo.
+- **Migrazione** (`migration_v3.rs`, comandi `history_migration_status`,
+  `history_migration_preflight`, `migrate_history_v3`, `rollback_history_preview`,
+  `rollback_history_v3`). Rifiutata se una chat è in corso
+  (`account_busy`). Passi: backup JSON verificato di tutto `users/{uid}` in
+  `config_dir/migration-backups/`; `projects/{pid}`; patch dei metadati delle chat
+  solo nei campi `project_id, title, title_state, model, linked_from, epoch,
+  rewritten_from` (messaggi non toccati); rilettura e confronto; marcatore con
+  precondizione sul documento utente (`migration_tree_changed` se è cambiato);
+  eliminazione di `companion/state`. Il ripristino accetta solo backup scritti
+  dall'app in quella cartella, rimette il vecchio `tree` e svuota lo stato locale di
+  sincronizzazione; i messaggi scritti dopo la migrazione restano. Percorso
+  operativo, script e limiti nella sezione «Migrazione v3: percorso operativo» più
+  sotto.
+- **Permessi nel database.** `action-permissions.json` viene importato una volta
+  nella tabella `permissions` con ambiti `project:{id}`, `__chats__` e
+  `agent:{id}` (`Permissions::load_account`).
+- **Schede nei messaggi** (`agent-kit.js`, `chat-progress.js`). Gli eventi
+  `{kind:"card", id, offset, card:{type, title, text, ...}}` di `__activity`
+  compaiono nel testo della risposta alla loro posizione, non tra i passi.
+  `agentCards.register(type, fn)` collega il disegno di ogni tipo; un tipo senza
+  disegno mostra titolo e testo, e viene aggiornato se il disegno arriva dopo.
+  Gli eventi `tool` e `card` sono deduplicati per tipo e id sia dal vivo sia nella
+  cronologia salvata.
+
+Verifiche del 1 dicembre 2026 su Firestore in memoria con più PC simulati: suite
+Rust non ignorata 234 passati, 0 falliti, 15 ignorati (servizi reali o input
+fisico); 13 test della revisione della sincronizzazione, di cui 4 falliti sul codice
+precedente come atteso. Non verificato: migrazione su un account reale, più PC
+reali, Firestore remoto.
+
+## 2 dicembre 2026 — Migrazione v3: percorso operativo
+
+Preparata in una sessione dedicata (ramo `lorenzofiorini-hype-preparazione-migrazione-v3`,
+base `2d65af5`, modifiche **non ancora committate né integrate**). Non è una
+migrazione Neon/Postgres: riguarda l'albero Firestore `users/{uid}` e la cache
+locale `aurachat.db`. Stesso motore (`migration_v3.rs`, `migration_v3/inspect.rs`)
+per i comandi dell'app e per lo script `desktop/scripts/migration-v3.ps1`, che
+compila ed esegue il codice Rust senza duplicarlo; guida completa in
+`desktop/README.md` («Migrazione della cronologia v2 → v3»). Lo script non
+chiama mai `migrate-firestore-user.py`. **Nessun dato reale è stato letto,
+esportato o migrato; nessuna regola né Function pubblicata.**
+
+- **Percorso.** `status` → `preflight` (nessuna scrittura) → `migrate` (backup
+  verificato, `projects/*`, patch dei metadati, rilettura e confronto completo,
+  marcatore per ultimo con precondizione) → `verify-download` → `rollback-preview` →
+  `rollback`. Il rollback ripristina dal backup, rilegge e confronta, e solo
+  dopo rimette il tree v2; è rifiutato (`rollback_has_v3_writes`) se dopo la
+  migrazione ci sono scritture v3, salvo `-AcceptLoss`. Ogni passo si può
+  rilanciare dopo un errore o un'interruzione.
+- **Confini del rollback.** Le raccolte `devices` (con `approvals`, `questions`,
+  `live_turns`, `requests`, `preferences`), `notifications` (con `deliveries`),
+  `phones` e `companion` esistono dalla v2: non contano come scritture v3. Solo
+  `agents/{id}` è solo v3 e resta dopo il rollback, insieme ai messaggi scritti
+  dopo la migrazione e alle chat create solo dalla v3 (marcate `deleted_at`).
+  Cosa mostrerebbe allora l'app v2 non è dimostrato. Il marcatore viene riletto
+  da `sync::tick` (`still_v3`, commit `17bc0ed`): un altro PC v3 può inviare
+  ancora per al massimo ~20 s dopo il rollback e poi si ferma con
+  `history-migration-required`. È un contenimento dopo il fatto, non una
+  protezione durante `migrate` o `rollback`.
+- **Prerequisito: AuraChat chiuso su tutti i dispositivi.** Per `migrate` e
+  `rollback` l'app va chiusa su ogni PC dell'account prima dell'avvio e fino alla
+  fine: non c'è atomicità tra dispositivi, un client v2 aperto può scrivere
+  mentre la migrazione gira e la rilettura periodica del marcatore non protegge
+  il passaggio. Lo script verifica solo questo computer (`app_running`;
+  `app_check_failed` se `tasklist`/`pgrep` falliscono, e la scrittura è
+  bloccata); gli altri PC vanno chiusi a mano e l'avviso «dispositivi attivi» del
+  `preflight` è un indizio, non una prova. Vale per l'account reale: l'emulatore
+  non ha client concorrenti da fermare.
+- **Difetto trovato e corretto.** L'esportazione della migrazione originale
+  (`f3ee4b7`) elencava le raccolte con `listCollectionIds`, che richiede
+  credenziali di amministratore: sull'emulatore con un token utente risponde 403
+  «Metadata operations require admin credentials». Con un account utente
+  `migrate_history_v3` non poteva quindi funzionare; in produzione non è stato
+  provato, solo l'emulatore dimostra il rifiuto. Ora l'esportazione percorre una
+  tabella fissa delle raccolte che il prodotto scrive (`subcollections` in
+  `migration_v3.rs`): una raccolta sconosciuta non è né salvata né segnalata.
+- **Protezioni dello script.** Sull'account reale ogni modo richiede
+  `-AllowReal`; le scritture anche `-Execute`, `-ConfirmUid` uguale all'UID e
+  l'app chiusa su questo computer (`app_running` / `app_check_failed`); l'host
+  dell'emulatore deve essere locale. I consensi valgono per la singola
+  invocazione: `AURACHAT_MIGRATION_*` e `FIRESTORE_EMULATOR_HOST` già presenti
+  nell'ambiente sono azzerati per la corsa e ripristinati (`finally`), tranne
+  l'host che `firebase emulators:exec` imposta per `_rehearsal`. Un
+  `verify-download` con differenze fallisce con `download_verification_failed`
+  e i dettagli (uscita 1). Uscite: 0 fatto, 1 errore o rifiuto, 2 `rehearse`
+  senza Firebase CLI.
+- **Prove** (solo sintetiche, base `2d65af5` più le modifiche non committate):
+  `migration_v3::` + `sync::` 43 passati, 0 falliti, 2 ignorati (uscita 0);
+  suite lib completa 322 passati, 0 falliti, 18 ignorati (uscita 0);
+  `scripts\migration-v3.ps1 rehearse` su emulatore Firestore con
+  `firestore.rules` (amministratore e utente con regole, tre prove di due
+  migrazioni simultanee con un solo vincitore e `migration_tree_changed` per
+  l'altra, isolamento tra utenti, ciclo completo con rifiuto di un backup fuori
+  cartella, `verify-download` con conto messaggi alterato che fallisce con
+  `download_verification_failed`) uscita 0; `npm test` in `rules-tests` 7/7
+  (eseguito prima di questa modifica, regole invariate). I 18 test su Firestore
+  finto (`migration_v3/cycle_tests.rs`) coprono messaggi a blocchi e allegati,
+  interruzioni di `commit_all` e rilancio, chat con messaggi mancanti o fuori
+  indice, un client v2 che salva durante l'esecuzione, rollback dopo scritture v3,
+  backup di un altro utente, download che non corrisponde all'account. Quattro
+  test con processi finti (`migration_v3/rehearsal.rs`) provano che un controllo
+  dell'app fallito (`tasklist`/`pgrep` con errore) blocca la scrittura. Il test
+  `desktop/tests/migration-v3-script.ps1` (runner finto, ambiente contaminato)
+  passa da 28 controlli falliti su 51 prima della correzione a 51 passati, 0
+  falliti dopo.
+- **Non verificato.** Il comportamento delle chiamate REST con un account reale
+  (inclusa `list_documents` sulle raccolte della tabella fissa); il binario di
+  rilascio e i comandi Tauri (lo script esegue la libreria: mancano
+  `account_lock`, `running_chats` e `sync::stop`); nessuna atomicità tra PC; il
+  backup contiene tutti i messaggi e gli allegati, è tenuto in memoria e lo
+  spazio libero non è controllato; `aurachat.db` non viene eliminata dal
+  rollback (si azzerano `sync_ready` e `sync_state`).
+- **Decisione rimasta all'utente.** Eseguire la migrazione sull'account reale:
+  prima `preflight`, poi `migrate` con le conferme e con l'app chiusa su tutti i
+  PC. La prova su emulatore usa le regole v3 del repository (`firestore.rules`),
+  non pubblicate: l'ordine di pubblicazione delle regole rispetto alla
+  migrazione va deciso con [[Firebase - trasporto e push]].
+
+## 2 dicembre 2026 — Super agents: servizi locali e notifiche
+
+Seconda parte di AuraChat v3 (piano, sezioni 3, 6–7 e 9). Codice integrato e
+provato con database in memoria e provider finto; nessun agente reale creato e
+nessun provider reale chiamato nei test.
+
+- **Dati** (`super_agents.rs`, script aggiunto a `localdb::schemas()`): `agents`,
+  `agent_profile_versions`, `agent_memory` con `agent_memory_fts` (FTS5),
+  `agent_examples`, `agent_messages`, `agent_tasks`, `agent_timers`,
+  `agent_journal`, `agent_mandates`, `agent_follows`, `agent_usage`,
+  `agent_idempotency`, `agent_packages` e `grill_nodes`. Tutto resta in
+  `aurachat.db`; le chat degli agenti passano dallo store e dall'outbox come le
+  altre.
+- **Chat fisse.** `{agent_id}-direct` (titolo «{nome}») e `{agent_id}-training`
+  («{nome} · Addestramento»); la squadra ha una chat `team_management`
+  «Gestisci squadra» con id `team_<uuid>` salvato in `meta.team_chat_id`. Nella
+  chat di addestramento risponde AuraChat, senza i permessi né il budget
+  dell'agente; registra solo `profile_version`.
+- **Identità e organigramma.** Nome, ruolo, sigla di al massimo 2 grafemi
+  (predefinita: il primo carattere del nome in maiuscolo), colore `#RRGGBB`
+  (predefinito `#8B3FE0`), un solo capo per agente, cicli rifiutati.
+  Eliminazione sicura con anteprima: i diretti passano al capo, profilo e
+  addestramento vengono rimossi, i permessi `agent:{id}` cancellati; la chat
+  diretta resta ma perde `agent_id` (le chat non hanno un flag «archiviata»).
+- **Profilo versionato** sempre nel contesto del turno, dopo le istruzioni
+  dell'app; memorie ed esempi cercati con FTS5 (scaduti e superati esclusi)
+  prima della richiesta. Proposta, applicazione, rifiuto, ripristino e diff.
+- **Mandati.** Nascono da un messaggio reale dell'utente (`request_ref`), hanno
+  ambito e scadenza (30 giorni se non indicata); i messaggi tra agenti non
+  concedono permessi. Un capo non può cambiare regole scritte dall'utente e le
+  modifiche al proprio addestramento tornano sempre all'utente. Un mandato di
+  progetto vale solo nelle chat di quel progetto.
+- **Messaggi e deleghe** con provenienza (`hop`, `chain`): al massimo 6 chiamate
+  per turno e 3 passaggi; il quarto diventa la domanda «Vuoi inoltrarlo tu?».
+  Un agente in pausa riceve i messaggi ma non avvia turni.
+- **Budget, diario e timer.** Il blocco per budget ha motivo `budget`; un turno
+  annullato viene conteggiato. I report giornalieri (`daily@HH:MM`) vanno al capo
+  o all'utente. Permessi per agente `ask` / `auto` / `full` nell'ambito
+  `agent:{id}`.
+- **Interfaccia e modello usano gli stessi servizi**: 32 comandi Tauri
+  (`agent_*`, `agents_*`, `team_chat_open`, `set_agent_permission_mode`) e 5
+  tool del modello (`manage_agents`, `train_agent`, `message_agent`,
+  `ask_agent`, `delegate`). L'attività degli agenti esce con l'evento
+  `super-agent-activity`; `agent-activity` resta dei subagenti.
+- **Notifiche.** Un messaggio dell'agente nella sua chat (`post_to_direct_chat`)
+  e la fine di un suo turno usano `companion::notify_agent` con nome, sigla e
+  colore. Il tipo viene dalla prima scheda: `report`, `question` (domanda,
+  mandato, pacchetto, proposta di profilo), `blocked` (dossier o turno fallito),
+  altrimenti `message`. La chat di addestramento mantiene la notifica di
+  AuraChat. I turni degli agenti passano da `run_chat` e quindi da `live-turn`,
+  che aggiorna le finestre di osservazione del telefono (vedi
+  [[Companion mobile - Flutter]]).
+
+Verifiche del 2 dicembre 2026 sul ramo di integrazione: suite Rust non ignorata
+262 passati, 0 falliti, 16 ignorati (servizi reali o input fisico). Non
+verificato: comportamento nell'app avviata, provider reali, notifiche su
+telefoni reali.
+
+Correzione della sincronizzazione (stesso giorno): un messaggio diviso in parti
+che una riscrittura abbandonata lascia incompleto o con parti di due versioni
+rinvia la lettura di quella chat (`history_inconsistent`) invece di bloccare
+tutto il pull; la riparazione del lucchetto conserva nella copia di conflitto
+ogni messaggio successivo ancora leggibile.
+
+### Domande, piano, addestramento e schede — 2 dicembre 2026
+
+Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
+
+- **Card di `ask_user`** (`questions.js`, `grill.css`): titolo, giro, passi
+  «Q1 · titolo», motivo ridotto a tre righe con «Mostra altro», selettore
+  «1 di 2» tra più richieste e tasti 1–9 quando il fuoco è nella card. La
+  risposta consigliata parte già selezionata ma non conta come risposta
+  finché l'utente non la conferma o la cambia. «Accetta tutte le consigliate»
+  riempie le bozze senza inviare; per le scelte multiple le consigliate sono
+  separate da ` | `. Il formato inviato al modello non cambia. Il motivo può
+  citare la sua fonte con `why_ref`: «Vai al messaggio» apre la chat citata e
+  scorre fino al messaggio, evidenziato per un attimo; «Apri tokens.css» apre
+  il file del progetto nel pannello. Il backend completa la chat mancante con
+  quella che chiede e scarta il riferimento se il messaggio non esiste più o la
+  chat è eliminata; nel contesto dell'agente ogni memoria indica chat e indice
+  del messaggio di origine, così il modello può citarli.
+- **Nodi di decisione** (`grill.rs`): nelle chat di addestramento ogni domanda
+  con la sua risposta diventa una riga di `grill_nodes` (stati `open`,
+  `decided`, `skipped`, `deferred`, `changed`). Comandi `grill_nodes` e
+  `grill_node_update`, evento `grill-changed`.
+- **Piano** (`plan.js`): elenco piatto nelle chat normali, raggruppato per
+  agente assegnatario nelle chat degli agenti e della squadra.
+- **Addestramento** (`training.js`): la chat di addestramento è la vista chat
+  comune con due card in più, proposta di profilo (diff, applica, rifiuta) ed
+  esercitazione, e i comandi «Interrogami» ed «Esercitazione» nel composer.
+- **Schede del pannello laterale** (`grill-panel.js`, dentro `browser.js`):
+  «Super agents», «Contesto di X» e «Decisioni di X». Le schede di un agente
+  appartengono all'agente e restano aperte quando si cambia chat; non vengono
+  duplicate, e Ctrl+Shift+T riapre l'ultima chiusa. Le chat normali non aprono
+  il pannello da sole. La barra di navigazione dei messaggi (`chat-rail.js`)
+  non è stata toccata.
+
+Scostamenti noti dal prototipo: la card delle domande sta sopra il composer e
+non dentro il messaggio dell'agente. Il riquadro «Notifiche sul telefono» del contesto
+usa `phone_watch` di `agent_get` (finestra, ora di apertura, chat seguite) e
+sparisce alla scadenza.
+
+Verifiche sul ramo di integrazione dopo l'unione: suite Rust 269 passati,
+0 falliti, 16 ignorati; test dell'interfaccia 53 eseguiti, falliti solo
+`mentions` e `skills`, che falliscono allo stesso modo sulla base.
+
+### Barra laterale, Tutti, impostazioni e revisione grafica — 2 dicembre 2026
+
+Interfaccia dei Super agents (piano, sezioni 3, 5 e 11), costruita sui comandi
+`agent_*` e sull'evento `super-agent-activity`.
+
+- **Barra laterale** (`agents.js`, `agents.css`): gli ultimi 3 agenti usati
+  sopra «Progetti», con ultimo messaggio, stato, ora e non letti; «Tutti» e «+»
+  nell'intestazione; il «+» di «Recenti» apre una nuova chat.
+- **Pagina Tutti**: ricerca per nome o ruolo, filtri Tutti / Attivi / Ti
+  aspettano / In pausa, vista elenco e organigramma, pulsante «Gestione
+  squadra» per la chat `team_management`.
+- **Impostazioni** (pannello a destra): sigla di al massimo 2 grafemi, campo
+  hex con selettore colore dell'app e colori più usati, nome, ruolo e profilo;
+  modello, capo, resoconti, budget e permessi stanno nel gruppo chiuso «Altre
+  impostazioni» (in creazione restano tutti visibili). Pausa, stop, ripresa ed
+  eliminazione con anteprima di chi passa a quale capo.
+- **Organigramma**: livelli, frecce di resoconto e deleghe aperte, pannello
+  «Posizione in squadra» con capo (i rami che creerebbero un giro sono
+  disattivati), cadenza dei resoconti, collaboratori e chi può scrivere a chi.
+- **Chat dell'agente**: la vista chat comune con pillole dei giorni, spunte,
+  riga di lavoro «passo N di M» con timer, coda delle attività e riga di stato
+  condivisa con la barra laterale e la scheda «Super agents» del pannello.
+  Nessun dock del riepilogo nelle chat degli agenti.
+
+Revisione grafica contro le 8 schermate del prototipo approvato, a parità di
+viewport (1440×1100), dati e ora: confronti affiancati, misure di stile, stati
+di caricamento, vuoto, errore, hover, focus, scorrimento e riduzione del
+movimento. Corrette le differenze trovate; restano dichiarati gli scostamenti
+della base (barra dei menu, intestazioni e azioni dei messaggi, composer,
+pannello) elencati in [[Problemi noti]]. Le notifiche (schermata 8) sono del
+sistema operativo: verificate sull'XML del toast e sulle immagini generate, non
+fotografate.
+
+### Registro delle sessioni esterne e agente PM — 2 dicembre 2026
+
+Registro in sola lettura delle sessioni di Codex, Claude Code e Copilot CLI
+trovate sul computer (`registry.rs`, `registry/`), nelle tabelle `ext_` di
+`aurachat.db`. Le righe derivano dai file degli strumenti, che vengono solo
+letti: il registro si può cancellare e ricostruire (`ext_registry_rebuild`).
+Le trascrizioni si leggono in modo incrementale, solo i byte aggiunti dall'ultima
+scansione; stato, errori e limiti d'uso vengono dal parsing, senza modello. Un
+watcher guarda le cartelle e scansiona al massimo ogni 5 s dopo una modifica,
+più una volta al minuto. Le quote di Copilot sono sempre «sconosciute»
+(`verified:false`), mai stimate. `AURACHAT_EXT_REGISTRY=0` spegne tutto.
+
+Comandi: `ext_sessions` (ricerca per testo, strumento, progetto e stato),
+`ext_session_dossier`, `ext_quotas`, `ext_registry_rebuild`, `pm_continue`.
+Il dossier di ripresa raccoglie richieste, decisioni, lavoro fatto, errori e
+file toccati. `pm_continue` lo porta avanti in tre modi: nuova chat AuraChat
+nel progetto della sessione, file di passaggio per Claude Code (il comando viene
+restituito, non eseguito) oppure attesa fino al ripristino del limite.
+
+Agente PM (`pm.rs`), collegato ai Super agents all'unione:
+
+- un agente diventa PM seguendo `ext:registry` con il tool `follow_chat`,
+  ammesso solo quando la richiesta in corso è dell'utente (non di un altro
+  agente); segue e smette di seguire con una voce nel diario;
+- solo gli agenti che seguono il registro, con il registro acceso, ricevono i
+  tool `find_sessions`, `session_dossier`, `set_timer`, `search_chats` e
+  `chat_dossier`;
+- `search_chats` cerca in tutte le chat AuraChat dell'account (FTS5 di
+  `aurachat.db`) e restituisce per ogni risultato il riferimento al messaggio
+  (`conversation_id`, `message_index`), più le sessioni esterne; per queste la
+  ricerca copre titolo, cartella e il testo recente della conversazione
+  (richieste e risposte, gli ultimi 256 KB per sessione, tabella `ext_text`),
+  con il passaggio trovato tra parentesi quadre. Le sessioni note solo dal
+  database dello strumento e la parte centrale non letta delle trascrizioni
+  oltre 8 MB restano cercabili solo per titolo, cartella e richieste;
+- `chat_dossier` fa il percorso inverso: riassume ciò che è stato fatto in una
+  chat AuraChat (dopo il dossier di partenza, se la chat era stata importata) in
+  un file di passaggio per Codex o Claude Code. Lo strumento predefinito è
+  quello da cui la chat proviene; il comando viene restituito, non eseguito,
+  insieme allo stato verificato del suo limite d'uso;
+- quando una sessione si blocca per un limite d'uso, la scansione scrive un
+  avviso con la card del dossier nella chat diretta di ogni PM e lo notifica
+  con nome e avatar dell'agente;
+- quando un limite settimanale verificato (quello che Codex scrive a ogni
+  turno) arriva al 90%, ogni PM riceve un solo avviso per finestra, con la
+  data di ripristino; le quote sconosciute o scadute non avvisano mai;
+- all'inizio di ogni turno in una chat di progetto, se Codex, Claude Code o
+  Copilot hanno una sessione in corso sullo stesso progetto o in una sua
+  cartella, il contesto del modello lo segnala e gli chiede di avvisarti prima
+  di scrivere file, cambiare il repository o usare git;
+- i timer di ripresa e attesa stanno in `agent_timers` e li esegue lo
+  scheduler degli agenti: se l'agente è in pausa o fermo il timer aspetta, se è
+  eliminato il timer viene scartato;
+- nel dettaglio dell'agente la riga `ext:registry` diventa l'elenco delle
+  sessioni esterne recenti (bloccate, interrotte o in corso negli ultimi 7
+  giorni, massimo 5), con strumento e stato.
+
+Quando una scansione cambia delle sessioni (`ext-sessions-changed`), le card
+del dossier che le mostrano rileggono lo stato, mentre il contesto dell'agente
+nel pannello e l'elenco degli agenti si aggiornano senza perdere quanto
+mostrato. Verifiche: suite Rust 296 passati, 0 falliti,
+16 ignorati.
+
+### Menzioni @ dei Super agents e consenso per 10 minuti — 2 dicembre 2026
+
+Piano, sezione 12. In ogni chat `@` propone, prima di file e cartelle, la
+sezione «Super agents» (gli agenti in pausa sono segnati). Le menzioni restano
+nel messaggio, nel campo `mentions` (`[{kind: "agent", agent_id}]`, al massimo
+6, ripetizioni unite; una voce di tipo sconosciuto, scritta da una versione più
+nuova, viene scartata senza perdere il messaggio) e nel testo diventano
+pillole.
+
+- Un messaggio con menzioni non va al modello della chat: ogni agente
+  menzionato risponde una volta, nell'ordine, con il proprio profilo, modello e
+  budget (`super_agents/mentions.rs`). Riceve gli ultimi 12 messaggi della chat
+  (al massimo 6000 caratteri) e le risposte degli agenti precedenti come dati,
+  non come istruzioni. In quella risposta non ha tool e non avvia lavoro.
+- Ogni risposta è una card `agent_reply` (stato `running`, `answered`,
+  `handed_off`, `paused`, `deleted`, `blocked` o `failed`) salvata
+  nell'attività del messaggio dell'assistente, con il collegamento alla chat
+  diretta dell'agente. I token vanno nei consumi della chat, non nel suo
+  contesto.
+- Se serve lavoro vero l'agente chiude con `[continua nella mia chat]`: la
+  richiesta prosegue nella sua chat diretta come richiesta dell'utente, con i
+  permessi dell'agente. Un agente in pausa riceve solo il messaggio, uno oltre
+  il budget risulta bloccato. Essere menzionati non concede permessi.
+- In coda un messaggio con menzioni non diventa mai guida di un turno in corso:
+  «Invia ora» lo porta in testa alla coda.
+
+Consenso a tempo. Per i riferimenti esterni in sola lettura e per l'uso del
+computer la card dei permessi offre Rifiuta, Solo questa volta, Consenti per
+questa chat e Consenti per 10 minuti (`scope` `once`, `chat_session`,
+`ten_minutes`). «Per questa chat» vale finché l'app resta aperta con lo stesso
+account; «10 minuti» scade da solo e non accorcia mai un consenso più lungo
+già dato. Le altre azioni accettano solo `once`.
+
+Il companion inoltra `mentions` con l'invio dal telefono e ha l'azione in sola
+lettura `project_paths` (`{project_id?, query}`), che restituisce i percorsi
+per `@` dentro le cartelle autorizzate del progetto.

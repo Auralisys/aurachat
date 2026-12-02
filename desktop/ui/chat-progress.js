@@ -247,7 +247,7 @@ function renderTurnBody(body, message, live = false) {
     history.dataset.historyKey = key;nodes.push(history);group = [];
   };
   for (const [index, item] of (message.activity || []).entries()) {
-    if (!['tool','reasoning','approval','agent'].includes(item.kind)) continue;
+    if (!['tool','reasoning','approval','agent','card'].includes(item.kind)) continue;
     // The card already exposes the task and result; failed launches without a child stay in history.
     if (item.kind === 'tool' && item.action === 'create_subagent' && agentTools.has(item.id)) continue;
     const position = Math.max(offset,Math.min(message.content.length,item.offset || 0));
@@ -257,6 +257,13 @@ function renderTurnBody(body, message, live = false) {
       flush();
       const key = `agent-${item.id}`;
       const card = renderAgentCard(item, existing.get(key));card.dataset.partKey = key;
+      nodes.push(card);continue;
+    }
+    if (item.kind === 'card') {
+      if (typeof item.id !== 'string' || typeof agentCards === 'undefined') continue;
+      flush();
+      const key = `card-${item.id}`;
+      const card = agentCards.render(item, existing.get(key));card.dataset.partKey = key;
       nodes.push(card);continue;
     }
     if (createdChatId(item)) {
@@ -577,8 +584,8 @@ async function setupChatProgress() {
       item.text += payload.text;
     } else if (payload.kind === '__activity') {
       try {
-        const item = JSON.parse(payload.text);if (item.kind !== 'tool' || typeof item.id !== 'string') return;
-        const previous = stream.activity.find(entry => entry.kind === 'tool' && entry.id === item.id);
+        const item = JSON.parse(payload.text);if (!['tool','card'].includes(item.kind) || typeof item.id !== 'string') return;
+        const previous = stream.activity.find(entry => entry.kind === item.kind && entry.id === item.id);
         if (previous) Object.assign(previous, item);else stream.activity.push({...item, offset:stream.content.length});
         if (item.action === 'update_plan' && state.activeConversationId === payload.conversation_id) scheduleActivityRender();
       } catch (_) {return;}

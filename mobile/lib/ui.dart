@@ -1,6 +1,10 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
+import 'agent_avatar.dart';
 import 'aura_icons.dart';
+import 'history_v3.dart' show agentChat;
 
 // Shared with the flat shell in desktop/ui/styles.css.
 const ink = Color(0xff1b191f),
@@ -11,7 +15,12 @@ const ink = Color(0xff1b191f),
     violet = Color(0xff8b3fe0),
     orchid = Color(0xffbb93fb),
     textColor = Color(0xfff5f0ff),
-    muted = Color(0xffb4aebd);
+    muted = Color(0xffb4aebd),
+    // Prototype --hi and --t3: disabled send disc and its glyph.
+    raised = Color(
+      0xff3a3542,
+    ),
+    faint = Color(0xff9d97a6);
 
 ThemeData auraTheme() => ThemeData(
   useMaterial3: true,
@@ -150,6 +159,94 @@ ThemeData auraTheme() => ThemeData(
   ),
 );
 
+/// Floating control material; keep message content opaque.
+class GlassSurface extends StatelessWidget {
+  const GlassSurface({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
+    this.emphasized = false,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final opaque =
+        MediaQuery.highContrastOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    final tint = emphasized ? bubble : ink;
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        color: opaque ? tint : null,
+        gradient: opaque
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    Colors.white.withValues(alpha: .12),
+                    tint.withValues(alpha: .82),
+                  ),
+                  Color.alphaBlend(
+                    Colors.white.withValues(alpha: .025),
+                    tint.withValues(alpha: .82),
+                  ),
+                ],
+              ),
+        border: Border.all(
+          color: (emphasized ? orchid : textColor).withValues(
+            alpha: opaque
+                ? .7
+                : emphasized
+                ? .24
+                : .1,
+          ),
+        ),
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: opaque
+          ? surface
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: surface,
+            ),
+    );
+  }
+}
+
+ButtonStyle glassButtonStyle() =>
+    TextButton.styleFrom(
+      foregroundColor: textColor,
+      disabledForegroundColor: muted.withValues(alpha: .6),
+      backgroundColor: Colors.transparent,
+      minimumSize: const Size(48, 48),
+      shape: const StadiumBorder(),
+    ).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return textColor.withValues(alpha: .08);
+        }
+        if (states.contains(WidgetState.focused) ||
+            states.contains(WidgetState.hovered)) {
+          return textColor.withValues(alpha: .05);
+        }
+        return Colors.transparent;
+      }),
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? const BorderSide(color: orchid, width: 2)
+            : BorderSide.none,
+      ),
+    );
+
 class RoundButton extends StatelessWidget {
   const RoundButton({
     super.key,
@@ -157,30 +254,96 @@ class RoundButton extends StatelessWidget {
     required this.label,
     this.glyph,
     this.onPressed,
+    this.compact = false,
   });
   final IconData icon;
   final Widget? glyph;
   final String label;
   final VoidCallback? onPressed;
+  final bool compact;
   @override
   Widget build(BuildContext context) => Center(
     widthFactor: 1,
     heightFactor: 1,
     child: SizedBox.square(
       dimension: 48,
-      child: IconButton(
-        tooltip: label,
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          backgroundColor: panel,
-          foregroundColor: textColor,
-          disabledForegroundColor: muted.withValues(alpha: .5),
-          minimumSize: const Size(48, 48),
-          shape: const CircleBorder(),
-        ),
-        icon: glyph ?? Icon(icon, size: 22),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            left: compact ? 4 : 0,
+            top: compact ? 4 : 0,
+            right: compact ? 4 : 0,
+            bottom: compact ? 4 : 0,
+            child: const GlassSurface(child: SizedBox.expand()),
+          ),
+          IconButton(
+            tooltip: label,
+            onPressed: onPressed,
+            style: glassButtonStyle().copyWith(
+              fixedSize: const WidgetStatePropertyAll(Size.square(48)),
+              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: const WidgetStatePropertyAll(CircleBorder()),
+            ),
+            icon: glyph ?? Icon(icon, size: compact ? 20 : 22),
+          ),
+        ],
       ),
     ),
+  );
+}
+
+/// Composer control: plain by default; [_ComposerButton.disc] is the white
+/// 40 px disc (48 px target) of send, stop and dictation confirm.
+class _ComposerButton extends StatelessWidget {
+  const _ComposerButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.glyph,
+    this.size = 20,
+  }) : foregroundColor = textColor,
+       backgroundColor = Colors.transparent;
+
+  const _ComposerButton.disc({
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.size = 20,
+  }) : glyph = null,
+       foregroundColor = ink,
+       backgroundColor = textColor;
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Widget? glyph;
+  final double size;
+  final Color foregroundColor, backgroundColor;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: label,
+    onPressed: onPressed,
+    style: IconButton.styleFrom(
+      foregroundColor: foregroundColor,
+      backgroundColor: backgroundColor,
+      disabledForegroundColor: backgroundColor == Colors.transparent
+          ? muted.withValues(alpha: .6)
+          : faint,
+      disabledBackgroundColor: backgroundColor == Colors.transparent
+          ? Colors.transparent
+          : raised,
+      minimumSize: const Size.square(40),
+      fixedSize: const Size.square(40),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+      shape: const CircleBorder(),
+    ),
+    icon: glyph ?? Icon(icon, size: size),
   );
 }
 
@@ -206,6 +369,8 @@ class ComposerDropdown extends StatefulWidget {
     required this.onSelected,
     this.selected,
     this.enabled = true,
+    this.chip,
+    this.onDisabledTap,
   });
   final IconData icon;
   final String label;
@@ -213,6 +378,13 @@ class ComposerDropdown extends StatefulWidget {
   final ValueChanged<String> onSelected;
   final String? selected;
   final bool enabled;
+
+  /// Text of the chip variant (the composer's top chips); null keeps the
+  /// icon button.
+  final String? chip;
+
+  /// Chip only: tap while disabled, e.g. to explain why it is locked.
+  final VoidCallback? onDisabledTap;
   @override
   State<ComposerDropdown> createState() => _ComposerDropdownState();
 }
@@ -326,24 +498,186 @@ class _ComposerDropdownState extends State<ComposerDropdown> {
             ),
           ),
       ],
-      builder: (context, controller, child) => IconButton(
-        key: anchorKey,
-        tooltip: widget.label,
-        onPressed: widget.enabled && widget.choices.isNotEmpty
-            ? () => toggleMenu(width)
-            : null,
-        color: muted,
-        disabledColor: muted.withValues(alpha: .4),
-        style: IconButton.styleFrom(
-          minimumSize: const Size(40, 40),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: const CircleBorder(),
-        ),
-        icon: Icon(widget.icon, size: 20),
-      ),
+      builder: (context, controller, child) => widget.chip != null
+          ? ComposerChip(
+              key: anchorKey,
+              icon: widget.icon,
+              label: widget.chip!,
+              semanticsLabel: widget.label,
+              enabled: widget.enabled && widget.choices.isNotEmpty,
+              onTap: widget.enabled && widget.choices.isNotEmpty
+                  ? () => toggleMenu(width)
+                  : widget.onDisabledTap,
+            )
+          : _ComposerButton(
+              key: anchorKey,
+              label: widget.label,
+              onPressed: widget.enabled && widget.choices.isNotEmpty
+                  ? () => toggleMenu(width)
+                  : null,
+              icon: widget.icon,
+            ),
     );
   }
+}
+
+/// A pill of the composer's top row (`.cmp-top .chip`): 40 px tall inside a
+/// 48 px target.
+class ComposerChip extends StatelessWidget {
+  const ComposerChip({
+    super.key,
+    required this.label,
+    this.icon,
+    this.leading,
+    this.semanticsLabel,
+    this.enabled = true,
+    this.onTap,
+  });
+  final String label;
+  final IconData? icon;
+  final Widget? leading;
+  final String? semanticsLabel;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: enabled,
+    label: semanticsLabel ?? label,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: InkWell(
+      onTap: onTap,
+      customBorder: const StadiumBorder(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Opacity(
+            opacity: enabled ? 1 : .6,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (leading != null)
+                  leading!
+                else if (icon != null)
+                  Icon(icon, size: 18, color: muted),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: textColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Project (new chats only), permissions and model above the composer, so a
+/// new chat starts from the chosen ones. Permissions lock during a turn.
+class ComposerTopChips extends StatelessWidget {
+  const ComposerTopChips({
+    super.key,
+    required this.isNew,
+    required this.projectLabel,
+    required this.deviceOnline,
+    required this.onProject,
+    required this.permissionMode,
+    required this.permissionLabel,
+    required this.permissions,
+    required this.onPermissionSelected,
+    required this.locked,
+    required this.onLocked,
+    required this.modelName,
+    required this.models,
+    required this.selectedModel,
+    required this.onModelSelected,
+    required this.modelEnabled,
+  });
+  final bool isNew, deviceOnline, locked, modelEnabled;
+  final String projectLabel, permissionLabel, modelName;
+  final String? permissionMode, selectedModel;
+  final List<ComposerChoice> permissions, models;
+  final VoidCallback onProject, onLocked;
+  final ValueChanged<String> onPermissionSelected, onModelSelected;
+
+  static String permissionShort(String? mode) => switch (mode) {
+    'ask' => 'Richiedi',
+    'auto' => 'Per me',
+    'full' => 'Completo',
+    _ => 'Permessi',
+  };
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Wrap(
+      key: const ValueKey('composer-top'),
+      spacing: 8,
+      children: [
+        if (isNew)
+          ComposerChip(
+            key: const ValueKey('composer-project'),
+            label: projectLabel,
+            semanticsLabel:
+                'Progetto $projectLabel${deviceOnline ? '' : ', PC non raggiungibile'}',
+            leading: Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: deviceOnline ? const Color(0xff38c49b) : muted,
+              ),
+            ),
+            onTap: onProject,
+          ),
+        ComposerDropdown(
+          key: const ValueKey('composer-permissions'),
+          icon: locked
+              ? Icons.lock_outline_rounded
+              : permissionMode == 'full'
+              ? Icons.warning_amber_rounded
+              : Icons.shield_outlined,
+          label: locked
+              ? 'Permessi: $permissionLabel, non modificabili mentre l’agente lavora'
+              : 'Permessi: $permissionLabel',
+          chip: permissionShort(permissionMode),
+          choices: permissions,
+          selected: permissionMode,
+          enabled: !locked,
+          onDisabledTap: locked ? onLocked : null,
+          onSelected: onPermissionSelected,
+        ),
+        ComposerDropdown(
+          key: const ValueKey('composer-model'),
+          icon: Icons.auto_awesome_rounded,
+          label: 'Modello: $modelName',
+          chip: modelName,
+          choices: models,
+          selected: selectedModel,
+          enabled: modelEnabled,
+          onSelected: onModelSelected,
+        ),
+      ],
+    ),
+  );
 }
 
 class AuraComposer extends StatelessWidget {
@@ -371,11 +705,16 @@ class AuraComposer extends StatelessWidget {
     this.micActive = false,
     this.micBusy = false,
     this.onMic,
+    this.onMicCancel,
     this.allowQueue = false,
+    this.showControls = true,
   });
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool online, busy, allowQueue, showMic, micActive, micBusy;
+
+  /// False when [ComposerTopChips] shows permissions and model instead.
+  final bool showControls;
 
   /// Draft attachments, shown above the text; [preparing] while images are
   /// still being resized, which holds sending back.
@@ -385,31 +724,22 @@ class AuraComposer extends StatelessWidget {
   final List<ComposerChoice> models, permissions;
   final String? selectedModel, selectedPermission;
   final VoidCallback onSend, onStop, onAttach;
-  final VoidCallback? onMic;
+
+  /// While [micActive], ✓ calls [onMic] (transcript into the draft, no send)
+  /// and X calls [onMicCancel] (recording discarded).
+  final VoidCallback? onMic, onMicCancel;
   final ValueChanged<String>? onModelSelected, onPermissionSelected;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, focusNode]),
     builder: (context, _) {
-      // While dictating, send means "stop recording and send the transcript".
       final ready =
           online &&
-          (micActive ||
-              !preparing &&
-                  (controller.text.trim().isNotEmpty || hasAttachments));
-      // Keep every control on the same 40 px footprint: the filled send button
-      // used to dwarf the icon-only tools.
-      final toolStyle = IconButton.styleFrom(
-        minimumSize: const Size(40, 40),
-        padding: EdgeInsets.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: const CircleBorder(),
-      );
-      final send = IconButton.filled(
-        tooltip: micBusy
+          !preparing &&
+          (controller.text.trim().isNotEmpty || hasAttachments);
+      final send = _ComposerButton.disc(
+        label: micBusy
             ? 'Trascrizione in corso'
-            : micActive
-            ? 'Invia dettatura'
             : preparing
             ? 'Preparazione immagini…'
             : busy
@@ -422,137 +752,248 @@ class AuraComposer extends StatelessWidget {
             : ready
             ? onSend
             : null,
-        style: toolStyle.copyWith(
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.disabled)
-                ? textColor.withValues(alpha: .09)
-                : violet,
-          ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) =>
-                states.contains(WidgetState.disabled) ? muted : Colors.white,
-          ),
-          fixedSize: const WidgetStatePropertyAll(Size(40, 40)),
-        ),
-        icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+        icon: Icons.arrow_upward_rounded,
       );
-      final stop = IconButton.filled(
-        tooltip: 'Interrompi risposta',
+      final stop = _ComposerButton.disc(
+        label: 'Interrompi risposta',
         onPressed: onStop,
-        style: toolStyle.copyWith(
-          backgroundColor: WidgetStatePropertyAll(muted.withValues(alpha: .18)),
-          foregroundColor: const WidgetStatePropertyAll(textColor),
-          fixedSize: const WidgetStatePropertyAll(Size(40, 40)),
-        ),
-        icon: const Icon(Icons.stop_rounded, size: 18),
+        icon: Icons.stop_rounded,
       );
-      return AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: input,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: focusNode.hasFocus
-                ? orchid.withValues(alpha: .32)
-                : Colors.transparent,
+      return GlassSurface(
+        borderRadius: BorderRadius.circular(28),
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: focusNode.hasFocus
+                  ? orchid.withValues(alpha: .32)
+                  : Colors.transparent,
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ?attachments,
-            TextField(
-              key: const ValueKey('chat-composer'),
-              controller: controller,
-              focusNode: focusNode,
-              minLines: 1,
-              maxLines: 4,
-              maxLength: 25000,
-              textCapitalization: TextCapitalization.sentences,
-              keyboardType: TextInputType.multiline,
-              cursorColor: orchid,
-              style: const TextStyle(fontSize: 16, height: 1.4),
-              decoration: const InputDecoration(
-                hintText: 'Chiedi ad AuraChat',
-                counterText: '',
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
-              ),
-              onTapOutside: (_) => focusNode.unfocus(),
-            ),
-            Row(
-              key: const ValueKey('composer-toolbar'),
-              children: [
-                // Left, as on desktop: attachments and project permissions.
-                IconButton(
-                  tooltip: 'Allega',
-                  onPressed: onAttach,
-                  color: muted,
-                  style: toolStyle,
-                  icon: const Icon(Icons.add_rounded, size: 20),
-                ),
-                ComposerDropdown(
-                  key: const ValueKey('composer-permissions'),
-                  icon: Icons.shield_outlined,
-                  label: permissionLabel,
-                  choices: permissions,
-                  selected: selectedPermission,
-                  enabled: !busy,
-                  onSelected: (value) => onPermissionSelected?.call(value),
-                ),
-                const Spacer(),
-                // Right, as on desktop: model, dictation, stop, send.
-                ComposerDropdown(
-                  key: const ValueKey('composer-model'),
-                  icon: Icons.auto_awesome_rounded,
-                  label: 'Modello: $modelName',
-                  choices: models,
-                  selected: selectedModel,
-                  enabled: online && !busy,
-                  onSelected: (value) => onModelSelected?.call(value),
-                ),
-                if (showMic)
-                  if (micBusy)
-                    const SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: Center(
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ?attachments,
+              // Dictation replaces the text row and the toolbar, as in the
+              // prototype; the draft text is kept and the transcript added.
+              if (micActive)
+                ConstrainedBox(
+                  key: const ValueKey('composer-dictation'),
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    child: Row(
+                      children: [
+                        const Expanded(child: DictationWave()),
+                        const SizedBox(width: 12),
+                        _ComposerButton(
+                          label: 'Annulla la dettatura',
+                          onPressed: onMicCancel,
+                          icon: Icons.close_rounded,
+                          size: 22,
                         ),
-                      ),
-                    )
-                  else
-                    IconButton(
-                      tooltip: micActive ? 'Ferma dettatura' : 'Dettatura',
-                      onPressed: onMic,
-                      color: micActive ? orchid : muted,
-                      disabledColor: muted.withValues(alpha: .4),
-                      style: toolStyle,
-                      icon: Icon(
-                        micActive ? Icons.stop_rounded : Icons.mic_none_rounded,
-                        size: micActive ? 18 : 20,
-                      ),
+                        const SizedBox(width: 12),
+                        _ComposerButton.disc(
+                          label: 'Usa il testo detto',
+                          onPressed: onMic,
+                          icon: Icons.check_rounded,
+                          size: 22,
+                        ),
+                      ],
                     ),
-                // Stop is shown for the whole turn; send joins it only when
-                // there is a draft to queue, matching the desktop composer.
-                if (busy) ...[stop, if (allowQueue && ready) send] else send,
+                  ),
+                )
+              else ...[
+                TextField(
+                  key: const ValueKey('chat-composer'),
+                  controller: controller,
+                  focusNode: focusNode,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 25000,
+                  textCapitalization: TextCapitalization.sentences,
+                  keyboardType: TextInputType.multiline,
+                  cursorColor: orchid,
+                  style: const TextStyle(fontSize: 16, height: 1.4),
+                  decoration: const InputDecoration(
+                    hintText: 'Chiedi ad AuraChat',
+                    counterText: '',
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
+                  ),
+                  onTapOutside: (_) => focusNode.unfocus(),
+                ),
+                // Wrap the two groups only when stop + queued send cannot fit.
+                Wrap(
+                  key: const ValueKey('composer-toolbar'),
+                  alignment: WrapAlignment.spaceBetween,
+                  runAlignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ComposerButton(
+                          label: 'Allega',
+                          onPressed: onAttach,
+                          icon: Icons.add_rounded,
+                        ),
+                        if (showControls)
+                          ComposerDropdown(
+                            key: const ValueKey('composer-permissions'),
+                            icon: Icons.shield_outlined,
+                            label: permissionLabel,
+                            choices: permissions,
+                            selected: selectedPermission,
+                            enabled: !busy,
+                            onSelected: (value) =>
+                                onPermissionSelected?.call(value),
+                          ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showControls)
+                          ComposerDropdown(
+                            key: const ValueKey('composer-model'),
+                            icon: Icons.auto_awesome_rounded,
+                            label: 'Modello: $modelName',
+                            choices: models,
+                            selected: selectedModel,
+                            enabled: online && !busy,
+                            onSelected: (value) => onModelSelected?.call(value),
+                          ),
+                        if (showMic)
+                          _ComposerButton(
+                            label: micBusy
+                                ? 'Trascrizione in corso'
+                                : 'Dettatura',
+                            onPressed: micBusy ? null : onMic,
+                            icon: Icons.mic_none_rounded,
+                            glyph: micBusy
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        // Stop stays available while a draft is ready to queue.
+                        if (busy) ...[
+                          stop,
+                          if (allowQueue && ready) send,
+                        ] else
+                          send,
+                      ],
+                    ),
+                  ],
+                ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
       );
     },
   );
+}
+
+/// Orchid level bars of the dictation row: 36 bars rising to 26 px in turn,
+/// still when the system asks for reduced motion.
+class DictationWave extends StatefulWidget {
+  const DictationWave({super.key});
+
+  @override
+  State<DictationWave> createState() => _DictationWaveState();
+}
+
+class _DictationWaveState extends State<DictationWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _beat = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = MediaQuery.disableAnimationsOf(context);
+    if (_still) {
+      _beat.stop();
+    } else if (!_beat.isAnimating) {
+      _beat.repeat();
+    }
+  }
+
+  bool _still = false;
+
+  @override
+  void dispose() {
+    _beat.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    liveRegion: true,
+    label: 'Sto ascoltando',
+    child: SizedBox(
+      height: 32,
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _WavePainter(_still ? null : _beat),
+      ),
+    ),
+  );
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.beat) : super(repaint: beat);
+  final Animation<double>? beat;
+  static const bars = 36;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = ((size.width - (bars - 1) * 2) / bars).clamp(1.0, 4.0);
+    final step = (size.width - width) / (bars - 1);
+    final paint = Paint()..color = orchid;
+    for (var k = 0; k < bars; k++) {
+      final rest = 6.0 + (k * 7) % 20;
+      var height = rest;
+      if (beat case final beat?) {
+        // Same stagger as the prototype: bar k starts (k*70)%900 ms later.
+        final phase = (beat.value + 1 - ((k * 70) % 900) / 1000) % 1;
+        final rise = phase < .5 ? phase * 2 : 2 - phase * 2;
+        height += (26 - rest) * Curves.easeInOut.transform(rise);
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(k * step + width / 2, size.height / 2),
+            width: width,
+            height: height,
+          ),
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.beat != beat;
 }
 
 /// Two compact lines for the navigation bar: chat title above, project and PC
@@ -653,12 +1094,16 @@ class ChatLibrary extends StatefulWidget {
     required this.chats,
     required this.onSelect,
     required this.onNew,
+    this.agents = const {},
     this.selectedId,
     this.query = '',
     this.working = const {},
   });
   final Map<String, dynamic> projects;
   final List<Map<String, dynamic>> chats;
+
+  /// Live Super agents by id (`ChatIndex.agents`).
+  final Map<String, Map<String, dynamic>> agents;
   final ValueChanged<Map<String, dynamic>> onSelect;
   final ValueChanged<String?> onNew;
   final String? selectedId;
@@ -670,10 +1115,151 @@ class ChatLibrary extends StatefulWidget {
 
 class _ChatLibraryState extends State<ChatLibrary> {
   final expanded = <String>{};
+
+  /// Agents by `position`, each with its direct chat (null until the PC
+  /// publishes it) and its other chats; then the team chat, if any.
+  List<Widget> agentSection(String query) {
+    bool matches(Map<String, dynamic> chat) =>
+        (chat['title'] ?? '').toString().toLowerCase().contains(query);
+    final agents = widget.agents.values.toList()
+      ..sort((a, b) {
+        final order = ((a['position'] as num?) ?? 0).compareTo(
+          (b['position'] as num?) ?? 0,
+        );
+        return order != 0
+            ? order
+            : (a['name'] ?? '').toString().compareTo(
+                (b['name'] ?? '').toString(),
+              );
+      });
+    final rows = <Widget>[];
+    for (final agent in agents) {
+      final id = agent['id'] as String;
+      final name = (agent['name'] as String?)?.trim();
+      final direct = widget.chats
+          .where((c) => c['id'] == '$id-direct')
+          .firstOrNull;
+      final others = widget.chats
+          .where((c) => c['agent_id'] == id && c['id'] != '$id-direct')
+          .toList();
+      final nameMatches = (name ?? '').toLowerCase().contains(query);
+      final shownOthers = query.isEmpty || nameMatches
+          ? others
+          : others.where(matches).toList();
+      if (query.isNotEmpty && !nameMatches && shownOthers.isEmpty) continue;
+      final role = (agent['role'] as String?)?.trim() ?? '';
+      rows
+        ..add(
+          ListTile(
+            key: ValueKey('agent-$id'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            minLeadingWidth: 28,
+            horizontalTitleGap: 12,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            selected: direct != null && widget.selectedId == direct['id'],
+            selectedTileColor: panel,
+            selectedColor: textColor,
+            enabled: direct != null,
+            leading: AgentAvatar(
+              AgentLook.of(agent, fallbackName: 'Agente'),
+              paused: agent['state'] == 'paused',
+            ),
+            title: Text(
+              name == null || name.isEmpty ? 'Agente' : name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, height: 1.3),
+            ),
+            subtitle: direct == null || role.isNotEmpty
+                ? Text(
+                    direct == null ? 'Chat non ancora disponibile' : role,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 13),
+                  )
+                : null,
+            trailing: direct != null && widget.working.contains(direct['id'])
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                  )
+                : null,
+            onTap: direct == null ? null : () => widget.onSelect(direct),
+          ),
+        )
+        ..addAll(shownOthers.map((c) => chatRow(c, indent: 40)));
+    }
+    final team = widget.chats
+        .where(
+          (c) =>
+              c['type'] == 'team_management' &&
+              (query.isEmpty || matches(c) || 'team'.contains(query)),
+        )
+        .firstOrNull;
+    if (team != null) {
+      rows.add(
+        ListTile(
+          key: const ValueKey('agent-team'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          minLeadingWidth: 28,
+          horizontalTitleGap: 12,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          selected: widget.selectedId == team['id'],
+          selectedTileColor: panel,
+          selectedColor: textColor,
+          leading: const SizedBox(
+            width: 28,
+            child: Icon(Icons.groups_2_outlined, size: 22, color: muted),
+          ),
+          title: Text(
+            (team['title'] as String?)?.trim().isNotEmpty == true
+                ? team['title'] as String
+                : 'Team',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 16, height: 1.3),
+          ),
+          trailing: widget.working.contains(team['id'])
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 1.6),
+                )
+              : null,
+          onTap: () => widget.onSelect(team),
+        ),
+      );
+    }
+    if (rows.isEmpty) return const [];
+    return [
+      const Padding(
+        padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
+        child: Text(
+          'Super agents',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.3,
+            fontWeight: FontWeight.w600,
+            color: muted,
+          ),
+        ),
+      ),
+      ...rows,
+      const SizedBox(height: 16),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = widget.query.trim().toLowerCase();
-    final matches = widget.chats
+    // Agent and team chats live in the agents section only (contracts §4.6).
+    final chats = widget.chats.where((c) => !agentChat(c)).toList();
+    final matches = chats
         .where(
           (c) => (c['title'] ?? '').toString().toLowerCase().contains(query),
         )
@@ -695,6 +1281,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
+        ...agentSection(query),
         if (projects.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
@@ -710,7 +1297,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
           ),
           ...projects.map((p) {
             final open = expanded.contains(p.key) || query.isNotEmpty;
-            final children = widget.chats
+            final children = chats
                 .where(
                   (c) =>
                       c['project_id'] == p.key &&
@@ -754,11 +1341,12 @@ class _ChatLibraryState extends State<ChatLibrary> {
                       ),
                     ),
                     if (open)
-                      IconButton(
-                        tooltip: 'Nuova chat in ${p.value['name']}',
+                      RoundButton(
+                        compact: true,
+                        label: 'Nuova chat in ${p.value['name']}',
                         onPressed: () => widget.onNew(p.key),
-                        icon: const AuraGlyph('new_chat', size: 22),
-                        color: muted,
+                        icon: Icons.edit_outlined,
+                        glyph: const AuraGlyph('new_chat', size: 22),
                       ),
                   ],
                 ),
@@ -804,11 +1392,12 @@ class _ChatLibraryState extends State<ChatLibrary> {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Nuova chat',
+            RoundButton(
+              compact: true,
+              label: 'Nuova chat',
               onPressed: () => widget.onNew(null),
-              icon: const AuraGlyph('new_chat', size: 22),
-              color: muted,
+              icon: Icons.edit_outlined,
+              glyph: const AuraGlyph('new_chat', size: 22),
             ),
           ],
         ),

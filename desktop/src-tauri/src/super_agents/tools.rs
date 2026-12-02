@@ -1,0 +1,399 @@
+//! Model tools of Super agents (contracts §4.3): `manage_agents`, `train_agent`, `message_agent`,
+//! `ask_agent`, `delegate` and `follow_chat`, plus the PM tools of `pm` for the agents that follow the
+//! external sessions registry. They call the same services as the UI commands. A model never decides
+//! by itself: without a covering mandate its writes become proposals (cards) the user applies.
+//! Not to be confused with subagents (`create_subagent`, `agent-activity`), which live in `llm.rs`.
+use super::agents::direct_id;
+use super::mandates::{self, Target};
+use super::messages::{self, Sent};
+use super::org::Org;
+use super::runtime::{self, Seat};
+use super::{now, packages, profile, running_state, Actor, Ctx, Grant};
+use crate::agent_runs::Runtime;
+use crate::llm::ChatMessage;
+use crate::localdb::{sql, LocalDb};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use tauri::Manager;
+
+pub const NAMES: [&str; 6] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate", "follow_chat"];
+
+pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
+
+/// The message each running turn answers, cited as `request_ref` by the writes of its tools.
+static REQUESTS: Mutex<BTreeMap<(String, String), Value>> = Mutex::new(BTreeMap::new());
+
+/// `{conversation_id, message_index}` of the last user-role message of the turn (with `from_agent`
+/// when an agent wrote it). The index is the one the message gets when the turn is saved.
+pub(crate) fn request_ref(conversation: &str, messages: &[ChatMessage]) -> Value {
+    match messages.iter().rposition(|m| m.role == "user") {
+        Some(index) => {
+            let mut r = json!({"conversation_id": conversation, "message_index": index});
+            if let Some(author) = &messages[index].author { r["from_agent"] = json!(author.agent_id); }
+            r
+        }
+        None => Value::Null,
+    }
+}
+
+pub(crate) fn remember_request(owner: &str, conversation: &str, messages: &[ChatMessage]) {
+    REQUESTS.lock().unwrap().insert((owner.into(), conversation.into()), request_ref(conversation, messages));
+}
+
+fn current_request(owner: &str, conversation: &str) -> Value {
+    REQUESTS.lock().unwrap().get(&(owner.to_string(), conversation.to_string())).cloned().unwrap_or(Value::Null)
+}
+
+fn function(name: &str, description: &str, parameters: Value) -> Value {
+    json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
+}
+
+fn manage_definition(can_apply: bool) -> Value {
+    let mut properties = json!({
+        "changes": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Changes proposed together as one package.", "items": {"type": "object", "properties": {
+            "op": {"type": "string", "enum": packages::OPS},
+            "agent_id": {"type": "string", "description": "Agent to change (update, move, pause, resume)."},
+            "ref": {"type": "string", "description": "Name for an agent created here; later changes use \"ref:<name>\" as reports_to."},
+            "draft": {"type": "object", "description": "create: name (required), role, intro, avatar_text, avatar_color (#RRGGBB), reports_to (agent id, \"ref:<name>\" or null = the user), report_cadence (on_task | on_decision | daily@HH:MM), budget {daily_tokens, monthly_cost}."},
+            "patch": {"type": "object", "description": "update: the fields to change, same names as draft."},
+            "reports_to": {"type": ["string", "null"], "description": "move: the new boss (null = the user)."}
+        }, "required": ["op"]}},
+        "idempotency_key": {"type": "string"}
+    });
+    if can_apply { properties["apply"] = json!({"type": "boolean", "default": false, "description": "Apply now inside a mandate the user granted you; otherwise the user decides."}); }
+    function("manage_agents", "Propose changes to the Super agents team (create, update, move, pause, resume). The user applies or rejects the package from its card.",
+        json!({"type": "object", "properties": properties, "required": ["changes"], "additionalProperties": false}))
+}
+
+fn train_definition(seat_agent: bool, can_apply: bool) -> Value {
+    let mut properties = json!({
+        "changes": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {
+            "op": {"type": "string", "enum": ["add", "edit", "remove"]}, "text": {"type": "string"},
+            "section": {"type": "string", "enum": profile::SECTIONS}, "rule_id": {"type": "string", "description": "Rule to edit or remove."}
+        }, "required": ["op"]}},
+        "source_refs": {"type": "array", "description": "Messages the rules come from.", "items": {"type": "object", "properties": {
+            "conversation_id": {"type": "string"}, "message_index": {"type": "integer"}}, "required": ["conversation_id"]}}
+    });
+    properties["agent_id"] = json!({"type": "string", "description": if seat_agent { "Agent to train; defaults to the agent of this chat." } else { "Agent to train." }});
+    if can_apply { properties["apply"] = json!({"type": "boolean", "default": false, "description": "Apply now inside a training mandate for an agent below you."}); }
+    let required = if seat_agent { json!(["changes"]) } else { json!(["agent_id", "changes"]) };
+    function("train_agent", "Propose a new version of a Super agent's profile (rules by section). It becomes active only when the user accepts the card, or inside a mandate.",
+        json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}))
+}
+
+fn agent_definitions() -> Vec<Value> {
+    vec![
+        function("message_agent", "Write to another Super agent (boss, report or sibling directly; others through the agents in between). Does not wait for a reply.",
+            json!({"type": "object", "properties": {"to": {"type": "string", "description": "Agent id or name."}, "text": {"type": "string"},
+                "kind": {"type": "string", "enum": messages::KINDS, "default": "message"}}, "required": ["to", "text"], "additionalProperties": false})),
+        function("ask_agent", "Ask your boss, a report or a sibling a question and get its answer now.",
+            json!({"type": "object", "properties": {"to": {"type": "string", "description": "Agent id or name."}, "question": {"type": "string"}},
+                "required": ["to", "question"], "additionalProperties": false})),
+        function("delegate", "Give a task to one of your reports. Its result comes back to you as a report.",
+            json!({"type": "object", "properties": {"to": {"type": "string", "description": "Report id or name."}, "task": {"type": "string"}},
+                "required": ["to", "task"], "additionalProperties": false})),
+        function("follow_chat", "Follow a chat, or stop following it, when the user asks you to. \"ext:registry\" follows the coding sessions of Codex, \
+            Claude Code and Copilot CLI on this computer (read-only): you are told when one stops on a usage limit and get tools to search them and resume them.",
+            json!({"type": "object", "properties": {"conversation_id": {"type": "string", "description": "AuraChat chat id, or \"ext:registry\"."},
+                "follow": {"type": "boolean", "default": true, "description": "false stops following."}}, "required": ["conversation_id"], "additionalProperties": false})),
+    ]
+}
+
+/// An agent gets the PM tools while it follows the external sessions registry.
+pub(crate) fn pm_tools(db: &LocalDb, seat: Option<&Seat>) -> Vec<Value> {
+    match seat {
+        Some(Seat::Agent(agent)) if crate::registry::enabled() && crate::pm::pm_agents(db).is_ok_and(|ids| ids.contains(agent)) => crate::pm::tool_defs(),
+        _ => vec![],
+    }
+}
+
+/// Tools of a chat: the team chat proposes team changes and training; a training chat trains its
+/// agent; an agent's own chats get every tool, applying inside its mandates.
+pub(crate) fn tools_for(seat: Option<&Seat>) -> Vec<Value> {
+    match seat {
+        None => vec![],
+        Some(Seat::Team) => vec![manage_definition(false), train_definition(false, false)],
+        Some(Seat::Training(_)) => vec![train_definition(true, false)],
+        Some(Seat::Agent(_)) => { let mut tools = vec![manage_definition(true), train_definition(true, true)]; tools.extend(agent_definitions()); tools }
+    }
+}
+
+fn seat_of(runtime: &Runtime) -> Result<(Arc<LocalDb>, Option<Seat>), String> {
+    let db = runtime.app.state::<crate::AppState>().store.db(&runtime.owner)?;
+    let seat = db.read(|c| runtime::seat(c, &runtime.conversation))?;
+    Ok((db, seat))
+}
+
+pub fn definitions(runtime: &Runtime) -> Vec<Value> {
+    match seat_of(runtime) {
+        Ok((db, seat)) => { let mut tools = tools_for(seat.as_ref()); tools.extend(pm_tools(&db, seat.as_ref())); tools }
+        Err(_) => vec![],
+    }
+}
+
+/// Activity event that shows a card inline in the chat.
+pub fn card_event(card: &Value) -> Value {
+    let id = card["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("card:{}", card["type"].as_str().unwrap_or("card")));
+    json!({"kind": "card", "id": id, "at": now(), "card": card})
+}
+
+/// Runs a tool; returns its result for the model and the cards to show.
+pub async fn dispatch(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> (Value, Vec<Value>) {
+    match run(runtime, name, args, links).await {
+        Ok(outcome) => outcome,
+        Err(error) => (json!({"error": error}), vec![]),
+    }
+}
+
+async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> Result<(Value, Vec<Value>), String> {
+    let (db, seat) = seat_of(runtime)?;
+    let seat = seat.ok_or("tool_unavailable")?;
+    if crate::pm::handles(name) {
+        let (Seat::Agent(me), false) = (&seat, pm_tools(&db, Some(&seat)).is_empty()) else { return Err("tool_unavailable".into()) };
+        let text = crate::pm::dispatch(&runtime.app, &runtime.owner, me, name, args).await.ok_or("tool_unavailable")??;
+        return Ok((serde_json::from_str(&text).unwrap_or(Value::String(text)), vec![]));
+    }
+    if !tools_for(Some(&seat)).iter().any(|tool| tool["function"]["name"] == name) { return Err("tool_unavailable".into()); }
+    let state = runtime.app.state::<crate::AppState>();
+    let cx = Ctx::new(&state.store, &runtime.owner).with_models(state.user.lock().unwrap().as_ref().map(|u| u.models.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
+    let me = match &seat { Seat::Agent(a) => Some(a.clone()), _ => None };
+    let actor = Actor::Model { agent: me.clone(), conversation: runtime.conversation.clone() };
+    let request = current_request(&runtime.owner, &runtime.conversation);
+    let request = (!request.is_null()).then_some(&request);
+    let touched = |ids: &[&str]| runtime::emit_agents(&runtime.app, ids);
+    match name {
+        "manage_agents" => {
+            let (result, cards, ids) = manage(&cx, &actor, &runtime.conversation, args, request)?;
+            touched(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+            Ok((result, cards))
+        }
+        "train_agent" => {
+            let seat_agent = match &seat { Seat::Agent(a) | Seat::Training(a) => Some(a.as_str()), Seat::Team => None };
+            let (result, cards) = train(&cx, &actor, seat_agent, matches!(seat, Seat::Training(_)), args, request)?;
+            if let Some(id) = result["agent_id"].as_str() { touched(&[id]); }
+            Ok((result, cards))
+        }
+        "message_agent" | "delegate" | "ask_agent" => {
+            let me = me.ok_or("tool_unavailable")?;
+            let to = db.read(|c| Ok(resolve_agent(c, args["to"].as_str().unwrap_or_default())))??;
+            messages::check_links(links)?;
+            let current = messages::provenance(&runtime.owner, &runtime.conversation);
+            match name {
+                "message_agent" => {
+                    let kind = args["kind"].as_str().unwrap_or("message");
+                    let sent = messages::send(&cx, &me, &to, kind, args["text"].as_str().unwrap_or_default(), &current)?;
+                    Ok(sent_outcome(runtime, &db, &me, &to, sent, None)?)
+                }
+                "delegate" => {
+                    let (sent, task) = messages::delegate(&cx, &me, &to, args["task"].as_str().unwrap_or_default(), &current)?;
+                    let (mut result, cards) = sent_outcome(runtime, &db, &me, &to, sent, task["id"].as_str())?;
+                    result["task"] = task;
+                    Ok((result, cards))
+                }
+                _ => ask(runtime, &cx, &db, &me, &to, args["question"].as_str().unwrap_or_default(), &current).await,
+            }
+        }
+        "follow_chat" => {
+            let me = me.ok_or("tool_unavailable")?;
+            let result = follow(&db, &actor, &me, args, request)?;
+            touched(&[me.as_str()]);
+            Ok((result, vec![]))
+        }
+        _ => Err("tool_unavailable".into()),
+    }
+}
+
+/// `follow_chat`: only for a turn that answers the user, never a message from another agent, so an
+/// agent cannot be made to follow chats (or get the PM tools) by other agents.
+pub(crate) fn follow(db: &LocalDb, actor: &Actor, me: &str, args: &Value, request: Option<&Value>) -> Result<Value, String> {
+    let request = request.filter(|r| r["from_agent"].is_null()).ok_or("user_request_required")?;
+    let conversation = args["conversation_id"].as_str().unwrap_or_default();
+    let on = args["follow"].as_bool().unwrap_or(true);
+    if on && conversation.trim() == crate::pm::FOLLOW && !crate::registry::enabled() { return Err("registry_disabled".into()); }
+    db.write(|tx| super::agents::set_follow(tx, actor, me, conversation, on, Some(request)))
+}
+
+/// Agent id from an id or an exact (case-insensitive) name.
+pub(crate) fn resolve_agent(c: &Connection, value: &str) -> Result<String, String> {
+    let org = sql(Org::load(c))?;
+    let value = value.trim();
+    if org.get(value).is_some() { return Ok(value.into()); }
+    let mut named = org.nodes.iter().filter(|n| n.name.eq_ignore_ascii_case(value));
+    match (named.next(), named.next()) {
+        (Some(n), None) => Ok(n.id.clone()),
+        (Some(_), Some(_)) => Err("agent_ambiguous".into()),
+        _ => Err("agent_not_found".into()),
+    }
+}
+
+fn sent_outcome(runtime: &Runtime, db: &LocalDb, me: &str, to: &str, sent: Sent, task: Option<&str>) -> Result<(Value, Vec<Value>), String> {
+    let asked_user = sent.to.is_none();
+    let result = json!({"status": if asked_user { "asked_user" } else { "sent" }, "message_id": sent.message["id"], "to": to, "via": sent.via,
+        "hop": sent.provenance.hop, "note": if asked_user { "Too many hops between agents: the user was asked to forward it." } else { "Does not wait: any reply arrives later as a message." }});
+    messages::deliver_later(&runtime.app, &runtime.owner, sent);
+    let card = db.read(|c| messages::thread_card(c, me, to, task))?;
+    Ok((result, vec![card_event(&card)]))
+}
+
+/// `ask_agent`: the question goes on record and the agent answers now, with its own profile, model and budget.
+async fn ask(runtime: &Runtime, cx: &Ctx<'_>, db: &Arc<LocalDb>, me: &str, to: &str, question: &str, current: &messages::Provenance) -> Result<(Value, Vec<Value>), String> {
+    let direct = db.read(|c| Org::load(c).map(|org| org.direct(me, to)))?;
+    if !direct { return Err("not_direct".into()); }
+    running_state(db, to)?;
+    runtime::check_budget(db, to)?;
+    let sent = messages::send(cx, me, to, "request", question, current)?;
+    if sent.to.is_none() { return sent_outcome(runtime, db, me, to, sent, None); }
+    let system = db.read(|c| runtime::system_for(c, to))?.ok_or("agent_not_found")?;
+    let choice = runtime::model_for(&runtime.app, &runtime.owner, to)?;
+    let client = runtime.app.state::<crate::AppState>().client.clone();
+    let typing = runtime::set_activity(db, to, json!({"kind": "typing", "conversation_id": direct_id(to), "since": now()}))?;
+    runtime::emit_activity(&runtime.app, to, &typing);
+    let prompt = format!("{}\n\nAnswer this question now, briefly: your answer goes back to the agent that asked.", sent.text);
+    let answered = runtime::complete(&client, &choice, vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": prompt})]).await;
+    let after = db.write(|tx| {
+        if let Ok((_, usage)) = &answered { runtime::record_usage(tx, to, usage.total_tokens as i64, usage.cost_usd.unwrap_or(0.0))?; }
+        Ok(())
+    }).and_then(|_| {
+        let next = if db.read(|c| runtime::over_budget(c, to))? { json!({"kind": "blocked", "reason": "budget", "since": now()}) } else { json!({"kind": "idle"}) };
+        runtime::set_activity(db, to, next)
+    });
+    if let Ok(activity) = &after { runtime::emit_activity(&runtime.app, to, activity); }
+    let (text, _) = answered?;
+    if text.is_empty() { return Err("empty_answer".into()); }
+    let message = messages::answer(cx, &sent, &text)?;
+    use tauri::Emitter;
+    let _ = runtime.app.emit("agent-message", json!({"id": me, "message": message}));
+    let card = db.read(|c| messages::thread_card(c, me, to, None))?;
+    Ok((json!({"from": to, "answer": text}), vec![card_event(&card)]))
+}
+
+/// `train_agent`: a draft profile version; applied at once only inside a training mandate.
+pub(crate) fn train(cx: &Ctx, actor: &Actor, seat_agent: Option<&str>, training_chat: bool, args: &Value, request: Option<&Value>) -> Result<(Value, Vec<Value>), String> {
+    let db = cx.db()?;
+    let agent = match args["agent_id"].as_str().filter(|s| !s.trim().is_empty()) {
+        Some(value) => db.read(|c| Ok(resolve_agent(c, value)))??,
+        None => seat_agent.map(str::to_string).ok_or("agent_id_required")?,
+    };
+    if training_chat && Some(agent.as_str()) != seat_agent { return Err("invalid_recipient".into()); }
+    if let Some(me) = actor.agent() {
+        let allowed = me == agent || db.read(|c| Org::load(c).map(|org| org.is_above(me, &agent)))?;
+        if !allowed { return Err("not_your_report".into()); }
+    }
+    let draft = profile::propose(cx, actor, &agent, &args["changes"], &args["source_refs"], request, None)?;
+    let version_id = draft["id"].as_str().unwrap_or_default().to_string();
+    let mut result = json!({"status": "proposed", "agent_id": agent, "version_id": version_id, "version": draft["version"], "diff": draft["diff"]});
+    let mut version = draft;
+    if args["apply"].as_bool() == Some(true) {
+        match actor.agent() {
+            None => result["note"] = json!("Only the user applies this proposal, from its card."),
+            Some(me) => {
+                let applied = db.read(|c| Ok(mandates::authorize(c, me, "train", &Target::Agent(&agent), actor.conversation())))?
+                    .and_then(|mandate| profile::apply(cx, actor, &Grant::Mandate(mandate), &agent, &version_id, request));
+                match applied {
+                    Ok(v) => { version = v; result["status"] = json!("applied"); }
+                    Err(error) => { result["error"] = json!(error); result["note"] = json!("Not covered by your mandates: the user decides from the card."); }
+                }
+            }
+        }
+    }
+    Ok((result, vec![card_event(&profile::card(&version))]))
+}
+
+/// What a change needs from a mandate: `create` for creations, `organize` for the rest (and a move
+/// when the boss changes).
+fn checks(change: &Value, boss_of: &dyn Fn(&Value) -> Option<String>) -> Vec<(&'static str, Check)> {
+    let agent = change["agent_id"].as_str().unwrap_or_default().to_string();
+    match change["op"].as_str().unwrap_or_default() {
+        "create" => vec![("create", Check::Create { boss: boss_of(&change["draft"]["reports_to"]), role: change["draft"]["role"].as_str().unwrap_or("").into() })],
+        "move" => vec![("organize", Check::Move { agent, boss: boss_of(&change["reports_to"]) })],
+        "update" => {
+            let mut out = vec![];
+            if let Some(boss) = change["patch"].get("reports_to") { out.push(("organize", Check::Move { agent: agent.clone(), boss: boss_of(boss) })); }
+            if change["patch"].as_object().is_some_and(|p| p.keys().any(|k| k != "reports_to")) { out.push(("organize", Check::Agent(agent))); }
+            out
+        }
+        _ => vec![("organize", Check::Agent(agent))],
+    }
+}
+
+enum Check { Agent(String), Create { boss: Option<String>, role: String }, Move { agent: String, boss: Option<String> } }
+
+impl Check {
+    fn target(&self) -> Target<'_> {
+        match self {
+            Check::Agent(id) => Target::Agent(id),
+            Check::Create { boss, role } => Target::Create { boss: boss.as_deref(), role },
+            Check::Move { agent, boss } => Target::Move { agent, boss: boss.as_deref() },
+        }
+    }
+}
+
+fn authorize_change(c: &Connection, me: &str, conversation: &str, change: &Value, boss_of: &dyn Fn(&Value) -> Option<String>) -> Result<String, String> {
+    let mut mandate = None;
+    for (action, check) in checks(change, boss_of) {
+        let id = mandates::authorize(c, me, action, &check.target(), Some(conversation))?;
+        mandate.get_or_insert(id);
+    }
+    mandate.ok_or_else(|| "invalid_change".into())
+}
+
+/// Before anything runs, a boss `ref:<name>` counts as the boss of that new agent: an agent created
+/// under someone the mandate covers is covered too.
+fn planned_boss(value: &Value, changes: &[Value]) -> Option<String> {
+    let mut value = value.clone();
+    for _ in 0..=changes.len() {
+        match value.as_str() {
+            Some(b) => match b.strip_prefix("ref:") {
+                Some(r) => value = changes.iter().find(|c| c["ref"] == r).map(|c| c["draft"]["reports_to"].clone()).unwrap_or(Value::Null),
+                None => return Some(b.into()),
+            },
+            None => return None,
+        }
+    }
+    None
+}
+
+/// `manage_agents`: a package of changes. A boss agent applies it at once when every change is inside
+/// its mandates (checked again right before each change runs); otherwise it waits for the user.
+pub(crate) fn manage(cx: &Ctx, actor: &Actor, conversation: &str, args: &Value, request: Option<&Value>) -> Result<(Value, Vec<Value>, Vec<String>), String> {
+    let db = cx.db()?;
+    let key = args["idempotency_key"].as_str();
+    let package = packages::propose(cx, actor, conversation, &args["changes"], request, key)?;
+    let id = package["id"].as_str().unwrap_or_default().to_string();
+    let changes = package["changes"].as_array().cloned().unwrap_or_default();
+    let mut ids: Vec<String> = changes.iter().filter_map(|c| c["agent_id"].as_str().map(str::to_string)).collect();
+    let mut result = json!({"status": "proposed", "package_id": id});
+    let mut package = package;
+    if args["apply"].as_bool() == Some(true) && package["state"] == "proposed" {
+        match actor.agent() {
+            None => result["note"] = json!("Only the user applies this package, from its card."),
+            Some(me) => {
+                let planned = |value: &Value| planned_boss(value, &changes);
+                let covered = db.read(|c| Ok(changes.iter().try_for_each(|change| authorize_change(c, me, conversation, change, &planned).map(|_| ()))))?;
+                match covered {
+                    Err(error) => { result["error"] = json!(error); result["note"] = json!("Not covered by your mandates: the user decides from the card."); }
+                    Ok(()) => {
+                        let grant_for = |change: &Value, created: &HashMap<String, String>| -> Result<Grant, String> {
+                            let boss_of = |value: &Value| match value.as_str() {
+                                Some(b) => Some(b.strip_prefix("ref:").and_then(|r| created.get(r).cloned()).unwrap_or_else(|| b.to_string())),
+                                None => None,
+                            };
+                            db.read(|c| Ok(authorize_change(c, me, conversation, change, &boss_of)))?.map(Grant::Mandate)
+                        };
+                        let (applied, touched) = packages::apply_as(cx, &id, actor, &grant_for)?;
+                        ids.extend(touched);
+                        result["status"] = applied["state"].clone();
+                        result["errors"] = applied["errors"].clone();
+                        package = applied;
+                    }
+                }
+            }
+        }
+    }
+    let card = db.read(|c| Ok(packages::card(&package, c)))?;
+    ids.sort();
+    ids.dedup();
+    Ok((result, vec![card_event(&card)], ids))
+}

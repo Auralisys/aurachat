@@ -24,6 +24,8 @@ const assert = require('node:assert/strict');
         if (cmd === 'speech_model_status') return {ready:false,busy:false,downloaded:0,total:1};
         if (cmd === 'project_permission_mode') return 'ask';
         if (cmd === 'project_skills') return {skills:[],truncated:false};
+        if (cmd === 'agents_list') return structuredClone(window.__agents || []);
+        if (cmd === 'project_folder_access') return ['C:\\work\\proj'];
         if (cmd === 'search_project_paths') return new Promise((resolve,reject) => window.__searches.push({project:args.project_id,query:args.query,resolve,reject}));
         if (cmd === 'preview_project_path') {
           if (args.path.endsWith('outside.txt')) throw 'outside_project';
@@ -135,6 +137,75 @@ const assert = require('node:assert/strict');
     for(const {name,icons} of shared) assert(icons.every(icon=>JSON.stringify(icon)===JSON.stringify(icons[0])),`Consistent ${name} icons across surfaces`);
     assert.equal(shared[0].icons[0].glyph,'BookOpen');assert.equal(shared[0].icons[0].color,'rgb(160, 201, 236)');
     assert.equal(shared.at(-1).icons[0].glyph,'File');
+
+    // Super agents (plan §12): `@` lists roster agents by name or role before the project files; a chip names the
+    // agent in `mentions` while the text keeps «@Name».
+    await page.evaluate(() => {
+      window.__agents = [
+        {id:'marco', name:'Marco', role:'Revisione', avatar_text:'MA', avatar_color:'#2FA79A', state:'active', activity:{kind:'idle'}, position:0},
+        {id:'sara', name:'Sara', role:'Copy', avatar_text:'SA', avatar_color:'#D9467A', state:'paused', activity:{kind:'paused'}, position:1},
+      ];
+      state.attachments = [];renderDraft();
+      return window.saAgents.refresh();
+    });
+    const title = page.locator('#mention-title'), sections = page.locator('#mention-options .mention-section');
+    const agentRows = () => page.locator('#mention-options .agent-option').evaluateAll(rows => rows.map(row =>
+      [row.querySelector('.skill-option__name').textContent, row.querySelector('.skill-option__source').textContent, row.classList.contains('is-paused')]));
+    await input.fill('');await input.focus();
+    const searchesBefore = await count();
+    await input.pressSequentially('chiedi a @');
+    await page.locator('#mention-options .agent-option').nth(1).waitFor();
+    assert.equal(await title.textContent(), locales.it['mentions.title_agents']);
+    assert.deepEqual(await agentRows(), [['Marco', 'Revisione', false], ['Sara', 'Copy · in pausa', true]]);
+    await page.waitForFunction(n => __searches.length > n, searchesBefore);
+    await fulfill((await count()) - 1, [file('README.md')]);
+    await options.nth(2).waitFor();
+    assert.deepEqual(await sections.allTextContents(), [locales.it['mentions.agents'], 'File di Project P']);
+    assert.match(await options.nth(2).textContent(), /README\.md/);
+    // A name prefix narrows to one agent; Enter picks it at once without waiting for the file search.
+    await input.pressSequentially('mar');
+    await page.waitForFunction(() => document.querySelectorAll('#mention-options .agent-option').length === 1);
+    await input.press('Enter');
+    const agentChips = page.locator('#composer-input .agent-mention');
+    await agentChips.first().waitFor();assert.equal(await chooser.isHidden(), true);
+    assert.equal(await text(), 'chiedi a @Marco ');
+    assert.deepEqual(await agentChips.first().evaluate(node => [node.dataset.agentId, node.getAttribute('aria-label'), node.classList.contains('is-paused')]),
+      ['marco', 'Super agent: Marco', false]);
+    // The role matches too; a paused agent is marked in the list and in the chip.
+    await input.pressSequentially('e @co');
+    await page.waitForFunction(() => document.querySelector('#mention-options .agent-option .skill-option__name')?.textContent === 'Sara');
+    assert.deepEqual(await sections.first().textContent(), locales.it['mentions.agents']);
+    await page.locator('#mention-options .agent-option').first().click();
+    await agentChips.nth(1).waitFor();
+    assert.deepEqual(await agentChips.nth(1).evaluate(node => [node.dataset.agentId, node.classList.contains('is-paused'), node.title, node.querySelector('.agent-mention__note')?.textContent]),
+      ['sara', true, locales.it['mentions.agent_paused'].replace('{name}', 'Sara'), '· in pausa']);
+    await input.pressSequentially('cosa ne pensate?');
+    assert.deepEqual(await page.evaluate(() => composerMessage()), {content:'chiedi a @Marco e @Sara cosa ne pensate?',
+      mentions:[{kind:'agent', agent_id:'marco'}, {kind:'agent', agent_id:'sara'}]});
+
+    // Sending carries `mentions` to the backend and the bubble highlights the names.
+    await page.evaluate(() => {state.data.projects.find(p => p.id === 'p').source_folders = ['C:\\work\\proj'];});
+    await input.press('Enter');
+    await page.waitForFunction(() => __calls.some(call => call.cmd === 'chat'));
+    const sent = await page.evaluate(() => __calls.filter(call => call.cmd === 'chat').at(-1).args);
+    assert.equal(sent.content, 'chiedi a @Marco e @Sara cosa ne pensate?');
+    assert.deepEqual(sent.mentions, [{kind:'agent', agent_id:'marco'}, {kind:'agent', agent_id:'sara'}]);
+    assert.equal(sent.pastes, undefined);
+    const bubble = page.locator('#messages .msg--user').last();
+    await bubble.locator('.mnp').nth(1).waitFor();
+    assert.deepEqual(await bubble.locator('.mnp').allTextContents(), ['@Marco', '@Sara']);
+    assert.equal(await bubble.locator('.mnp').nth(1).getAttribute('title'), locales.it['mentions.agent_paused'].replace('{name}', 'Sara'));
+    assert.equal(await bubble.locator('.msg__text').textContent(), 'chiedi a @Marco e @Sara cosa ne pensate?');
+
+    // While the turn runs, a message with mentions waits for its own turn: «send now» never steers it.
+    await input.pressSequentially('@Mar');
+    await page.waitForFunction(() => document.querySelectorAll('#mention-options .agent-option').length === 1);
+    await input.press('Enter');await input.pressSequentially('ancora');await input.press('Enter');
+    await page.waitForFunction(() => state.queues.get(state.activeConversationId)?.length === 1);
+    await page.evaluate(() => {const id = state.activeConversationId;sendQueuedNow(id, state.queues.get(id)[0]);});
+    assert.equal(await page.evaluate(() => state.queues.get(state.activeConversationId).length), 1);
+    assert.deepEqual(await page.evaluate(() => state.queues.get(state.activeConversationId)[0].mentions), [{kind:'agent', agent_id:'marco'}]);
+    assert.equal(await page.evaluate(() => __calls.filter(call => call.cmd === 'steer_chat').length), 0);
 
     assert.deepEqual(errors, []);
     console.log('mentions OK');

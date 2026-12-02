@@ -34,13 +34,19 @@ mcp-http = { package = "reqwest", version = "0.13", default-features = false, fe
 tokio = { version = "1", features = ["process", "time", "sync", "net", "io-util"] }
 async-trait = "0.1"
 portable-pty = "0.9"
+# Local source of truth (aurachat.db) and read-only external session registry (registro.db); bundled SQLite includes FTS5.
+rusqlite = { version = "0.37", features = ["bundled"] }
+unicode-segmentation = "1"
+chrono = "0.4"
+# Incremental watching of Codex/Claude/Copilot session folders for the registry.
+notify = "8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
-windows = { version = "0.62.2", features = ["Media_Control", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation_Collections", "Win32_System_WinRT", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_Graphics_Dwm"] }
+windows = { version = "0.62.2", features = ["Media_Control", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation_Collections", "Win32_System_WinRT", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Ole", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_Graphics_Dwm", "UI_Notifications", "Data_Xml_Dom", "Win32_System_Registry"] }
 # Same version wry uses: captures the internal browser page through WebView2.
 webview2-com = "0.39"
 

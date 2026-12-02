@@ -47,6 +47,33 @@ dettagli espandibili per comando e agente, nessun reasoning inventato. Il
 loader descrive il passo corrente; gli stati terminali non continuano a girare.
 Slash picker nel composer con skill reali del progetto, stato vuoto esplicito.
 
+## Mobile — controlli glass, 2 dicembre 2026
+
+Il vetro e selettivo, non un medaglione per ogni icona. Come nelle immagini
+ufficiali ChatGPT iPhone, la superficie del composer e condivisa: allega,
+permessi, modello e dettatura sono icone semplici chiare (#F5F0FF), senza
+dischi o bordi. Invio, stop e conferma della dettatura sono l'unico disco
+bianco (#F5F0FF, glifo #1B191F), come nel prototipo approvato; l'invio
+disabilitato usa #3A3542 con glifo #9D97A6. L'occhio della password resta
+un'icona semplice chiara. Durante la dettatura, come nella scena `dict` del
+prototipo, testo e barra strumenti lasciano il posto a un'onda di 36 barre
+orchidea (ferma con animazioni ridotte), a X semplice («Annulla la dettatura»:
+registrazione scartata, nessun upload) e al disco ✓ («Usa il testo detto»:
+trascrizione aggiunta alla bozza, senza invio). L'invio non chiude piu una
+dettatura in corso. Il login usa gia il logo ufficiale
+(`mobile/assets/logo.svg`, identico a `desktop/ui/assets/logo-auralisys.svg`).
+`GlassSurface` e `RoundButton` danno vetro satinato ai controlli flottanti di
+navigazione e a Nuova chat, con sfondo sfocato, tinta neutra e bordo discreto.
+Pannelli e bolle restano opachi. Anche l'icona della voce Skill esistente usa
+il materiale; la voce e la sua azione non cambiano.
+PC/progetto rimangono testo nell'intestazione, non vengono aggiunti chip.
+
+Target da 48 dp anche quando il disco e da 40 dp; la toolbar va a capo sui
+telefoni stretti con stop e invio in coda. Contrasto elevato/navigazione
+assistita usano il materiale opaco. Nessuna animazione decorativa, nuova route
+o modifica delle azioni. Il vetro usa API Flutter stabili, non platform view
+Apple o shader sperimentali; non richiede un aggiornamento di Flutter/Dart.
+
 ## Desktop — lettura e streaming
 
 Adattamento dei comportamenti di DeepSeek Harness, senza sostituire identita

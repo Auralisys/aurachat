@@ -69,6 +69,8 @@ daemon".
 
 - **Regole e indici Firestore gestiti a mano in console**, come da convenzione:
   non generare file di regole/indici se non richiesto.
+  Superato per la v3 (2 dicembre 2026): `firestore.rules` è versionato nel
+  repository e non ancora pubblicato, vedi la sezione del 2 dicembre.
 - La API key LLM è salvata nel documento utente Firestore per decisione
   successiva al piano iniziale; non va copiata nel vault, nel codice o nei log.
   Il desktop la usa per chiamare il modello; relay/push non sono implementati.
@@ -367,3 +369,42 @@ prende in carico le parti: le legge con la richiesta e le cancella
 ≤ 512 KB); il costo è una scrittura e una cancellazione per allegato. Le parti
 di richieste annullate o mai scritte le elimina il telefono; non c'è TTL per
 eventuali parti orfane.
+
+## Regole v3 nel repository e notifiche degli agenti — 2 dicembre 2026
+
+Codice pronto sul ramo v3, **non pubblicato**: le regole e la Function remote
+restano quelle in uso.
+
+- **Regole versionate.** Per la v3 la convenzione «regole gestite a mano in
+  console» è superata: `firestore.rules` (revisione 1) sta nel repository e
+  `firebase.json` lo indica. Tutto `users/{uid}` resta accessibile solo al
+  proprietario. La cronologia v3 (`projects`, `conversations` con `messages` e
+  `parts`, `agents`) viene validata come la scrive `sync.rs`: `synced_at` all'ora
+  del server, campi tipizzati, lucchetto `writing`, messaggi `m{seq:012}` con
+  `seq` ed `epoch`. Un aggiornamento valida solo i campi che cambia, quindi i
+  documenti scritti dalle app v2 restano scrivibili. Il marcatore
+  `tree = {"schema_version":3}` non si può togliere né estendere, solo sostituire
+  con un ripristino.
+- **Test delle regole** in `rules-tests/`: `npm test` le controlla
+  sull'emulatore Firestore (progetto `demo-aurachat`, senza rete); 7 test
+  passati il 2 dicembre 2026.
+- **Attenzione alla distribuzione.** Con il nuovo `firebase.json` un
+  `firebase deploy` senza `--only` pubblicherebbe anche le regole. Finché la v3
+  non viene attivata, le Functions si distribuiscono solo con
+  `firebase deploy --only functions`; le regole si pubblicano con l'attivazione,
+  su decisione esplicita.
+- **Migrazione e regole.** Il percorso di migrazione e rollback
+  (`desktop/scripts/migration-v3.ps1 rehearse`, vedi [[Desktop gateway - Tauri]])
+  è provato sull'emulatore sia come amministratore sia come utente con
+  `firestore.rules` caricato: le regole accettano le scritture della migrazione e
+  del ripristino. Sono prove sintetiche; con le regole remote attuali (non
+  pubblicate quelle v3) e un account reale la migrazione non è mai stata eseguita.
+- **Notifiche degli agenti** (`functions/payload.js`). Un documento
+  `users/{uid}/notifications/{id}` con `agent_id` porta anche `name`,
+  `avatar_text`, `avatar_color`, `via` e la prova `watch = {until, started,
+  finished}`. La Function ricontrolla la finestra con `watchAllows` (stessi casi
+  del desktop in `watch-window.cases.json`) e non invia nulla fuori finestra.
+  Android riceve un messaggio solo dati, disegnato dall'app come conversazione;
+  iOS un avviso con `thread-id` `agent:{id}` e `mutable-content` per una futura
+  Notification Service Extension. Gli altri tipi di notifica non cambiano.
+  Test: `functions` `npm test`, 6 passati.

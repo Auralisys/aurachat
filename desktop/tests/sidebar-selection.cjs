@@ -66,7 +66,7 @@ const assert = require('node:assert/strict');
   await page.waitForFunction(()=>!!document.querySelector('.tree-conv__spinner'));
   await page.evaluate(()=>{window.__failChat=true;window.__finishChat();});
   await page.waitForFunction(()=>!document.querySelector('.tree-conv__spinner'));
-  await page.click('#btn-new-chat');assert.equal(await page.locator('.tree-conv.is-active').count(),0);
+  await page.keyboard.press('Control+n');assert.equal(await page.locator('.tree-conv.is-active').count(),0);
   await page.click('#nav-back');await selected('#sidebar-tree');
   const divider = page.getByRole('separator',{name:locales['sidebar.resize']});
   const width = () => page.locator('#sidebar').evaluate(el=>el.offsetWidth);

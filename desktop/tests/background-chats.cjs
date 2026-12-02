@@ -115,7 +115,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   assert.equal(await page.locator('#composer-send').isVisible(),false);
   await page.click('#menu-file');assert.equal(await page.getByRole('menuitem',{name:'Nuova chat',exact:true}).isEnabled(),true);await page.keyboard.press('Escape');
   await row('b').locator('.tree-conv__title').click();assert.equal(await page.locator('#composer-input').textContent(),'Bozza di B');
-  await page.click('#btn-new-chat');assert.equal(await page.locator('#composer-input').textContent(),'');
+  await page.keyboard.press('Control+n');assert.equal(await page.locator('#composer-input').textContent(),'');
   await page.fill('#composer-input','Ricerca C');await page.click('#composer-send');
   await page.waitForFunction(()=>Object.keys(window.__pending).length===2);
   const c=await page.evaluate(()=>Object.keys(window.__pending).find(id=>id!=='a'));
@@ -147,7 +147,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await captureStatus('status-idle.png');
   assert.equal(await row(c).locator('.tree-conv__unread').count(),1);
   // Opening a chat is not enough if its history failed to load.
-  await page.evaluate(id=>{findConversation(id).conversation.messages_loaded=false;state.preloaded.delete(id);window.__failLoad=id;},c);
+  await page.evaluate(id=>{findConversation(id).conversation.messages_loaded=false;window.__failLoad=id;},c);
   await row(c).locator('.tree-conv__title').click();await page.waitForFunction(()=>state.conversationLoadFailed);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   assert.equal(await row(c).getAttribute('data-chat-status'),'done');
@@ -330,8 +330,8 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   assert.equal(await row(c).getAttribute('data-chat-status'),'done');
   await row(c).locator('.tree-conv__title').click();await page.waitForFunction(()=>!state.loadingConversation);
   assert.equal(await row(c).getAttribute('data-chat-status'),'idle');
-  // A local turn can defer the companion refresh; a fresh preload must not
-  // acknowledge its result before the completed history has actually loaded.
+  // A local turn can defer the companion refresh; the chat must not be
+  // acknowledged as read before the completed history has actually loaded.
   await page.evaluate(()=>{
     window.__parallelRequest=requestChat({conversation_id:'a',content:'Turno locale parallelo',attachments:[]});
   });
@@ -341,7 +341,6 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
     const chat=window.__data.conversations.find(chat=>chat.id==='b');
     chat.messages.push({role:'user',content:'Risultato da caricare'},{role:'assistant',content:'Risultato effettivamente letto'});
     chat.revision='deferred-result';chat.updated_at=Date.now();
-    state.preloaded.set('b',Date.now());
     await window.__events['companion-updated']({payload:{conversation_id:'b',status:'completed',cancelled:false}});
   });
   assert.equal(await row('b').getAttribute('data-chat-status'),'done');

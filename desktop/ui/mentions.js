@@ -1,6 +1,7 @@
-// `@` file mentions and files linked by path. A mention is a chip in the composer, but the message text
-// carries the absolute path: that is what the model receives. Candidates come only from the authenticated
-// search_project_paths command, which stays inside the project's authorized folders.
+// `@` mentions of Super agents and files, and files linked by path. A file mention is a chip in the composer,
+// but the message text carries the absolute path: that is what the model receives. File candidates come only
+// from the authenticated search_project_paths command, which stays inside the project's authorized folders.
+// An agent mention keeps «@Name» in the text and travels as `mentions` (contracts §12).
 
 function pathName(path) {
   const text = String(path ?? '');
@@ -97,59 +98,102 @@ function setupFileMentions() {
     }
   }
   function highlightRow() {
-    [...list.children].forEach((row, index) => row.setAttribute('aria-selected', String(index === selected)));
-    const active = list.children[selected];
+    const options = [...list.querySelectorAll('[role=option]')];
+    options.forEach((row, index) => row.setAttribute('aria-selected', String(index === selected)));
+    const active = options[selected];
     if (active) {
       input.setAttribute('aria-activedescendant', active.id);
       active.scrollIntoView({block: 'nearest'});
     } else input.removeAttribute('aria-activedescendant');
   }
   function choose(index) {
-    const token = currentToken(), file = rows[index];
-    if (!token || !file || context !== contextKey() || results?.query !== token.query) {sync();return;}
+    const token = currentToken(), row = rows[index];
+    // Agents come from the roster already in memory: only file rows wait for a fresh search.
+    if (!token || !row || context !== contextKey() || (row.kind === 'file' && results?.query !== token.query)) {sync();return;}
     const selection = window.getSelection();
     selection.removeAllRanges();selection.addRange(composerRange(token.at, token.at + 1 + token.query.length));
     closePanel();
-    if (!insertPastedNode(mentionToken(file.path))) return;
+    if (!insertPastedNode(row.kind === 'agent' ? agentMentionToken(row.agent) : mentionToken(row.file.path))) return;
     if (!/^\s/.test(composerText().slice(caretOffset()))) insertComposerText(' ');
     notifyComposerInput();
     input.focus();
   }
+  // Super agents whose name or role starts with the query, before the files (plan §12).
+  function matchingAgents(query) {
+    const q = query.toLocaleLowerCase();
+    return (window.saAgents?.ui?.list?.() || []).filter(agent => typeof agent?.id === 'string' && typeof agent.name === 'string' &&
+      [agent.name, agent.role || ''].some(text => text.toLocaleLowerCase().startsWith(q))).slice(0, 8);
+  }
+  function sectionLabel(text) {
+    const label = document.createElement('p');label.className = 'mention-section';label.setAttribute('role', 'presentation');
+    label.textContent = text;return label;
+  }
+  function optionRow(index, title) {
+    const row = document.createElement('button');row.type = 'button';row.tabIndex = -1;
+    row.className = 'skill-option mention-option';row.id = `mention-option-${index}`;row.setAttribute('role', 'option');
+    if (title) row.title = title;
+    row.addEventListener('pointerdown', event => event.preventDefault());
+    row.addEventListener('click', () => choose(index));
+    return row;
+  }
+  function agentRow(agent, index) {
+    const row = optionRow(index, '');row.classList.add('agent-option');
+    const paused = window.saAgents.ui.isPaused?.(agent);
+    row.classList.toggle('is-paused', !!paused);
+    const text = document.createElement('span');text.className = 'agent-option__text';
+    const name = document.createElement('span');name.className = 'skill-option__name';name.textContent = agent.name;
+    const role = document.createElement('span');role.className = 'skill-option__source';
+    role.textContent = [agent.role, paused ? t('mentions.paused') : ''].filter(Boolean).join(' · ');
+    text.append(name, role);
+    row.append(agentAvatar(agent, {size:'md', presence:false}), text);
+    return row;
+  }
+  function fileRow(file, index) {
+    const row = optionRow(index, file.path);
+    const name = document.createElement('span');name.className = 'skill-option__name';name.textContent = file.name;
+    name.prepend(fileIcon(file));
+    const where = document.createElement('span');where.className = 'skill-option__source';where.textContent = file.relative;
+    row.append(name, where);
+    return row;
+  }
+  function projectName() {
+    const id = mentionProjectId();
+    return findConversation(state.activeConversationId)?.project?.name || (state.data?.projects || []).find(project => project.id === id)?.name || '';
+  }
   function render() {
     const token = currentToken();
     if (!token || dismissed) {closePanel();return;}
-    const fresh = results?.query === token.query;
+    const agents = matchingAgents(token.query), fresh = results?.query === token.query;
+    // With matching agents a typed query keeps the list open even when no file can be suggested.
+    const hide = token.query && !agents.length;
+    let files = [], note = '';
     if (!mentionProjectId()) {
-      if (token.query) {closePanel();return;}
-      rows = [];status.textContent = t('mentions.no_project');
+      if (hide) {closePanel();return;}
+      if (!token.query) note = t('mentions.no_project');
     } else if (failed) {
-      rows = [];status.textContent = t('mentions.failed');
+      note = t('mentions.failed');
     } else if (!results || (!fresh && !results.files.length)) {
-      rows = [];status.textContent = t('mentions.loading');
+      note = t('mentions.loading');
     } else if (fresh && results.noFolders) {
       // Unlike a plain search with no hits, an empty `@` explains why nothing can be suggested.
-      if (token.query) {closePanel();return;}
-      rows = [];status.textContent = t('mentions.no_folders');
+      if (hide) {closePanel();return;}
+      if (!token.query) note = t('mentions.no_folders');
     } else if (fresh && !results.files.length) {
-      if (token.query) {closePanel();return;}
-      rows = [];status.textContent = t('mentions.empty_project');
-    } else {
-      rows = results.files;
-      status.textContent = `${t('mentions.keys')}${results.truncated ? ` ${t('mentions.truncated_list')}` : ''}`;
-    }
+      if (hide) {closePanel();return;}
+      if (!token.query) note = t('mentions.empty_project');
+    } else files = results.files;
+    rows = [...agents.map(agent => ({kind:'agent', agent})), ...files.map(file => ({kind:'file', file}))];
+    status.textContent = note || `${t('mentions.keys')}${files.length && results.truncated ? ` ${t('mentions.truncated_list')}` : ''}`;
     panel.hidden = false;input.setAttribute('aria-expanded', 'true');input.setAttribute('aria-controls', 'mention-options');
     list.replaceChildren();
-    rows.forEach((file, index) => {
-      const row = document.createElement('button');row.type = 'button';row.tabIndex = -1;
-      row.className = 'skill-option mention-option';row.id = `mention-option-${index}`;row.setAttribute('role', 'option');
-      row.title = file.path;
-      const name = document.createElement('span');name.className = 'skill-option__name';name.textContent = file.name;
-      name.prepend(fileIcon(file));
-      const where = document.createElement('span');where.className = 'skill-option__source';where.textContent = file.relative;
-      row.append(name, where);
-      row.addEventListener('pointerdown', event => event.preventDefault());
-      row.addEventListener('click', () => choose(index));list.append(row);
-    });
+    const title = $('#mention-title');if (title) title.textContent = t(agents.length ? 'mentions.title_agents' : 'mentions.title');
+    if (agents.length) list.append(sectionLabel(t('mentions.agents')));
+    agents.forEach((agent, index) => list.append(agentRow(agent, index)));
+    if (agents.length && files.length) {
+      const name = projectName();
+      list.append(sectionLabel(name ? t('mentions.files_of').replace('{project}', name) : t('mentions.files')));
+    }
+    files.forEach((file, index) => list.append(fileRow(file, agents.length + index)));
     if (token.query !== lastQuery) selected = 0;
     lastQuery = token.query;selected = Math.min(selected, Math.max(0, rows.length - 1));highlightRow();
   }
@@ -204,7 +248,7 @@ function setupFileMentions() {
     event.preventDefault();event.stopImmediatePropagation();
     const current = results?.query === currentToken()?.query && !pending;
     if (event.key === 'Escape') {dismissed = true;closePanel();}
-    else if (event.key === 'Enter' || event.key === 'Tab') {if (current && rows.length) choose(selected);}
+    else if (event.key === 'Enter' || event.key === 'Tab') {if (rows.length && (current || rows[selected]?.kind === 'agent')) choose(selected);}
     else if (rows.length) {selected = (selected + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;highlightRow();}
   });
   document.addEventListener('pointerdown', event => {if (event.target !== input && !panel.contains(event.target)) {dismissed = true;closePanel();}});

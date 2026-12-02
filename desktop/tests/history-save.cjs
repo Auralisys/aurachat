@@ -91,7 +91,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
   await send('Seconda domanda');await pending('a');
 
   // Meanwhile a brand-new chat is created: its save must not carry A's unsaved turn.
-  await page.click('#btn-new-chat');await send('Nuova chat in parallelo');
+  await page.keyboard.press('Control+n');await send('Nuova chat in parallelo');
   await page.waitForFunction(()=>Object.keys(window.__pending).length===2 || window.__saveErrors.length>0);
   assert.deepEqual(await saveErrors(),[],'Creating a chat must not save the running turn of another chat');
   assert.equal(await page.locator('.msg--error').count(),0);
@@ -123,7 +123,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
 
   // Creating a chat paints its bubble before saving metadata. A second chat
   // can be created while that save waits, without disappearing on its response.
-  await page.click('#btn-new-chat');await page.fill('#composer-input','Creazione lenta');
+  await page.keyboard.press('Control+n');await page.fill('#composer-input','Creazione lenta');
   await page.evaluate(()=>{
     window.__deferSave=true;window.__painted=false;
     document.querySelector('#composer-send').click();
@@ -134,7 +134,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
   assert.equal(await page.locator('#messages').getByText('Creazione lenta',{exact:true}).count(),1);
   assert.equal(await page.evaluate(()=>window.__paintedBeforeSave),true,'The bubble must have a paint opportunity before persistence starts');
   assert.equal(await page.evaluate(id=>!!window.__pending[id],first),false);
-  await page.click('#btn-new-chat');await send('Creazione parallela');
+  await page.keyboard.press('Control+n');await send('Creazione parallela');
   const second=await page.evaluate(()=>state.activeConversationId);
   assert.notEqual(first,second);
   assert.equal(await page.locator('#messages').getByText('Creazione parallela',{exact:true}).count(),1);
@@ -147,7 +147,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
 
   // A failed creation is still recoverable in its original chat, not an error
   // inserted into the conversation the user happens to be reading.
-  await page.click('#btn-new-chat');await page.fill('#composer-input','Creazione da riprovare');
+  await page.keyboard.press('Control+n');await page.fill('#composer-input','Creazione da riprovare');
   await page.evaluate(()=>{window.__deferSave=true;window.__saveWait=null;document.querySelector('#composer-send').click();});
   await page.waitForFunction(()=>!!window.__saveWait);
   const failed=await page.evaluate(()=>state.activeConversationId);

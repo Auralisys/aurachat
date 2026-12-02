@@ -34,6 +34,12 @@ const assert = require('node:assert/strict');
     const count = () => page.evaluate(() => __skillRequests.length);
     const fulfill = (index, skills, truncated = false) => page.evaluate(({index,skills,truncated}) => __skillRequests[index].resolve({skills,truncated}), {index,skills,truncated});
     const open = async () => {await input.focus();await input.fill('/');};
+    const permissionsChanged = async () => {
+      const next = await count();
+      await page.evaluate(() => __listeners['companion-permissions']());
+      assert.equal(await count(), next + 1);
+      return next;
+    };
 
     // Global skills are available in free chats, without granting project access.
     await selectProject(null);await open();await page.waitForFunction(() => __skillRequests.length === 1);
@@ -57,18 +63,19 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => __calls.filter(c => c.cmd === 'chat').length), 0);
     await input.fill('/review task');assert.equal(await chooser.isHidden(), true);
 
-    // Fresh opening refreshes grants/catalog; descriptions stay inert text.
-    await open();await fulfill(1, [skill('review','<img src=x onerror=alert(1)> Review code')]);
+    // Reopening reuses the catalog. A permissions change invalidates it.
+    await open();await options.last().waitFor();assert.equal(await options.count(), 2);
+    assert.equal(await count(), 1);
+    await fulfill(await permissionsChanged(), [skill('review','<img src=x onerror=alert(1)> Review code')]);
     await options.first().waitFor();assert.equal(await chooser.locator('img').count(), 0);
     assert.match(await options.first().textContent(), /<img src=x/);
     await input.fill('/code');await options.first().click();assert.equal(await page.evaluate(() => composerText()), '/review ');
-    await open();await fulfill(2, [skill('review','Code review')]);await options.first().waitFor();
-    await input.fill('/missing');assert.equal(await status.textContent(), locales.it['skills.no_match']);
-    await input.press('Enter');assert.equal(await page.evaluate(() => composerText()), '/missing');
-    await input.press('Escape');await page.evaluate(() => updateComposerControls());assert.equal(await chooser.isHidden(), true);
+    await open();await options.first().waitFor();
+    await input.fill('/missing');assert.equal(await chooser.isHidden(), true);
+    assert.equal(await page.evaluate(() => composerText()), '/missing');
 
     // Duplicates stay ambiguous even when filtering by just one description.
-    await open();await fulfill(3, [skill('review','Only-first'),skill('review','Second',1,'.codex')], true);
+    await open();await fulfill(await permissionsChanged(), [skill('review','Only-first'),skill('review','Second',1,'.codex')], true);
     await options.last().waitFor();await input.fill('/Only-first');assert.equal(await options.count(), 1);
     assert.equal(await options.first().getAttribute('aria-disabled'), 'true');
     assert.match(await status.textContent(), /catalogo è incompleto/);
@@ -76,18 +83,20 @@ const assert = require('node:assert/strict');
     await options.first().click({force:true});assert.equal(await page.evaluate(() => composerText()), '/Only-first');
 
     // A newer request wins even in the same project; a stale project response also loses.
-    await input.press('Escape');await open();const old = (await count()) - 1;
-    await input.press('Escape');await input.focus();await input.fill('/r');const fresh = (await count()) - 1;
+    await input.press('Escape');await page.evaluate(() => updateComposerControls());assert.equal(await chooser.isHidden(), true);
+    await open();const old = await permissionsChanged();
+    await input.fill('/r');const fresh = await permissionsChanged();
     await fulfill(fresh, [skill('recent')]);await options.first().waitFor();await fulfill(old, [skill('retired')]);
     assert.match(await options.first().textContent(), /recent/);
-    await input.press('Escape');await open();const pRequest = (await count()) - 1;
-    await selectProject('q');const qRequest = (await count()) - 1;
+    await input.press('Escape');await open();const pRequest = await permissionsChanged();
+    await selectProject('q');const qRequest = await count() - 1;
+    assert.ok(qRequest > pRequest);assert.equal(await options.count(), 0);
     assert.equal(await page.evaluate(i => __skillRequests[i].project, qRequest), 'q');
     await fulfill(qRequest, [skill('qskill')]);await options.first().waitFor();await fulfill(pRequest, [skill('pskill')]);
     assert.match(await options.first().textContent(), /qskill/);
 
     // Errors can be retried without sending, and active chats determine project scope.
-    await input.press('Escape');await open();const failing = (await count()) - 1;
+    await input.press('Escape');await open();const failing = await permissionsChanged();
     await page.evaluate(index => __skillRequests[index].reject(new Error('denied')), failing);
     await page.locator('#skill-retry').waitFor({state:'visible'});assert.equal(await status.textContent(), locales.it['skills.failed']);
     await page.locator('#skill-retry').click();const retryRequest = (await count()) - 1;

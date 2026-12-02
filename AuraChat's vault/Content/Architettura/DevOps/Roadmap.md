@@ -220,3 +220,74 @@ Dettagli in [[Desktop gateway - Tauri]].
 Da fare: login Mobbin reale, cookie/password WebView2 e macOS da verificare;
 Whisper (whisper.cpp con Vulkan per GPU AMD) non è implementato, la dettatura resta
 su Cohere Transcribe.
+
+## Cantiere v3 e Super agents — 1 dicembre 2026
+
+Punto di ripresa sintetico; la documentazione completa si scrive alla ripresa.
+
+Riferimento visivo approvato e vincolante: anteprima interattiva
+[super-agent-anteprima.html](../../Design/Riferimenti/super-agent-anteprima/super-agent-anteprima.html),
+da aprire nel browser dalla cartella del vault (usa solo i file accanto).
+
+**Integrato e provato** nel branch `lorenzofiorini-hype-aurachat-v3-super-agents`:
+database locale `aurachat.db` (SQLite WAL) come fonte delle letture, outbox e
+sincronizzazione a delta di progetti e conversazioni, lucchetti per le
+riscritture, migrazione v3 con backup, verifica, marcatore e rollback (provata
+solo su dati di prova), schede in linea nei messaggi e kit UI dei Super agents
+(avatar, sigla, colore, stato). Rust: 234 test passati, 0 falliti; UI: 47
+eseguiti, unico fallimento `skills.cjs`, già presente prima del cantiere.
+Dettagli in [[Desktop gateway - Tauri]].
+
+**Lavori parziali**, ognuno su un proprio branch WIP non integrato:
+- `v3-agents`: backend Super agents (schema, validazione, organigramma).
+  **Non compila**: mancano i sottomoduli.
+- `v3-registry`: registro delle sessioni Codex/Claude/Copilot. Lettori scritti
+  ma non ancora inclusi nella build; agente PM non iniziato.
+- `v3-mobile`: regole Firestore versionate (7 test su emulatore, **non
+  pubblicate**), push degli agenti con finestra di 30 minuti nelle Functions (5
+  test, **non distribuite**), protocollo relay 11 e notifiche Windows con
+  avatar (da ricompilare dopo l'ultima modifica). Flutter non iniziato.
+- `v3-ui-a`: barra laterale Super agents, pagina Tutti, impostazioni e
+  organigramma. Solo analisi, nessun codice.
+- `v3-grill`: backend dell'addestramento con nodi di decisione e nuovi campi di
+  `ask_user` (4 test). Nuove schede domanda, piano e pannello a metà.
+
+**Non fatto:** migrazione dei dati reali, deploy di regole e Functions, merge
+dei rami WIP, revisione visiva contro l'anteprima approvata, suite complete, iOS.
+
+**Primo passo alla ripresa:** portare `v3-agents` e `v3-registry` alla
+compilazione, poi completare le altre aree, unire i rami nel branch di
+integrazione, collegarli, fare la revisione visiva e lanciare tutte le suite.
+
+## Cantiere v3 e Super agents — 2 dicembre 2026
+
+Uniti nel branch di integrazione i rami `v3-agents`, `v3-mobile`, `v3-grill` e
+`v3-ui-a`: servizi locali degli agenti con mandati, deleghe, budget, timer e
+diario; regole versionate, push degli agenti con finestra di 30 minuti, relay
+e companion Flutter; card di `ask_user`, piano, addestramento e schede del
+pannello; barra laterale, pagina Tutti, impostazioni, organigramma e chat
+dell'agente. Revisione grafica fatta contro le 8 schermate del prototipo:
+differenze corrette, scostamenti della base elencati in [[Problemi noti]].
+
+Unito anche `v3-registry`: registro in sola lettura delle sessioni Codex,
+Claude Code e Copilot, dossier di ripresa e agente PM, collegato agli agenti
+con `follow_chat` e timer salvati in `aurachat.db`. Il PM cerca anche tra
+tutte le chat AuraChat e nel testo recente delle sessioni esterne
+(`search_chats`) e prepara il dossier inverso, da una
+chat AuraChat a Codex o Claude Code (`chat_dossier`). Avvisa quando il limite
+settimanale di Codex arriva al 90% e, prima di modificare un progetto, segnala
+se un altro strumento ci sta già lavorando. Tutti e cinque i rami di
+lavoro sono ora nel branch di integrazione. Il percorso di migrazione v3 e di
+rollback è pronto e provato su dati sintetici (Firestore finto ed emulatore,
+`desktop/scripts/migration-v3.ps1`, dettagli in [[Desktop gateway - Tauri]]);
+l'esecuzione sui dati reali resta una decisione dell'utente.
+Aggiunte del piano, sezione 12: menzioni `@` dei Super agents in qualsiasi
+chat, con risposta dell'agente in una card e seguito nella sua chat, consenso
+«per 10 minuti» accanto a «una volta» e «per questa chat», chip e card anche
+sul telefono (dettagli in [[Desktop gateway - Tauri]] e
+[[Companion mobile - Flutter]]).
+Suite complete a fine integrazione: Rust 332 riusciti (18 ignorati), UI desktop
+58 su 59 (fallisce solo `skills`, già rotto sulla base), Flutter 137, Functions
+6, regole Firestore 7 su emulatore.
+Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
+Functions, prova su telefoni reali e iOS.

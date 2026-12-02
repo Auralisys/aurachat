@@ -55,7 +55,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
     await pending.filter({hasText:text}).waitFor();
   };
 
-  await page.click('#btn-new-chat');
+  await page.keyboard.press('Control+n');
   await page.fill('#composer-input','Prima domanda');await page.click('#composer-send');
   await page.waitForFunction(()=>Object.keys(window.__runs).length===1);
   await progress('__reasoning','Sto pensando');
