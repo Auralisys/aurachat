@@ -1940,7 +1940,17 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
   ammesso solo quando la richiesta in corso è dell'utente (non di un altro
   agente); segue e smette di seguire con una voce nel diario;
 - solo gli agenti che seguono il registro, con il registro acceso, ricevono i
-  tool `find_sessions`, `session_dossier` e `set_timer`;
+  tool `find_sessions`, `session_dossier`, `set_timer`, `search_chats` e
+  `chat_dossier`;
+- `search_chats` cerca in tutte le chat AuraChat dell'account (FTS5 di
+  `aurachat.db`) e restituisce per ogni risultato il riferimento al messaggio
+  (`conversation_id`, `message_index`), più le sessioni esterne; per queste la
+  ricerca copre titolo, richieste e cartella, non le trascrizioni intere;
+- `chat_dossier` fa il percorso inverso: riassume ciò che è stato fatto in una
+  chat AuraChat (dopo il dossier di partenza, se la chat era stata importata) in
+  un file di passaggio per Codex o Claude Code. Lo strumento predefinito è
+  quello da cui la chat proviene; il comando viene restituito, non eseguito,
+  insieme allo stato verificato del suo limite d'uso;
 - quando una sessione si blocca per un limite d'uso, la scansione scrive un
   avviso con la card del dossier nella chat diretta di ogni PM e lo notifica
   con nome e avatar dell'agente;
@@ -1953,5 +1963,5 @@ Agente PM (`pm.rs`), collegato ai Super agents all'unione:
 
 Non collegato: nessuna vista dell'interfaccia ascolta `ext-sessions-changed`;
 le sessioni compaiono nella card del dossier e nel pannello dell'agente, che si
-aggiorna con `agents-changed`. Verifiche: suite Rust 293 passati, 0 falliti,
+aggiorna con `agents-changed`. Verifiche: suite Rust 294 passati, 0 falliti,
 16 ignorati.
