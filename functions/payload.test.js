@@ -60,8 +60,25 @@ test('agent notices outside the phone watch are never sent', () => {
   // A watch can never last more than 30 minutes past the notice.
   assert.equal(notificationPayload('owner', 'e', agentEvent({ watch: { until: created + WATCH_MS + 1 } })), null);
   assert.equal(notificationPayload('owner', 'e', agentEvent({ created_at: 'now' })), null);
-  assert.equal(watchAllows({ until: created }, created), true);
-  // A turn started while the phone watched still notifies when it ends after the window.
-  assert.equal(watchAllows({ until: created - 10, started: created - 20 }, created), true);
-  assert.equal(watchAllows({ until: created - 10, started: created - 5 }, created), false);
+  assert.equal(watchAllows({ until: created }, created, 'message'), true);
+  // A turn started while the phone watched still notifies when it ends after the window, and what
+  // it needs from the user while it runs; its other messages are not pushed.
+  assert.equal(watchAllows({ until: created - 10, started: created - 20, finished: created - 1 }, created, 'report'), true);
+  assert.equal(watchAllows({ until: created - 10, started: created - 20, finished: null }, created, 'question'), true);
+  assert.equal(watchAllows({ until: created - 10, started: created - 20, finished: null }, created, 'message'), false);
+  assert.ok(notificationPayload('owner', 'e', agentEvent({ kind: 'blocked', watch: { until: created - 10, started: created - 20, finished: null } })));
+  assert.equal(notificationPayload('owner', 'e', agentEvent({ kind: 'report', watch: { until: created - 10, started: created - 20, finished: null } })), null);
+});
+test('the Function accepts every proof the desktop publishes and rejects forged ones (shared cases)', () => {
+  const cases = require('./watch-window.cases.json');
+  const proofs = cases.timeline.filter((step) => step.check && step.proof);
+  assert.ok(proofs.length >= 8);
+  for (const step of proofs) {
+    assert.equal(watchAllows(step.proof, step.at, step.check.kind), true, JSON.stringify(step));
+    const document = agentEvent({ kind: step.check.kind, created_at: step.at, watch: step.proof, conversation_id: step.check.conversation });
+    assert.equal(notificationPayload('owner', 'e', document).data.kind, step.check.kind);
+  }
+  for (const forged of cases.forged) {
+    assert.equal(watchAllows(forged.watch, forged.created_at, forged.kind), false, forged.about);
+  }
 });

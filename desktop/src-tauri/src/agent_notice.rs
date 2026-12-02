@@ -9,6 +9,14 @@ const DEFAULT_COLOR: [u8; 3] = [0x8B, 0x3F, 0xE0];
 /// The avatar of a 48 px toast (`.avatar.lg`) drawn at 4x for high DPI screens.
 pub const AVATAR_PX: u32 = 192;
 const CSS_AVATAR_PX: f64 = 48.0;
+/// First Windows 11 build: its toasts draw `appLogoOverride` in a 60 px box instead of 48 px.
+pub const WINDOWS_11_BUILD: u32 = 22000;
+
+/// Side of the transparent canvas around the `AVATAR_PX` disc, so the disc keeps the 48 px of the
+/// prototype inside the 60 px logo box of Windows 11; Windows 10 (or an unknown build) shows it as is.
+pub fn avatar_canvas(windows_build: Option<u32>) -> u32 {
+    if windows_build.is_some_and(|build| build >= WINDOWS_11_BUILD) { AVATAR_PX * 60 / 48 } else { AVATAR_PX }
+}
 
 /// `parseAgentColor`: `#abc`, `abc`, `#aabbcc` or `aabbcc`; anything else is the default violet.
 pub fn parse_color(text: &str) -> [u8; 3] {
@@ -263,6 +271,19 @@ pub fn light_shell() -> bool {
     result.is_ok() && value != 0
 }
 
+/// `CurrentBuildNumber` of Windows (the version APIs lie without a manifest that lists the OS).
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
+    use windows::{core::w, Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ}};
+    let mut buffer = [0u16; 32];
+    let mut size = (buffer.len() * 2) as u32;
+    let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+        w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as *mut core::ffi::c_void), Some(&mut size)) };
+    if result.is_err() { return None; }
+    let length = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..length]).trim().parse().ok()
+}
+
 /// Writes `bytes` to `path` once (images are named after their content).
 pub fn cached_file(path: &std::path::Path, bytes: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<(), String> {
     if path.exists() { return Ok(()); }
@@ -344,6 +365,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_11_pads_the_avatar_to_keep_the_48_px_disc() {
+        assert_eq!(avatar_canvas(Some(22000)), 240);
+        assert_eq!(avatar_canvas(Some(26100)), 240);
+        assert_eq!(avatar_canvas(Some(19045)), AVATAR_PX);
+        assert_eq!(avatar_canvas(None), AVATAR_PX);
+        // The disc fills 48 of the 60 px Windows 11 logo box.
+        assert_eq!(AVATAR_PX * 60 / avatar_canvas(Some(22631)), 48);
+        #[cfg(windows)]
+        assert!(windows_build().is_some_and(|build| build >= 10240), "build number read from the registry");
+    }
+
+    #[test]
     fn toast_shows_the_agent_like_a_person_with_reply_and_open() {
         let avatar = std::path::Path::new(r"C:\Users\A B\toast\avatar.png");
         let toast = toast_xml(&Toast { name: "Rodrigo & co", body: "Ho finito «Spalletta e ganci» <ok>", via: Some("Lia"),
@@ -385,8 +418,12 @@ mod tests {
         let Ok(dir) = std::env::var("AURACHAT_VISUAL_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        let canvas = avatar_canvas(windows_build());
+        #[cfg(not(windows))]
+        let canvas = avatar_canvas(None);
         for (file, text, name, color) in [("avatar-rodrigo.png", "R", "Rodrigo", "#8B3FE0"), ("avatar-lia.png", "Li", "Lia", "#3F7BE0"), ("avatar-default.png", "", "élodie", "")] {
-            std::fs::write(dir.join(file), avatar_png(text, name, color, AVATAR_PX, AVATAR_PX * 60 / 48).unwrap()).unwrap();
+            std::fs::write(dir.join(file), avatar_png(text, name, color, AVATAR_PX, canvas).unwrap()).unwrap();
         }
         std::fs::write(dir.join("send-dark.png"), send_icon_png([0xDD, 0xDD, 0xDD], 64).unwrap()).unwrap();
         std::fs::write(dir.join("send-light.png"), send_icon_png([0x1F, 0x1F, 0x1F], 64).unwrap()).unwrap();

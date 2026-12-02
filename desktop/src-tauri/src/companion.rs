@@ -93,9 +93,10 @@ pub fn agent_key(agent: &str) -> String { format!("agent:{agent}") }
 struct TurnSpan { started: u64, finished: Option<u64> }
 
 /// Why a phone push is allowed. Published with agent notices so the Cloud Function checks the same
-/// window: `until` is the end of the watch, `started` the turn it still covers past that end.
+/// window: `until` is the end of the watch, `started`/`finished` the turn it still covers past that end
+/// (`finished` absent while it runs). Mirrored by `watchAllows` in functions/payload.js.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WatchProof { pub until: u64, pub started: Option<u64> }
+pub struct WatchProof { pub until: u64, pub started: Option<u64>, pub finished: Option<u64> }
 
 /// Notices that need the user while the followed turn runs (approvals, questions, blocks).
 fn needs_user(kind: &str) -> bool { matches!(kind, "approval-requested" | "question-requested" | "question" | "blocked") }
@@ -142,13 +143,13 @@ impl PushWatches {
         let until = std::iter::once(conversation.to_string()).filter(|chat| !chat.is_empty())
             .chain(agents.iter().map(|agent| agent_key(agent)))
             .filter_map(|key| self.until.get(&key).copied()).max()?;
-        if until >= now { return Some(WatchProof { until, started: None }); }
+        if until >= now { return Some(WatchProof { until, started: None, finished: None }); }
         let turn = self.turns.get(conversation)?;
         let covered = turn.started <= until && match turn.finished {
             Some(finished) => now.saturating_sub(finished) <= TURN_NOTICE_GRACE_MS,
             None => kind == "chat" || needs_user(kind),
         };
-        covered.then_some(WatchProof { until, started: Some(turn.started) })
+        covered.then_some(WatchProof { until, started: Some(turn.started), finished: turn.finished })
     }
 }
 
@@ -183,7 +184,7 @@ fn conversation_agents(app: &tauri::AppHandle, uid: &str, conversation: &str) ->
 }
 
 fn phone_push_proof(kind: &str, conversation: &str, agents: &[String], now: u64) -> Option<WatchProof> {
-    if kind == "notification-smoke" { return Some(WatchProof { until: now, started: None }); }
+    if kind == "notification-smoke" { return Some(WatchProof { until: now, started: None, finished: None }); }
     watches().lock().unwrap().proof(kind, conversation, agents, now)
 }
 
@@ -474,7 +475,7 @@ fn agent_notice_document(notice: &AgentNotice, device: &(String, String), proof:
         "conversation_id":notice.conversation_id,"device_id":device.0,"device_name":device.1,"created_at":now,
         "agent_id":notice.agent_id,"name":name,"avatar_text":crate::agent_notice::monogram(&notice.avatar_text,name),
         "avatar_color":notice.avatar_color,"via":notice.via.as_deref().filter(|via|!via.trim().is_empty()),
-        "watch":{"until":proof.until,"started":proof.started}})
+        "watch":{"until":proof.until,"started":proof.started,"finished":proof.finished}})
 }
 
 /// Notifies a message of a Super agent: always on this computer (unless that chat is on screen), on
@@ -542,8 +543,9 @@ fn windows_agent_toast(app: &tauri::AppHandle, notice: &AgentNotice) -> Result<(
     let name = if notice.name.trim().is_empty() { "AuraChat" } else { notice.name.trim() };
     let mark = toast::monogram(&notice.avatar_text, name);
     let color = toast::parse_color(&notice.avatar_color);
-    let avatar = directory.join(format!("avatar-{:x}.png", Sha256::digest(format!("v1/{AVATAR_PX}/{mark}/{color:?}").as_bytes())));
-    toast::cached_file(&avatar, || toast::avatar_png(&mark, name, &notice.avatar_color, AVATAR_PX, AVATAR_PX))?;
+    let canvas = toast::avatar_canvas(toast::windows_build());
+    let avatar = directory.join(format!("avatar-{:x}.png", Sha256::digest(format!("v2/{AVATAR_PX}/{canvas}/{mark}/{color:?}").as_bytes())));
+    toast::cached_file(&avatar, || toast::avatar_png(&mark, name, &notice.avatar_color, AVATAR_PX, canvas))?;
     let light = toast::light_shell();
     let send = directory.join(if light { "send-light-v2.png" } else { "send-dark-v2.png" });
     toast::cached_file(&send, || toast::send_icon_png(if light { [0x1F, 0x1F, 0x1F] } else { [0xDD, 0xDD, 0xDD] }, 64))?;
@@ -1524,14 +1526,14 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         let allows=|watches:&PushWatches,kind:&str,now:u64|watches.proof(kind,"c",&[],now).is_some();
         assert!(!allows(&watches,"chat",1_000));
         watches.follow(Some("c"),&[],1_000);
-        assert_eq!(watches.proof("chat","c",&[],1_000+PUSH_WATCH_MS),Some(WatchProof{until:1_000+PUSH_WATCH_MS,started:None}));
+        assert_eq!(watches.proof("chat","c",&[],1_000+PUSH_WATCH_MS),Some(WatchProof{until:1_000+PUSH_WATCH_MS,started:None,finished:None}));
         assert!(!allows(&watches,"chat",1_001+PUSH_WATCH_MS));
         assert!(watches.proof("chat","other",&[],1_000).is_none());
         // A turn started while followed still notifies its end after expiry, and what it needs from the user.
         watches.turn_started("c",2_000);
         assert!(allows(&watches,"approval-requested",2_000+3*PUSH_WATCH_MS));
         assert!(!allows(&watches,"message",2_000+3*PUSH_WATCH_MS));
-        assert_eq!(watches.proof("chat","c",&[],2_000+3*PUSH_WATCH_MS),Some(WatchProof{until:1_000+PUSH_WATCH_MS,started:Some(2_000)}));
+        assert_eq!(watches.proof("chat","c",&[],2_000+3*PUSH_WATCH_MS),Some(WatchProof{until:1_000+PUSH_WATCH_MS,started:Some(2_000),finished:None}));
         watches.turn_finished("c",2_000+3*PUSH_WATCH_MS);
         assert!(allows(&watches,"report",2_000+3*PUSH_WATCH_MS+TURN_NOTICE_GRACE_MS));
         assert!(!allows(&watches,"report",2_001+3*PUSH_WATCH_MS+TURN_NOTICE_GRACE_MS));
@@ -1561,7 +1563,7 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         assert!(watches.proof("blocked","direct",&rodrigo,50*60_000).is_some());
         // 13:10: the task ends and its report is pushed, with the proof the Function checks again.
         watches.turn_finished("direct",80*60_000);
-        assert_eq!(watches.proof("report","direct",&rodrigo,80*60_000+5_000),Some(WatchProof{until:w,started:Some(25*60_000)}));
+        assert_eq!(watches.proof("report","direct",&rodrigo,80*60_000+5_000),Some(WatchProof{until:w,started:Some(25*60_000),finished:Some(80*60_000)}));
         // A task started after the window never pushes.
         watches.turn_started("direct",w+1);
         watches.turn_finished("direct",w+2);
@@ -1598,15 +1600,37 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         let notice=AgentNotice{agent_id:"rodrigo".into(),name:" Rodrigo ".into(),avatar_text:"".into(),avatar_color:"#8B3FE0".into(),
             conversation_id:"direct".into(),body:"Ho finito «Spalletta e ganci».\n\nIl modello è pronto.".into(),via:Some(" ".into()),kind:"weird".into()};
         let device=("windows-1".to_string(),"Lo · PC".to_string());
-        let document=agent_notice_document(&notice,&device,WatchProof{until:10,started:Some(5)},20);
+        let document=agent_notice_document(&notice,&device,WatchProof{until:10,started:Some(5),finished:Some(15)},20);
         assert_eq!(document,json!({"kind":"message","title":"Rodrigo","body":"Ho finito «Spalletta e ganci». Il modello è pronto.",
             "conversation_id":"direct","device_id":"windows-1","device_name":"Lo · PC","created_at":20,"agent_id":"rodrigo","name":"Rodrigo",
-            "avatar_text":"R","avatar_color":"#8B3FE0","via":null,"watch":{"until":10,"started":5}}));
+            "avatar_text":"R","avatar_color":"#8B3FE0","via":null,"watch":{"until":10,"started":5,"finished":15}}));
         let blocked=AgentNotice{kind:"blocked".into(),via:Some("Lia".into()),..notice};
-        let document=agent_notice_document(&blocked,&device,WatchProof{until:30,started:None},20);
+        let document=agent_notice_document(&blocked,&device,WatchProof{until:30,started:None,finished:None},20);
         assert_eq!((document["kind"].as_str(),document["via"].as_str(),document["watch"]["started"].is_null()),(Some("blocked"),Some("Lia"),true));
         assert_eq!(agent_key("rodrigo"),"agent:rodrigo");
         assert_eq!(RELAY_PROTOCOL,11);
+    }
+    /// The same timeline drives functions/payload.test.js: every proof published here passes `watchAllows`.
+    #[test]fn watch_window_cases_match_the_function(){
+        let cases:Value=serde_json::from_str(include_str!("../../../functions/watch-window.cases.json")).unwrap();
+        let names=|value:&Value|value.as_array().unwrap().iter().map(|name|name.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let mut watches=PushWatches::default();
+        let mut checked=0;
+        for step in cases["timeline"].as_array().unwrap(){
+            let at=step["at"].as_u64().unwrap();
+            if let Some(follow)=step.get("follow"){watches.follow(follow["conversation"].as_str(),&names(&follow["agents"]),at);}
+            else if let Some(chat)=step["unfollow"].as_str(){watches.unfollow(chat);}
+            else if let Some(chat)=step["turn_started"].as_str(){watches.turn_started(chat,at);}
+            else if let Some(chat)=step["turn_finished"].as_str(){watches.turn_finished(chat,at);}
+            else{
+                let check=&step["check"];
+                let proof=watches.proof(check["kind"].as_str().unwrap(),check["conversation"].as_str().unwrap(),&names(&check["agents"]),at)
+                    .map(|proof|json!({"until":proof.until,"started":proof.started,"finished":proof.finished}));
+                assert_eq!(proof.unwrap_or(Value::Null),step["proof"],"{step}");
+                checked+=1;
+            }
+        }
+        assert!(checked>=15);
     }
     #[test]fn desktop_requests_are_recognized_by_origin_or_id(){
         assert!(request_from_desktop("users/u/devices/d/requests/desktop-x-1-0",&json!({})));
