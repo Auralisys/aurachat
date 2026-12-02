@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show DartPluginRegistrant;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -8,7 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'agent_push.dart';
+import 'history_v3.dart';
 import 'prompt_edit.dart';
+
+export 'history_v3.dart' show HistoryUpdate;
 
 /// Opzioni dell'app Android. Non usarle su iOS: un appId `:android:` è
 /// invalido per Firebase iOS e fa terminare l'app all'avvio.
@@ -19,16 +24,100 @@ const androidFirebaseOptions = FirebaseOptions(
   projectId: 'auralisys-chat',
 );
 
-@pragma('vm:entry-point')
-Future<void> backgroundMessage(RemoteMessage message) async {
-  if (Firebase.apps.isNotEmpty) {
-    return;
-  }
+Future<void> ensureFirebase() async {
+  if (Firebase.apps.isNotEmpty) return;
   // Vedi startAuraChat: le opzioni esplicite valgono solo per Android.
   if (defaultTargetPlatform == TargetPlatform.android) {
     await Firebase.initializeApp(options: androidFirebaseOptions);
   } else {
     await Firebase.initializeApp();
+  }
+}
+
+/// The signed-in user once auth has restored it in this isolate.
+Future<User?> restoredUser() async =>
+    FirebaseAuth.instance.currentUser ??
+    await FirebaseAuth.instance
+        .authStateChanges()
+        .first
+        .timeout(const Duration(seconds: 5), onTimeout: () => null);
+
+Future<void> initializeNotifications(
+  FlutterLocalNotificationsPlugin local, {
+  DidReceiveNotificationResponseCallback? onResponse,
+}) async {
+  await local.initialize(
+    settings: InitializationSettings(
+      android: const AndroidInitializationSettings('ic_notification'),
+      // Il permesso viene chiesto solo dopo il login, in bind().
+      iOS: DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestSoundPermission: false,
+        requestBadgePermission: false,
+        notificationCategories: [agentDarwinCategory],
+      ),
+    ),
+    onDidReceiveNotificationResponse: onResponse,
+    onDidReceiveBackgroundNotificationResponse: agentNotificationResponse,
+  );
+  final android = local
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+  await android?.createNotificationChannel(PushNotifications.channel);
+  await android?.createNotificationChannel(agentChannel);
+}
+
+@pragma('vm:entry-point')
+Future<void> backgroundMessage(RemoteMessage message) async {
+  DartPluginRegistrant.ensureInitialized();
+  await ensureFirebase();
+  // Android receives agent notices data-only and draws them; iOS shows the
+  // APNs alert itself.
+  if (defaultTargetPlatform != TargetPlatform.android) return;
+  final push = AgentPush.fromData(message.data);
+  if (push == null || (await restoredUser())?.uid != push.uid) return;
+  final local = FlutterLocalNotificationsPlugin();
+  await initializeNotifications(local);
+  await showAgentPush(local, push);
+}
+
+/// «Rispondi» on an agent notification, also when the app is not running.
+@pragma('vm:entry-point')
+Future<void> agentNotificationResponse(NotificationResponse response) async {
+  final reply = agentReply(
+    response.actionId,
+    response.input,
+    response.payload,
+  );
+  if (reply == null) return;
+  DartPluginRegistrant.ensureInitialized();
+  await sendAgentReply(FlutterLocalNotificationsPlugin(), reply);
+}
+
+/// Sends a notification reply to the PC as a chat message of that chat.
+Future<void> sendAgentReply(
+  FlutterLocalNotificationsPlugin local,
+  ({AgentPush push, String text}) reply,
+) async {
+  final push = reply.push;
+  try {
+    await ensureFirebase();
+    final user = await restoredUser();
+    // Never send for another account signed in after the push.
+    if (user == null || user.uid != push.uid) {
+      throw StateError('account');
+    }
+    await Companion(
+      user.uid,
+    ).send(push.device, push.conversation, reply.text);
+    await showAgentReply(local, push, reply.text);
+  } catch (_) {
+    await showAgentReply(
+      local,
+      push,
+      'Risposta non inviata: apri AuraChat e riprova. «${reply.text}»',
+    );
   }
 }
 
@@ -83,6 +172,18 @@ String? onlineDeviceReplacement(
   return matches.length == 1 ? matches.single['id'] as String : null;
 }
 
+/// The PC to use: [current] (or the saved one) while it runs relay
+/// protocol 11+, else the most recently seen PC that does (devices are
+/// sorted by `last_seen`). With none, [current] stays so the app can say
+/// to update AuraChat on it.
+String? preferredDevice(List<Map<String, dynamic>> devices, String? current) {
+  final selected = devices.where((d) => d['id'] == current).firstOrNull;
+  if (selected != null && deviceSupported(selected)) return current;
+  return devices.where(deviceSupported).firstOrNull?['id'] as String? ??
+      current ??
+      devices.firstOrNull?['id'] as String?;
+}
+
 /// A live turn is shown only while it is running and the desktop keeps it fresh.
 bool liveTurnRunning(Map<String, dynamic>? turn, [int? now]) =>
     turn != null &&
@@ -115,9 +216,6 @@ Map<String, dynamic>? liveUserBubble(
   return shown ? {'role': 'user', 'content': text, 'attachments': files} : null;
 }
 
-/// Desktops from protocol 7 accept `watch`: phone pushes are opt-in per chat.
-const watchProtocol = 7;
-
 /// Desktops from protocol 10 read phone attachments from `attachment_parts`.
 const attachmentProtocol = 10;
 
@@ -128,29 +226,13 @@ const watchIntervalMs = 240000;
 bool watchDue(int? last, int now) =>
     last == null || now - last >= watchIntervalMs;
 
-List<Map<String, dynamic>> chatIndex(Map<String, dynamic> tree) {
-  final chats = Map<String, dynamic>.from(tree['conversations'] ?? {});
-  final projects = Map<String, dynamic>.from(tree['projects'] ?? {});
-  return chats.entries.map((entry) {
-    final project = projects.entries
-        .where(
-          (p) => ((p.value as Map)['conversation_ids'] as List? ?? []).contains(
-            entry.key,
-          ),
-        )
-        .firstOrNull;
-    return <String, dynamic>{
-      ...Map<String, dynamic>.from(entry.value),
-      'id': entry.key,
-      'project_id': project?.key,
-      'project_name': (project?.value as Map?)?['name'],
-    };
-  }).toList()..sort(
-    (a, b) => ((b['updated_at'] as num?) ?? 0).compareTo(
-      (a['updated_at'] as num?) ?? 0,
-    ),
-  );
-}
+/// The `watch` request for the open chat. An agent chat also carries its
+/// `agent_id`, so the PC follows the agent for 30 minutes: its notices from
+/// any chat it follows reach the phone, as `PushWatches` and the Functions
+/// gate decide (contracts §4.6).
+Map<String, dynamic> watchExtra(Map<String, dynamic>? chat) => {
+  'agent_id': ?watchedAgent(chat),
+};
 
 /// Error reported by the desktop speech model during remote dictation.
 class DictationException implements Exception {
@@ -169,18 +251,93 @@ class Companion {
       db.collection('users').doc(uid);
   CollectionReference<Map<String, dynamic>> get devices =>
       user.collection('devices');
-  Stream<DocumentSnapshot<Map<String, dynamic>>> get index =>
-      user.collection('companion').doc('state').snapshots();
+  // v3 index (contracts §4.7): never `companion/state`.
+  Stream<QuerySnapshot<Map<String, dynamic>>> get projects =>
+      user.collection('projects').snapshots();
+  Stream<QuerySnapshot<Map<String, dynamic>>> get conversations =>
+      user.collection('conversations').snapshots();
+  Stream<QuerySnapshot<Map<String, dynamic>>> get agents =>
+      user.collection('agents').snapshots();
   Stream<QuerySnapshot<Map<String, dynamic>>> liveTurns(String device) =>
       devices.doc(device).collection('live_turns').snapshots();
   Stream<QuerySnapshot<Map<String, dynamic>>> questions(String device) =>
       devices.doc(device).collection('questions').snapshots();
-  Stream<QuerySnapshot<Map<String, dynamic>>> messages(String id) => user
-      .collection('conversations')
-      .doc(id)
-      .collection('messages')
-      .orderBy('sequence')
-      .snapshots(includeMetadataChanges: true);
+
+  /// An open chat under the reader rules of contracts §1: complete versions
+  /// only, confirmed by re-reading the metadata from the server.
+  Stream<HistoryUpdate> history(String id) {
+    final chat = user.collection('conversations').doc(id);
+    final subscriptions = <StreamSubscription<dynamic>>[];
+    HistoryReader<DocumentSnapshot<Map<String, dynamic>>>? reader;
+    Timer? retry;
+    late final StreamController<HistoryUpdate> controller;
+    controller = StreamController<HistoryUpdate>(
+      onListen: () {
+        final current = reader = HistoryReader(
+          data: (doc) => doc.data() ?? const {},
+          decode: decodeMessages,
+          reread: () async {
+            try {
+              final fresh = await chat.get(
+                const GetOptions(source: Source.server),
+              );
+              return (
+                meta: fresh.data(),
+                fromServer: !fresh.metadata.isFromCache,
+              );
+            } on FirebaseException {
+              return null;
+            }
+          },
+          emit: (update) {
+            if (controller.isClosed) return;
+            controller.add(update);
+            if (update.waiting == 'parts') {
+              retry?.cancel();
+              retry = Timer(const Duration(seconds: 2), () => reader?.retry());
+            }
+          },
+          fail: (error) {
+            if (!controller.isClosed) controller.addError(error);
+          },
+        );
+        subscriptions
+          ..add(
+            chat
+                .snapshots(includeMetadataChanges: true)
+                .listen(
+                  (snapshot) => current.metadata(
+                    snapshot.data(),
+                    fromCache: snapshot.metadata.isFromCache,
+                  ),
+                  onError: controller.addError,
+                ),
+          )
+          ..add(
+            chat
+                .collection('messages')
+                .orderBy('sequence')
+                .snapshots(includeMetadataChanges: true)
+                .listen(
+                  (snapshot) => current.messages(
+                    snapshot.docs,
+                    fromCache: snapshot.metadata.isFromCache,
+                  ),
+                  onError: controller.addError,
+                ),
+          );
+      },
+      onCancel: () async {
+        reader?.close();
+        retry?.cancel();
+        for (final subscription in subscriptions) {
+          await subscription.cancel();
+        }
+      },
+    );
+    return controller.stream;
+  }
+
   CollectionReference<Map<String, dynamic>> requests(String device) =>
       devices.doc(device).collection('requests');
   Future<String> send(
@@ -239,12 +396,17 @@ class Companion {
       await db.runTransaction<void>((tx) async {
         final pc = (await tx.get(target)).data();
         final protocol = pc?['protocol'];
+        final meta = (await tx.get(chat)).data();
         if (pc == null ||
             !deviceOnline(pc) ||
             protocol is! int ||
             protocol < SavedPromptEdit.protocol ||
+            protocol < relayProtocol ||
             parts.isNotEmpty && protocol < attachmentProtocol ||
-            !prompt.matchesMetadata((await tx.get(chat)).data()) ||
+            !metadataReady(meta) ||
+            deleted(meta!) ||
+            historyRewriting(meta) ||
+            !prompt.matchesMetadata(meta) ||
             (await tx.get(
                   target.collection('live_turns').doc(conversation),
                 )).data()?['status'] ==
@@ -423,23 +585,32 @@ class Companion {
     }
   }
 
+  /// Message documents to messages. A chunked message is reassembled from
+  /// its first `part_count` parts: a shorter rewrite can leave stale parts
+  /// after them (desktop `sync.rs::fetch_messages`).
   Future<List<Map<String, dynamic>>> decodeMessages(
-    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+    List<DocumentSnapshot<Map<String, dynamic>>> docs,
   ) async {
     final result = <Map<String, dynamic>>[];
     for (final doc in docs) {
-      final value = doc.data();
+      final value = doc.data() ?? const <String, dynamic>{};
       if (value['chunked'] == true) {
+        final count = value['part_count'];
+        if (count is! int || count < 1) {
+          throw StateError('invalid_message_parts');
+        }
         final parts = await doc.reference
             .collection('parts')
             .orderBy(FieldPath.documentId)
             .get();
-        if (parts.docs.length != value['part_count']) {
+        if (parts.docs.length < count) {
           throw StateError('incomplete_message');
         }
-        final message = Map<String, dynamic>.from(
-          jsonDecode(parts.docs.map((p) => p.data()['data'] as String).join()),
-        );
+        final chunks = parts.docs.take(count).map((p) => p.data()['data']);
+        if (chunks.any((chunk) => chunk is! String)) {
+          throw StateError('incomplete_message');
+        }
+        final message = Map<String, dynamic>.from(jsonDecode(chunks.join()));
         if (message['sequence'] != value['sequence']) {
           throw StateError('invalid_message_sequence');
         }
@@ -512,7 +683,7 @@ bool showForegroundNotification(
     data['uid'] == uid &&
     data['kind'] != 'transcription' &&
     !(foreground &&
-        data['kind'] == 'chat' &&
+        (data['kind'] == 'chat' || data['agent_id'] is String) &&
         visibleConversation != null &&
         data['conversation_id'] == visibleConversation &&
         (data['device_id'] == null ||
@@ -542,24 +713,21 @@ class PushNotifications {
     importance: Importance.high,
   );
   Future<void> initialize() async {
-    await local.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('ic_notification'),
-        // Il permesso viene chiesto solo dopo il login, in bind().
-        iOS: DarwinInitializationSettings(
-          requestAlertPermission: false,
-          requestSoundPermission: false,
-          requestBadgePermission: false,
-        ),
-      ),
-      onDidReceiveNotificationResponse: (response) =>
-          open(NotificationTarget.fromPayload(response.payload)),
+    await initializeNotifications(
+      local,
+      onResponse: (response) {
+        final reply = agentReply(
+          response.actionId,
+          response.input,
+          response.payload,
+        );
+        if (reply != null) {
+          unawaited(sendAgentReply(local, reply));
+          return;
+        }
+        open(NotificationTarget.fromPayload(response.payload));
+      },
     );
-    await local
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.createNotificationChannel(channel);
     final launch = await local.getNotificationAppLaunchDetails();
     if (launch?.didNotificationLaunchApp == true) {
       open(
@@ -584,8 +752,13 @@ class PushNotifications {
         _shown.add(id);
         if (_shown.length > 500) _shown.remove(_shown.first);
         try {
+          final agent = AgentPush.fromData(message.data);
+          if (agent != null) {
+            await showAgentPush(local, agent);
+            return;
+          }
           await local.show(
-            id: id.hashCode & 0x7fffffff,
+            id: stableNotificationId(id),
             title: message.notification?.title ?? 'AuraChat',
             body: message.notification?.body,
             notificationDetails: NotificationDetails(

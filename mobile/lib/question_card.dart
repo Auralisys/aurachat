@@ -52,6 +52,37 @@ class _QuestionCardState extends State<QuestionCard> {
       items.length,
       (_) => TextEditingController(),
     );
+    // The recommended answer starts selected, as on desktop (plan §9).
+    for (var i = 0; i < items.length; i++) {
+      final recommended = recommendedOf(items[i]);
+      if (recommended.isEmpty) continue;
+      if (choicesOf(items[i]).isEmpty) {
+        customControllers[i].text = recommended.single;
+      } else {
+        drafts[i].selected.addAll(recommended);
+      }
+    }
+  }
+
+  static List<String> choicesOf(Map<String, dynamic> question) =>
+      (question['choices'] as List? ?? const []).whereType<String>().toList();
+
+  /// `recommended` is one choice, several joined by " | " for multi_select, or
+  /// free text when there are no choices (`questions.rs`).
+  static List<String> recommendedOf(Map<String, dynamic> question) {
+    final value = question['recommended'];
+    if (value is! String || value.trim().isEmpty) return const [];
+    final choices = choicesOf(question);
+    if (choices.isEmpty) return [value];
+    final parts = question['multi_select'] == true
+        ? value.split(' | ')
+        : [value];
+    return parts.where(choices.contains).toList();
+  }
+
+  static String? textOf(Map<String, dynamic> question, String key) {
+    final value = question[key];
+    return value is String && value.trim().isNotEmpty ? value.trim() : null;
   }
 
   @override
@@ -76,8 +107,15 @@ class _QuestionCardState extends State<QuestionCard> {
 
   String get stepLabel {
     final value = step;
-    if (value == null) return 'Domanda';
-    return 'Domanda ${value['current']} di ${value['total']}';
+    final round = widget.question['round'];
+    final parts = [
+      if (round is num && round > 0) 'Giro ${round.toInt()}',
+      value == null
+          ? 'Domanda'
+          : 'Domanda ${value['current']} di ${value['total']}',
+      ?textOf(current, 'title'),
+    ];
+    return parts.join(' · ');
   }
 
   Future<void> respond(String action) async {
@@ -111,8 +149,8 @@ class _QuestionCardState extends State<QuestionCard> {
         'action': action == 'discuss'
             ? 'discuss'
             : action == 'cancel'
-                ? 'cancel'
-                : 'answer',
+            ? 'cancel'
+            : 'answer',
         'answers': [
           for (var i = 0; i < end; i++)
             {
@@ -150,151 +188,213 @@ class _QuestionCardState extends State<QuestionCard> {
     final question = current;
     final questionText = (question['question'] ?? '').toString();
     final multi = question['multi_select'] == true;
-    final choices = (question['choices'] as List? ?? const [])
-        .whereType<String>()
-        .toList();
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: violet.withValues(alpha: .5)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+    final choices = choicesOf(question);
+    final recommended = recommendedOf(question).toSet();
+    final why = textOf(question, 'why');
+    Widget choiceTitle(String choice) => recommended.contains(choice)
+        ? Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  stepLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+              Text(choice),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: violet.withValues(alpha: .25),
+                  borderRadius: BorderRadius.circular(999),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Chiudi',
-                onPressed: submitting ? null : () => respond('cancel'),
-                icon: const Icon(Icons.close_rounded),
+                child: const Text(
+                  'Consigliata',
+                  style: TextStyle(fontSize: 12, color: orchid),
+                ),
               ),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(questionText, style: const TextStyle(height: 1.4)),
-          const SizedBox(height: 8),
-          Text(
-            multi ? 'Puoi selezionare più opzioni.' : 'Seleziona una risposta.',
-            style: const TextStyle(color: muted, fontSize: 12),
-          ),
-          if (choices.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            if (multi)
-              ...choices.map((choice) {
-                final checked = draft.selected.contains(choice);
-                return CheckboxListTile(
-                  value: checked,
-                  onChanged: submitting
-                      ? null
-                      : (value) => setState(() {
-                            if (value == true) {
-                              draft.selected.add(choice);
-                            } else {
-                              draft.selected.remove(choice);
-                            }
-                            error = null;
-                          }),
-                  title: Text(choice),
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                );
-              })
-            else
-              RadioGroup<String>(
-                groupValue: draft.selected.isEmpty
-                    ? null
-                    : draft.selected.first,
-                onChanged: (value) {
-                  if (submitting || value == null) return;
-                  setState(() {
-                    draft.selected
-                      ..clear()
-                      ..add(value);
-                    error = null;
-                  });
-                },
-                child: Column(
-                  children: [
-                    for (final choice in choices)
-                      RadioListTile<String>(
-                        value: choice,
-                        title: Text(choice),
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                  ],
-                ),
-              ),
-          ],
-          const SizedBox(height: 8),
-          TextField(
-            controller: customControllers[index],
-            enabled: !submitting,
-            maxLines: null,
-            minLines: 1,
-            maxLength: 16000,
-            decoration: const InputDecoration(
-              labelText: 'Risposta personalizzata',
-              hintText: 'Scrivi qui la tua risposta…',
-              counterText: '',
-            ),
-            onChanged: (_) => setState(() => error = null),
-          ),
-          if (error != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
+          )
+        : Text(choice);
+    // A Material, not a coloured box: the choice tiles paint their ink on it.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Material(
+        color: panel,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: violet.withValues(alpha: .5)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton(
-                onPressed: submitting ? null : () => respond('discuss'),
-                child: const Text('Discuti'),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      stepLabel,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Chiudi',
+                    onPressed: submitting ? null : () => respond('cancel'),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
               ),
-              if (index > 0)
-                TextButton(
-                  onPressed: submitting
-                      ? null
-                      : () => setState(() {
-                            index--;
-                            error = null;
-                          }),
-                  child: const Text('Indietro'),
+              const SizedBox(height: 4),
+              Text(
+                questionText,
+                style: const TextStyle(
+                  height: 1.4,
+                  fontWeight: FontWeight.w600,
                 ),
-              TextButton(
-                onPressed: submitting ? null : () => respond('skip'),
-                child: const Text('Salta'),
               ),
-              FilledButton(
-                onPressed: submitting ? null : () => respond('answer'),
-                child: Text(
-                  submitting
-                      ? 'Invio…'
-                      : batch && !isLast
+              const SizedBox(height: 8),
+              Text(
+                multi
+                    ? 'Puoi selezionare più opzioni.'
+                    : 'Seleziona una risposta.',
+                style: const TextStyle(color: muted, fontSize: 12),
+              ),
+              if (choices.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                if (multi)
+                  ...choices.map((choice) {
+                    final checked = draft.selected.contains(choice);
+                    return CheckboxListTile(
+                      value: checked,
+                      onChanged: submitting
+                          ? null
+                          : (value) => setState(() {
+                              if (value == true) {
+                                draft.selected.add(choice);
+                              } else {
+                                draft.selected.remove(choice);
+                              }
+                              error = null;
+                            }),
+                      title: choiceTitle(choice),
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                    );
+                  })
+                else
+                  RadioGroup<String>(
+                    groupValue: draft.selected.isEmpty
+                        ? null
+                        : draft.selected.first,
+                    onChanged: (value) {
+                      if (submitting || value == null) return;
+                      setState(() {
+                        draft.selected
+                          ..clear()
+                          ..add(value);
+                        error = null;
+                      });
+                    },
+                    child: Column(
+                      children: [
+                        for (final choice in choices)
+                          RadioListTile<String>(
+                            value: choice,
+                            title: choiceTitle(choice),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+              if (why != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  key: const ValueKey('question-why'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ink,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Perché la consiglio',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: orchid,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        why,
+                        style: const TextStyle(height: 1.4, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextField(
+                controller: customControllers[index],
+                enabled: !submitting,
+                maxLines: null,
+                minLines: 1,
+                maxLength: 16000,
+                decoration: const InputDecoration(
+                  labelText: 'Risposta personalizzata',
+                  hintText: 'Scrivi qui la tua risposta…',
+                  counterText: '',
+                ),
+                onChanged: (_) => setState(() => error = null),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: submitting ? null : () => respond('discuss'),
+                    child: const Text('Parliamone'),
+                  ),
+                  if (index > 0)
+                    TextButton(
+                      onPressed: submitting
+                          ? null
+                          : () => setState(() {
+                              index--;
+                              error = null;
+                            }),
+                      child: const Text('Indietro'),
+                    ),
+                  TextButton(
+                    onPressed: submitting ? null : () => respond('skip'),
+                    child: const Text('Salta'),
+                  ),
+                  FilledButton(
+                    onPressed: submitting ? null : () => respond('answer'),
+                    child: Text(
+                      submitting
+                          ? 'Invio…'
+                          : batch && !isLast
                           ? 'Avanti'
                           : 'Invia',
-                ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

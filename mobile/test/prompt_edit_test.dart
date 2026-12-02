@@ -160,6 +160,12 @@ void main() {
         (db) => db.docs[source] = {...history[2], 'attachments': []},
         (db) => db.docs['$pc/live_turns/chat'] = {'status': 'running'},
         (db) => db.docs[pc]!['protocol'] = 9,
+        // Relay protocol 11 and the v3 reader rules (contracts §1, §4.7).
+        (db) => db.docs[pc]!['protocol'] = 10,
+        (db) => db.docs[chat]!.remove('synced_at'),
+        (db) => db.docs[chat]!.remove('message_count'),
+        (db) => db.docs[chat]!['deleted_at'] = 101,
+        (db) => db.docs[chat]!['writing'] = {'from': 0, 'epoch': 2},
         (db) => db.docs[pc]!['remote_enabled'] = false,
         (db) => db.current = false,
       ]) {
@@ -180,7 +186,7 @@ void main() {
   );
 
   test(
-    'protocol 6 accepts text edits; older PCs and desktop-only files fail closed',
+    'relay protocol 11 accepts text edits; older PCs and desktop-only files fail closed',
     () async {
       final db = _Store();
       final api = Companion('u', firestore: db);
@@ -194,12 +200,13 @@ void main() {
       );
       db.docs[pc]!['protocol'] = 5;
       await expectLater(send(first), throwsA(isA<EditUnavailable>()));
-      db.docs[pc]!['protocol'] = 6;
+      db.docs[pc]!['protocol'] = 10;
+      await expectLater(send(first), throwsA(isA<EditUnavailable>()));
+      db.docs[pc]!['protocol'] = 11;
       final id = await send(first);
       final request = db.writes['$pc/requests/$id']!;
       expect(request['edit_index'], 0);
       expect(request.containsKey('attachment_parts'), isFalse);
-      db.docs[pc]!['protocol'] = 10;
       for (final file in [
         {'name': 'note', 'path': r'C:\local\note', 'content': ''},
         {'name': 'big.png', 'mime_type': 'image/png', 'data': 'A' * 1048576},
@@ -226,11 +233,11 @@ class _Store extends Fake implements FirebaseFirestore {
   bool current = true;
   final docs = <String, Json>{
     pc: {
-      'protocol': 10,
+      'protocol': 11,
       'remote_enabled': true,
       'last_seen': DateTime.now().millisecondsSinceEpoch,
     },
-    chat: {'updated_at': 100, 'message_count': history.length},
+    chat: {'updated_at': 100, 'message_count': history.length, 'synced_at': 1},
     source: history[2],
   };
   final writes = <String, Json>{};

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:aurachat_mobile/app.dart';
 import 'package:aurachat_mobile/companion.dart';
+import 'package:aurachat_mobile/history_v3.dart';
 
 // Real cloud and real desktop/model. Sign in once in the installed app before
 // running; no passwords, model credentials or authentication bypasses in tests.
@@ -58,10 +59,12 @@ void main() {
         isTrue,
         reason: 'La risposta reale del desktop deve comparire nell’app.',
       );
-      final index = await api.user.collection('companion').doc('state').get();
-      final chats = chatIndex(
-        Map<String, dynamic>.from(index.data()?['tree'] ?? {}),
-      );
+      final conversations = await api.user.collection('conversations').get();
+      final projects = await api.user.collection('projects').get();
+      final chats = buildIndex(
+        projects: {for (final d in projects.docs) d.id: d.data()},
+        conversations: {for (final d in conversations.docs) d.id: d.data()},
+      ).chats;
       final fixture = chats.firstWhere(
         (c) => c['title'].toString().startsWith('[Test connessione Android]'),
       );

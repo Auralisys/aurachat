@@ -35,6 +35,7 @@ class TurnHistory extends StatelessWidget {
                 'tool',
                 'agent',
                 'approval',
+                'card',
               ].contains(e['kind']),
             )
             .toList();
@@ -107,6 +108,16 @@ class TurnHistory extends StatelessWidget {
         flush();
         prose(position);
         cursor = position;
+      }
+      // Cards (contracts §4.6) stand alone at their offset, as on desktop;
+      // the phone shows every type with the `title`/`text` fallback.
+      if (event['kind'] == 'card') {
+        if (event['id'] is! String) continue;
+        flush();
+        parts.add(
+          InlineCard(key: ValueKey('card-${event['id']}'), event: event),
+        );
+        continue;
       }
       if (group.isEmpty) groupOffset = position;
       group.add(event);
@@ -385,3 +396,49 @@ const _actionLabels = {
   'read_browser_tab': 'Leggi pagina',
   'interact_browser_tab': 'Usa la pagina',
 };
+
+/// A Super agents card (dossier, report, proposal…) as its readable
+/// fallback: bold `title`, then `text` or `summary`. The actions live on
+/// the PC, where the typed renderers are.
+class InlineCard extends StatelessWidget {
+  const InlineCard({super.key, required this.event});
+  final Map event;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = event['card'] is Map ? event['card'] as Map : const {};
+    String field(String key) => card[key] is String ? card[key] as String : '';
+    final title = field('title');
+    final text = field('text').isNotEmpty ? field('text') : field('summary');
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: input),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title.isNotEmpty)
+            Text(
+              title,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
+                height: 1.4,
+                color: textColor,
+              ),
+            ),
+          if (title.isNotEmpty && text.isNotEmpty) const SizedBox(height: 4),
+          if (text.isNotEmpty)
+            Text(
+              text,
+              style: const TextStyle(color: muted, fontSize: 14, height: 1.5),
+            ),
+        ],
+      ),
+    );
+  }
+}

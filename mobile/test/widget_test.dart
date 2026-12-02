@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aurachat_mobile/app.dart';
 import 'package:aurachat_mobile/companion.dart';
+import 'package:aurachat_mobile/history_v3.dart';
 
 void main() {
   test('reconnects only an offline alias to one online version of the same Windows name', () {
@@ -14,32 +15,31 @@ void main() {
     expect(onlineDeviceReplacement([...devices, {...devices.last,'id':'ambiguous'}],'old',100010),isNull);
     expect(onlineDeviceReplacement([{...devices.first,'name':'Other PC'},devices.last],'old',100010),isNull);
   });
-  test(
-    'device liveness expires and chat index preserves project ownership',
-    () {
-      expect(
-        deviceOnline({'last_seen': 1000, 'remote_enabled': true}, 2000),
-        isTrue,
-      );
-      expect(deviceOnline({'last_seen': 1000}, 47000), isFalse);
-      final index = chatIndex({
-        'conversations': {
-          'a': {'title': 'A', 'updated_at': 1},
-          'b': {'title': 'B', 'updated_at': 2},
-        },
-        'projects': {
-          'p': {
-            'name': 'Project',
-            'conversation_ids': ['a'],
-          },
-        },
-      });
-      expect(index.first['id'], 'b');
-      expect(index.last['project_id'], 'p');
-      expect(index.last['project_name'], 'Project');
-      expect(index.first['project_id'], isNull);
-    },
-  );
+  test('device liveness expires', () {
+    expect(
+      deviceOnline({'last_seen': 1000, 'remote_enabled': true}, 2000),
+      isTrue,
+    );
+    expect(deviceOnline({'last_seen': 1000}, 47000), isFalse);
+  });
+  test('the phone prefers PCs on relay protocol 11 and keeps an outdated one '
+      'only when no PC is current', () {
+    final devices = <Map<String, dynamic>>[
+      {'id': 'old', 'protocol': 10},
+      {'id': 'new', 'protocol': 11},
+      {'id': 'newer', 'protocol': 12},
+    ];
+    expect(preferredDevice(devices, 'newer'), 'newer');
+    expect(preferredDevice(devices, 'old'), 'new');
+    expect(preferredDevice(devices, 'gone'), 'new');
+    expect(preferredDevice(devices, null), 'new');
+    expect(preferredDevice([devices.first], null), 'old');
+    expect(preferredDevice([devices.first], 'saved'), 'saved');
+    expect(preferredDevice(const [], 'saved'), 'saved');
+    expect(deviceSupported({'protocol': 10}), isFalse);
+    expect(deviceSupported({'protocol': 11}), isTrue);
+    expect(deviceSupported(const {}), isFalse);
+  });
   test('live turns count only while running and fresh', () {
     const now = 100000;
     expect(
@@ -97,6 +97,19 @@ void main() {
     expect(watchDue(now - watchIntervalMs, now), isTrue);
     // Pushes stay enabled 30 minutes after a signal, well beyond the cadence.
     expect(watchIntervalMs * 2, lessThan(30 * 60000));
+  });
+  test('an agent chat signal also follows its agent for the watch window', () {
+    expect(watchExtra({'id': 'lia-direct', 'agent_id': 'lia'}), {
+      'agent_id': 'lia',
+    });
+    expect(watchExtra({'id': 'c', 'agent_id': 'lia', 'title': 'Task'}), {
+      'agent_id': 'lia',
+    });
+    // The team chat and ordinary chats watch only themselves.
+    expect(watchExtra({'type': 'team_management', 'agent_id': null}), isEmpty);
+    expect(watchExtra({'id': 'c'}), isEmpty);
+    expect(watchExtra({'agent_id': ''}), isEmpty);
+    expect(watchExtra(null), isEmpty);
   });
   testWidgets(
     'login validates empty fields without attempting authentication',

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'agent_avatar.dart';
 import 'aura_icons.dart';
+import 'history_v3.dart' show agentChat;
 
 // Shared with the flat shell in desktop/ui/styles.css.
 const ink = Color(0xff1b191f),
@@ -653,12 +655,16 @@ class ChatLibrary extends StatefulWidget {
     required this.chats,
     required this.onSelect,
     required this.onNew,
+    this.agents = const {},
     this.selectedId,
     this.query = '',
     this.working = const {},
   });
   final Map<String, dynamic> projects;
   final List<Map<String, dynamic>> chats;
+
+  /// Live Super agents by id (`ChatIndex.agents`).
+  final Map<String, Map<String, dynamic>> agents;
   final ValueChanged<Map<String, dynamic>> onSelect;
   final ValueChanged<String?> onNew;
   final String? selectedId;
@@ -670,10 +676,151 @@ class ChatLibrary extends StatefulWidget {
 
 class _ChatLibraryState extends State<ChatLibrary> {
   final expanded = <String>{};
+
+  /// Agents by `position`, each with its direct chat (null until the PC
+  /// publishes it) and its other chats; then the team chat, if any.
+  List<Widget> agentSection(String query) {
+    bool matches(Map<String, dynamic> chat) =>
+        (chat['title'] ?? '').toString().toLowerCase().contains(query);
+    final agents = widget.agents.values.toList()
+      ..sort((a, b) {
+        final order = ((a['position'] as num?) ?? 0).compareTo(
+          (b['position'] as num?) ?? 0,
+        );
+        return order != 0
+            ? order
+            : (a['name'] ?? '').toString().compareTo(
+                (b['name'] ?? '').toString(),
+              );
+      });
+    final rows = <Widget>[];
+    for (final agent in agents) {
+      final id = agent['id'] as String;
+      final name = (agent['name'] as String?)?.trim();
+      final direct = widget.chats
+          .where((c) => c['id'] == '$id-direct')
+          .firstOrNull;
+      final others = widget.chats
+          .where((c) => c['agent_id'] == id && c['id'] != '$id-direct')
+          .toList();
+      final nameMatches = (name ?? '').toLowerCase().contains(query);
+      final shownOthers = query.isEmpty || nameMatches
+          ? others
+          : others.where(matches).toList();
+      if (query.isNotEmpty && !nameMatches && shownOthers.isEmpty) continue;
+      final role = (agent['role'] as String?)?.trim() ?? '';
+      rows
+        ..add(
+          ListTile(
+            key: ValueKey('agent-$id'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            minLeadingWidth: 28,
+            horizontalTitleGap: 12,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            selected: direct != null && widget.selectedId == direct['id'],
+            selectedTileColor: panel,
+            selectedColor: textColor,
+            enabled: direct != null,
+            leading: AgentAvatar(
+              AgentLook.of(agent, fallbackName: 'Agente'),
+              paused: agent['state'] == 'paused',
+            ),
+            title: Text(
+              name == null || name.isEmpty ? 'Agente' : name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, height: 1.3),
+            ),
+            subtitle: direct == null || role.isNotEmpty
+                ? Text(
+                    direct == null ? 'Chat non ancora disponibile' : role,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 13),
+                  )
+                : null,
+            trailing: direct != null && widget.working.contains(direct['id'])
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                  )
+                : null,
+            onTap: direct == null ? null : () => widget.onSelect(direct),
+          ),
+        )
+        ..addAll(shownOthers.map((c) => chatRow(c, indent: 40)));
+    }
+    final team = widget.chats
+        .where(
+          (c) =>
+              c['type'] == 'team_management' &&
+              (query.isEmpty || matches(c) || 'team'.contains(query)),
+        )
+        .firstOrNull;
+    if (team != null) {
+      rows.add(
+        ListTile(
+          key: const ValueKey('agent-team'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          minLeadingWidth: 28,
+          horizontalTitleGap: 12,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          selected: widget.selectedId == team['id'],
+          selectedTileColor: panel,
+          selectedColor: textColor,
+          leading: const SizedBox(
+            width: 28,
+            child: Icon(Icons.groups_2_outlined, size: 22, color: muted),
+          ),
+          title: Text(
+            (team['title'] as String?)?.trim().isNotEmpty == true
+                ? team['title'] as String
+                : 'Team',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 16, height: 1.3),
+          ),
+          trailing: widget.working.contains(team['id'])
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 1.6),
+                )
+              : null,
+          onTap: () => widget.onSelect(team),
+        ),
+      );
+    }
+    if (rows.isEmpty) return const [];
+    return [
+      const Padding(
+        padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
+        child: Text(
+          'Super agents',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.3,
+            fontWeight: FontWeight.w600,
+            color: muted,
+          ),
+        ),
+      ),
+      ...rows,
+      const SizedBox(height: 16),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = widget.query.trim().toLowerCase();
-    final matches = widget.chats
+    // Agent and team chats live in the agents section only (contracts §4.6).
+    final chats = widget.chats.where((c) => !agentChat(c)).toList();
+    final matches = chats
         .where(
           (c) => (c['title'] ?? '').toString().toLowerCase().contains(query),
         )
@@ -695,6 +842,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
+        ...agentSection(query),
         if (projects.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
@@ -710,7 +858,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
           ),
           ...projects.map((p) {
             final open = expanded.contains(p.key) || query.isNotEmpty;
-            final children = widget.chats
+            final children = chats
                 .where(
                   (c) =>
                       c['project_id'] == p.key &&
