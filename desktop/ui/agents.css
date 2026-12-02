@@ -318,7 +318,10 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-card .sa-note-s { padding:0 4px; }
 .sa-rep-name { padding:0 !important; background:none !important; font:inherit; font-weight:600; color:var(--c-text); border-radius:4px; }
 .sa-rep-name:hover { text-decoration:underline; }
-.sa-rep-blocked { color:var(--c-warning); }
+.chat-card.sa-card :is(ul, ol) { margin:0; padding:0; list-style:none; }
+.chat-card.sa-card li { margin:0; padding:0; }
+.chat-card.sa-card :is(p, dl, dd) { margin:0; }
 .sa-change-err { display:block; font-size:12px; line-height:1.5; color:var(--c-error); }
 .sa-decided { align-items:center; }
 .sa-btn.is-busy { opacity:.7; cursor:progress; }
+.sa-peer .agent-avatar.is-paused { filter:none; }

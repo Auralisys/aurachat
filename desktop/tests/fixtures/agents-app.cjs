@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const ui = resolve(__dirname, '..', '..', 'ui');
 const locales = JSON.parse(readFileSync(resolve(ui, 'locales', 'it.json'), 'utf8'));
 
-async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, reducedMotion = 'no-preference', messages = {}, setup = null} = {}) {
+async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, reducedMotion = 'no-preference', messages = {}, setup = null, align = false} = {}) {
   const browser = await chromium.launch({channel:'msedge', headless:true});
   const context = await browser.newContext({viewport:{width, height}, deviceScaleFactor:1, timezoneId:'UTC', locale:'it-IT', reducedMotion});
   const page = await context.newPage();
@@ -17,11 +17,13 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
   page.on('console', message => {if (message.type() === 'error' && !/favicon|ERR_FILE_NOT_FOUND/.test(message.text())) errors.push(message.text());});
   await page.clock.setFixedTime(new Date(Date.UTC(2026, 11, 1, 11, 52)));
   await page.addInitScript({path:resolve(__dirname, 'agents-fixture.js')});
-  await page.addInitScript(({locales, messages, sidebarWidth, setup}) => {
+  await page.addInitScript(({locales, messages, sidebarWidth, setup, align}) => {
     if (sidebarWidth) localStorage.setItem('aurachat.sidebarWidth', String(sidebarWidth));
     const fixture = window.__agentsFixture;
     const listeners = new Map();
     window.__emit = (name, payload) => (listeners.get(name) || []).forEach(callback => callback({event:name, payload}));
+    if (align) fixture.alignPrototype();
+    if (setup) new Function(setup)();
     const chats = [];
     for (const agent of fixture.agents) {
       chats.push({id:agent.direct_chat_id, title:agent.name, type:'chat', agent_id:agent.id, updated_at:agent.last_used_at, messages:messages[agent.direct_chat_id] || []});
@@ -48,8 +50,7 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
         return null;
       }},
     };
-    if (setup) new Function(setup)();
-  }, {locales, messages, sidebarWidth, setup:setup ? `(${setup})()` : null});
+  }, {locales, messages, sidebarWidth, align, setup:setup ? `(${setup})()` : null});
   await page.goto(pathToFileURL(resolve(ui, 'index.html')).href);
   await page.locator('#boot-splash').waitFor({state:'hidden'});
   await page.locator('#sa-agent-list .sa-agent').first().waitFor();

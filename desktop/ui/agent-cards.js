@@ -160,15 +160,14 @@
         h('div', {class:'sa-pc-head'}, card.agent_id ? avatarOf(card.agent_id) : null, h('span', {class:'sa-pc-title', text:title}), time(event.at || card.at)),
         h('ul', {class:'sa-rep'}, ...rows.map(row => {
           const name = nameOf(row.agent_id) || row.name || row.agent_id || '';
-          const parts = [row.done, row.doing].filter(Boolean).join(' · ');
+          const parts = [row.done, row.doing, row.blocked].filter(Boolean).join(' · ');
           return h('li', {}, avatarOf(row.agent_id, name),
             h('span', {},
               byId(row.agent_id)
                 ? h('button', {type:'button', class:'sa-rep-name', dataset:{saKey:`rep-${row.agent_id}`}, title:tx('agents.card.report.open', {name}),
                   onclick:() => ui.openAgentChat(row.agent_id, 'direct')}, name)
                 : h('b', {text:name}),
-              ` ${parts}`,
-              row.blocked ? h('span', {class:'sa-rep-blocked'}, `${parts ? ' · ' : ''}${tx('agents.card.report.blocked', {text:row.blocked})}`) : null));
+              ` ${parts}`));
         })),
         h('div', {class:'sa-pc-foot', text:[count('agents.card.report.summary', rows.length), card.to_agent ? tx('agents.card.report.no_notice') : ''].filter(Boolean).join(' · ')}),
       ];

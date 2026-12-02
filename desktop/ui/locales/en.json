@@ -1166,7 +1166,6 @@
   "agents.card.report.title": "Report for {name}",
   "agents.card.report.title_you": "Report for you",
   "agents.card.report.open": "Open {name}’s chat",
-  "agents.card.report.blocked": "stuck: {text}",
   "agents.card.report.summary_one": "Sums up {n} report",
   "agents.card.report.summary_other": "Sums up {n} reports",
   "agents.card.report.no_notice": "no notification for you",

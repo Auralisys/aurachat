@@ -1166,7 +1166,6 @@
   "agents.card.report.title": "Resoconto per {name}",
   "agents.card.report.title_you": "Resoconto per te",
   "agents.card.report.open": "Apri la chat di {name}",
-  "agents.card.report.blocked": "fermo: {text}",
   "agents.card.report.summary_one": "Riassume {n} resoconto",
   "agents.card.report.summary_other": "Riassume {n} resoconti",
   "agents.card.report.no_notice": "nessuna notifica per te",
