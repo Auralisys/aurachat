@@ -51,8 +51,12 @@ Slash picker nel composer con skill reali del progetto, stato vuoto esplicito.
 
 Il vetro e selettivo, non un medaglione per ogni icona. Come nelle immagini
 ufficiali ChatGPT iPhone, la superficie del composer e condivisa: allega,
-permessi, modello e dettatura sono icone semplici, senza dischi o bordi.
-L'invio conserva un unico disco pieno viola; stop rimane un controllo pieno.
+permessi, modello e dettatura sono icone semplici chiare (#F5F0FF), senza
+dischi o bordi. Invio, stop e conferma della dettatura sono l'unico disco
+bianco (#F5F0FF, glifo #1B191F), come nel prototipo approvato; l'invio
+disabilitato usa #3A3542 con glifo #9D97A6. L'occhio della password resta
+un'icona semplice chiara. Il login usa gia il logo ufficiale
+(`mobile/assets/logo.svg`, identico a `desktop/ui/assets/logo-auralisys.svg`).
 `GlassSurface` e `RoundButton` danno vetro satinato ai controlli flottanti di
 navigazione e a Nuova chat, con sfondo sfocato, tinta neutra e bordo discreto.
 Pannelli e bolle restano opachi. Anche l'icona della voce Skill esistente usa

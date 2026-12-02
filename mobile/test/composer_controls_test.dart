@@ -77,11 +77,23 @@ void main() {
           Colors.transparent,
         );
       }
+      expect(button.style!.foregroundColor!.resolve({}), textColor);
     }
+    // Send is the white 40 px disc with an ink glyph, as in the prototype.
     final send = tester.widget<IconButton>(
       find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
     );
-    expect(send.style!.backgroundColor!.resolve({}), violet);
+    expect(send.style!.backgroundColor!.resolve({}), textColor);
+    expect(send.style!.foregroundColor!.resolve({}), ink);
+    expect(
+      send.style!.backgroundColor!.resolve({WidgetState.disabled}),
+      raised,
+    );
+    expect(send.style!.foregroundColor!.resolve({WidgetState.disabled}), faint);
+    expect(
+      tester.getSize(find.byTooltip('Invia messaggio')),
+      const Size(40, 40),
+    );
     // Controls are icons: the selected model name stays out of the card.
     expect(find.text('Alpha'), findsNothing);
     await tester.tap(find.byTooltip('Dettatura'));
@@ -298,6 +310,15 @@ void main() {
     );
     await render(true);
     expect(find.byTooltip('Interrompi risposta'), findsOneWidget);
+    final stop = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.stop_rounded),
+    );
+    expect(stop.style!.backgroundColor!.resolve({}), textColor);
+    expect(stop.style!.foregroundColor!.resolve({}), ink);
+    expect(
+      tester.getSize(find.widgetWithIcon(IconButton, Icons.stop_rounded)),
+      const Size(48, 48),
+    );
     expect(find.byTooltip('Invia in coda'), findsNothing);
     await tester.enterText(
       find.byKey(const ValueKey('chat-composer')),

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:aurachat_mobile/app.dart';
 import 'package:aurachat_mobile/companion.dart';
 import 'package:aurachat_mobile/history_v3.dart';
+import 'package:aurachat_mobile/ui.dart';
 
 void main() {
   test('reconnects only an offline alias to one online version of the same Windows name', () {
@@ -122,4 +123,20 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('login password eye is a plain light icon on a 48 px target', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(theme: auraTheme(), home: const Login()),
+    );
+    final eye = find.widgetWithIcon(IconButton, Icons.visibility_outlined);
+    final button = tester.widget<IconButton>(eye);
+    expect(button.style!.foregroundColor!.resolve({}), textColor);
+    expect(button.style!.backgroundColor, isNull);
+    expect(tester.getSize(eye), const Size(48, 48));
+    await tester.tap(eye);
+    await tester.pump();
+    expect(find.byTooltip('Nascondi password'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

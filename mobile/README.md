@@ -96,8 +96,11 @@ possono impedire la visualizzazione. Il logout rimuove la registrazione push.
 sfondo (12 dp), tinta scura traslucida, riflesso diagonale e bordo leggero.
 Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
 chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
-Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi;
-invio usa un disco pieno viola e stop un disco pieno neutro. Anche l'icona
+Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,
+con glifo chiaro #F5F0FF come l'occhio della password nel login. Invio, stop e
+invio della dettatura sono un disco bianco #F5F0FF con glifo #1B191F (invio
+disabilitato: #3A3542 con glifo #9D97A6), come nel prototipo approvato. Il login
+mostra il logo ufficiale (`assets/logo.svg` = `desktop/ui/assets/logo-auralisys.svg`). Anche l'icona
 Skill gia presente nella sidebar, i medaglioni degli allegati e i badge dei
 commenti usano il glass. Pannelli e bolle restano opachi. PC/progetto sono testo
 nell'intestazione, non chip; non vengono introdotti nuovi controlli o funzioni.

@@ -15,7 +15,9 @@ const ink = Color(0xff1b191f),
     violet = Color(0xff8b3fe0),
     orchid = Color(0xffbb93fb),
     textColor = Color(0xfff5f0ff),
-    muted = Color(0xffb4aebd);
+    muted = Color(0xffb4aebd),
+    raised = Color(0xff3a3542), // Prototype --hi: disabled send disc.
+    faint = Color(0xff9d97a6); // Prototype --t3: disabled send glyph.
 
 ThemeData auraTheme() => ThemeData(
   useMaterial3: true,
@@ -289,6 +291,8 @@ class RoundButton extends StatelessWidget {
   );
 }
 
+/// Composer control: plain by default; [_ComposerButton.disc] is the white
+/// 40 px disc (48 px target) of send, stop and dictation confirm.
 class _ComposerButton extends StatelessWidget {
   const _ComposerButton({
     super.key,
@@ -296,9 +300,16 @@ class _ComposerButton extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.glyph,
-    this.foregroundColor = muted,
-    this.backgroundColor = Colors.transparent,
-  });
+    this.foregroundColor = textColor,
+  }) : backgroundColor = Colors.transparent;
+
+  const _ComposerButton.disc({
+    required this.icon,
+    required this.label,
+    this.onPressed,
+  }) : glyph = null,
+       foregroundColor = ink,
+       backgroundColor = textColor;
 
   final IconData icon;
   final String label;
@@ -313,10 +324,12 @@ class _ComposerButton extends StatelessWidget {
     style: IconButton.styleFrom(
       foregroundColor: foregroundColor,
       backgroundColor: backgroundColor,
-      disabledForegroundColor: muted.withValues(alpha: .6),
+      disabledForegroundColor: backgroundColor == Colors.transparent
+          ? muted.withValues(alpha: .6)
+          : faint,
       disabledBackgroundColor: backgroundColor == Colors.transparent
           ? Colors.transparent
-          : textColor.withValues(alpha: .09),
+          : raised,
       minimumSize: const Size.square(40),
       fixedSize: const Size.square(40),
       padding: EdgeInsets.zero,
@@ -716,9 +729,7 @@ class AuraComposer extends StatelessWidget {
           (micActive ||
               !preparing &&
                   (controller.text.trim().isNotEmpty || hasAttachments));
-      final send = _ComposerButton(
-        backgroundColor: violet,
-        foregroundColor: Colors.white,
+      final send = _ComposerButton.disc(
         label: micBusy
             ? 'Trascrizione in corso'
             : micActive
@@ -737,9 +748,7 @@ class AuraComposer extends StatelessWidget {
             : null,
         icon: Icons.arrow_upward_rounded,
       );
-      final stop = _ComposerButton(
-        backgroundColor: muted.withValues(alpha: .18),
-        foregroundColor: textColor,
+      final stop = _ComposerButton.disc(
         label: 'Interrompi risposta',
         onPressed: onStop,
         icon: Icons.stop_rounded,
@@ -804,34 +813,34 @@ class AuraComposer extends StatelessWidget {
                         icon: Icons.add_rounded,
                       ),
                       if (showControls)
-                      ComposerDropdown(
-                        key: const ValueKey('composer-permissions'),
-                        icon: Icons.shield_outlined,
-                        label: permissionLabel,
-                        choices: permissions,
-                        selected: selectedPermission,
-                        enabled: !busy,
-                        onSelected: (value) =>
-                            onPermissionSelected?.call(value),
-                      ),
+                        ComposerDropdown(
+                          key: const ValueKey('composer-permissions'),
+                          icon: Icons.shield_outlined,
+                          label: permissionLabel,
+                          choices: permissions,
+                          selected: selectedPermission,
+                          enabled: !busy,
+                          onSelected: (value) =>
+                              onPermissionSelected?.call(value),
+                        ),
                     ],
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showControls)
-                      ComposerDropdown(
-                        key: const ValueKey('composer-model'),
-                        icon: Icons.auto_awesome_rounded,
-                        label: 'Modello: $modelName',
-                        choices: models,
-                        selected: selectedModel,
-                        enabled: online && !busy,
-                        onSelected: (value) => onModelSelected?.call(value),
-                      ),
+                        ComposerDropdown(
+                          key: const ValueKey('composer-model'),
+                          icon: Icons.auto_awesome_rounded,
+                          label: 'Modello: $modelName',
+                          choices: models,
+                          selected: selectedModel,
+                          enabled: online && !busy,
+                          onSelected: (value) => onModelSelected?.call(value),
+                        ),
                       if (showMic)
                         _ComposerButton(
-                          foregroundColor: micActive ? orchid : muted,
+                          foregroundColor: micActive ? orchid : textColor,
                           label: micBusy
                               ? 'Trascrizione in corso'
                               : micActive

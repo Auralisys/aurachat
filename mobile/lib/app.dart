@@ -222,6 +222,9 @@ class _LoginState extends State<Login> {
                           tooltip: obscured
                               ? 'Mostra password'
                               : 'Nascondi password',
+                          style: IconButton.styleFrom(
+                            foregroundColor: textColor,
+                          ),
                           onPressed: () => setState(() => obscured = !obscured),
                           icon: Icon(
                             obscured
