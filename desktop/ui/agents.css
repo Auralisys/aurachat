@@ -115,7 +115,7 @@
 .sa-member__name span { font-size:12.5px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sa-member__status { display:flex; align-items:center; gap:6px; min-width:0; font-size:13.5px; line-height:20px; color:var(--c-muted); }
 .sa-member__status .sa-txt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.sa-member__status .sa-i { width:14px; height:14px; }
+.sa-member__status .sa-i, .sa-member__status .sa-ticks .sa-i { width:14px !important; height:14px !important; }
 .sa-member__meta { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sa-member__actions { display:flex; align-items:center; gap:2px; flex:none; }
 .sa-member.is-paused .sa-member__name b { color:var(--c-muted); }
