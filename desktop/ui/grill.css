@@ -293,6 +293,7 @@
 .grill-avatars .avrow button { width:64px; min-height:0; display:grid; justify-items:center; gap:5px; padding:8px 0 6px; border-radius:var(--radius-lg); font-size:12px; color:var(--c-text-muted); transition:background-color 120ms ease-out,color 120ms ease-out; }
 .grill-avatars .avrow button > span:last-child { max-width:60px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .grill-avatars .avrow button:hover { background:var(--c-raised); color:var(--c-text); }
+.grill-avatars .avrow .agent-avatar.is-paused { filter:none; }
 @media (prefers-reduced-motion:reduce) {
   .gpane .cm,.gpane .cm__act,.gpane .seg .icon-btn,.grill-avatars .avrow button { transition:none; }
   .gpane .spin { animation:none; }

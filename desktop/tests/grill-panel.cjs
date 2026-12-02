@@ -225,6 +225,8 @@ const assert = require('node:assert/strict');
     const tool = page.locator('#panel-open-team');
     await tool.waitFor();
     assert.equal(await page.locator('#browser-empty [data-panel-tool]').count(), 6);
+    assert.deepEqual(await page.locator('#browser-empty .panel-tools > button').evaluateAll(tiles => tiles.slice(0, 3).map(tile => tile.id || tile.dataset.panelTool)),
+      ['panel-open-team', 'plan', 'panel-open-git'], 'prototype order: Super agents, Piano, then the standard tools');
     assert.equal(await tool.locator('.panel-tool__title').textContent(), 'Super agents');
     assert.equal(await tool.locator('.panel-tool__info').textContent(), 'Nuovo · 6 agenti · 2 ti aspettano');
     assert.equal(await tool.locator('kbd').textContent(), 'Ctrl+Shift+U');

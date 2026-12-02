@@ -648,6 +648,9 @@ function renderGrillNewTab() {
     button = grillPanelEl('button', 'is-new');button.type = 'button';button.id = 'panel-open-team';
     button.onclick = () => openPanelSection('team');
     tools.prepend(button);
+    // Prototype order: Super agents, Piano, then the standard tools.
+    const plan = tools.querySelector('[data-panel-tool="plan"]');
+    if (plan) button.after(plan);
   }
   button._grill = signature;
   const text = grillPanelEl('span', 'panel-tool__text'), info = grillPanelEl('span', 'panel-tool__info');
