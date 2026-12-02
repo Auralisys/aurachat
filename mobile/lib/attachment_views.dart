@@ -206,7 +206,7 @@ class _ImageTile extends StatelessWidget {
           Positioned(
             top: 0,
             right: 0,
-            child: _RemoveButton(name: file.name, onPressed: onRemove, scrim: true),
+            child: _RemoveButton(name: file.name, onPressed: onRemove),
           ),
         ],
       ),
@@ -261,40 +261,15 @@ class _FileTile extends StatelessWidget {
 }
 
 class _RemoveButton extends StatelessWidget {
-  const _RemoveButton({
-    required this.name,
-    required this.onPressed,
-    this.scrim = false,
-  });
+  const _RemoveButton({required this.name, required this.onPressed});
   final String name;
   final VoidCallback onPressed;
-  // Over a photo the cross needs its own dark disc to stay visible.
-  final bool scrim;
-
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Rimuovi $name',
+  Widget build(BuildContext context) => RoundButton(
+    compact: true,
+    label: 'Rimuovi $name',
     onPressed: onPressed,
-    style: IconButton.styleFrom(
-      fixedSize: const Size.square(40),
-      minimumSize: const Size.square(40),
-      padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      shape: const CircleBorder(),
-      foregroundColor: scrim ? Colors.white : muted,
-    ),
-    icon: scrim
-        ? const DecoratedBox(
-            decoration: BoxDecoration(
-              color: Color(0x99000000),
-              shape: BoxShape.circle,
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(3),
-              child: Icon(Icons.close_rounded, size: 16),
-            ),
-          )
-        : const Icon(Icons.close_rounded, size: 18),
+    icon: Icons.close_rounded,
   );
 }
 
@@ -326,14 +301,13 @@ class _FileIcon extends StatelessWidget {
   const _FileIcon();
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => SizedBox(
     width: 36,
     height: 36,
-    decoration: BoxDecoration(
-      color: violet.withValues(alpha: .18),
+    child: GlassSurface(
       borderRadius: BorderRadius.circular(10),
+      child: const Icon(Icons.description_outlined, size: 18, color: orchid),
     ),
-    child: const Icon(Icons.description_outlined, size: 18, color: orchid),
   );
 }
 
@@ -652,14 +626,11 @@ class _SourceTile extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(8, 18, 8, 16),
             child: Column(
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: violet.withValues(alpha: .18),
-                    shape: BoxShape.circle,
+                SizedBox.square(
+                  dimension: 48,
+                  child: GlassSurface(
+                    child: Icon(icon, size: 24, color: textColor),
                   ),
-                  child: Icon(icon, size: 24, color: orchid),
                 ),
                 const SizedBox(height: 10),
                 Text(

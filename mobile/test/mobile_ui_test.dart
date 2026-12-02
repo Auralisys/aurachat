@@ -1,8 +1,172 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aurachat_mobile/ui.dart';
 
 void main() {
+  testWidgets('glass respects accessibility settings without losing actions', (
+    tester,
+  ) async {
+    var taps = 0;
+    Future<void> render({
+      bool highContrast = false,
+      bool accessibleNavigation = false,
+      bool enabled = true,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: auraTheme(),
+        home: MediaQuery(
+          data: MediaQueryData(
+            highContrast: highContrast,
+            accessibleNavigation: accessibleNavigation,
+            disableAnimations: true,
+          ),
+          child: Scaffold(
+            body: RoundButton(
+              label: 'Apri menu',
+              icon: Icons.menu_rounded,
+              onPressed: enabled ? () => taps++ : null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await render();
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(
+      tester.getSemantics(find.byType(IconButton)),
+      matchesSemantics(
+        tooltip: 'Apri menu',
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasTapAction: true,
+        hasFocusAction: true,
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(IconButton)),
+    );
+    await tester.pump();
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, 1);
+    await render(highContrast: true);
+    expect(find.byType(BackdropFilter), findsNothing);
+    await tester.tap(find.byTooltip('Apri menu'));
+    expect(taps, 2);
+    await render(accessibleNavigation: true);
+    expect(find.byType(BackdropFilter), findsNothing);
+    await render(enabled: false);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    await tester.tap(find.byTooltip('Apri menu'));
+    expect(taps, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('glass blurs only its clipped backdrop and keeps readable ink', (
+    tester,
+  ) async {
+    const key = ValueKey('glass-pixels');
+    for (final emphasized in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: auraTheme(),
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: key,
+              child: SizedBox(
+                width: 200,
+                height: 100,
+                child: Stack(
+                  children: [
+                    const Row(
+                      children: [
+                        Expanded(
+                          child: ColoredBox(
+                            color: Colors.black,
+                            child: SizedBox(height: 100),
+                          ),
+                        ),
+                        Expanded(
+                          child: ColoredBox(
+                            color: Colors.white,
+                            child: SizedBox(height: 100),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Positioned(
+                      left: 60,
+                      top: 20,
+                      width: 80,
+                      height: 60,
+                      child: GlassSurface(
+                        emphasized: emphasized,
+                        child: const Center(
+                          child: SizedBox.square(
+                            dimension: 8,
+                            child: ColoredBox(color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(key),
+      );
+      final pixels = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(pixels, isNotNull);
+      Color pixel(int x, int y) {
+        final offset = (y * 200 + x) * 4;
+        return Color.fromARGB(
+          pixels!.getUint8(offset + 3),
+          pixels.getUint8(offset),
+          pixels.getUint8(offset + 1),
+          pixels.getUint8(offset + 2),
+        );
+      }
+
+      expect(pixel(60, 20), Colors.black); // Outside the rounded clip.
+      expect(pixel(100, 50), Colors.white); // Foreground is not blurred.
+      expect(pixel(80, 40), isNot(pixel(120, 40))); // Backdrop still shows.
+      final transition = (pixel(98, 40).r - pixel(102, 40).r).abs();
+      final distant = (pixel(80, 40).r - pixel(120, 40).r).abs();
+      expect(transition, lessThan(distant / 2));
+      for (final foreground in [textColor, orchid]) {
+        final contrast =
+            (foreground.computeLuminance() + .05) /
+            (pixel(120, 40).computeLuminance() + .05);
+        expect(
+          contrast,
+          greaterThanOrEqualTo(foreground == textColor ? 4.5 : 3),
+        );
+      }
+    }
+  });
+
   testWidgets('navigation controls stay circular in a wide leading slot', (
     tester,
   ) async {

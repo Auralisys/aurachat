@@ -47,6 +47,22 @@ dettagli espandibili per comando e agente, nessun reasoning inventato. Il
 loader descrive il passo corrente; gli stati terminali non continuano a girare.
 Slash picker nel composer con skill reali del progetto, stato vuoto esplicito.
 
+## Mobile — controlli glass, 2 dicembre 2026
+
+Su richiesta esplicita, i controlli tondi e le pillole di azione sostituiscono
+il pieno scuro con vetro satinato: sfondo sfocato, tinta neutra traslucida,
+riflesso leggero e bordo luminoso. `GlassSurface` e `RoundButton` centralizzano
+il materiale; Nuova chat e invio conservano l'accento viola. Pannelli, campo
+di testo e bolle restano opachi, senza stratificare blur. Anche l'icona della
+voce Skill esistente usa il materiale; la voce e la sua azione non cambiano.
+PC/progetto rimangono testo nell'intestazione, non vengono aggiunti chip.
+
+Target da 48 dp anche quando il disco e da 40 dp; la toolbar va a capo sui
+telefoni stretti con stop e invio in coda. Contrasto elevato/navigazione
+assistita usano il materiale opaco. Nessuna animazione decorativa, nuova route
+o modifica delle azioni. Il vetro usa API Flutter stabili, non platform view
+Apple o shader sperimentali; non richiede un aggiornamento di Flutter/Dart.
+
 ## Desktop — lettura e streaming
 
 Adattamento dei comportamenti di DeepSeek Harness, senza sostituire identita
