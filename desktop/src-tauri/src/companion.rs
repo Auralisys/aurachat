@@ -1097,6 +1097,20 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
                 request["revision"].as_str().map(String::from),request["message"].as_str().map(String::from),
                 Some(id.into()),Some(uid.into())).await;
         },
+        // `@` on the phone: the same read-only search as the PC, inside the project's authorized folders.
+        // A new chat has no saved conversation yet, so it names its project.
+        "project_paths"=>{
+            let project={
+                let tree=state.data.lock().unwrap();
+                match request["project_id"].as_str().filter(|p|!p.is_empty()) {
+                    Some(project)=>tree.projects.iter().find(|p|p.id==project),
+                    None=>tree.projects.iter().find(|p|p.conversations.iter().any(|c|c.id==id)),
+                }.map(|p|p.id.clone()).ok_or("project_not_found")?
+            };
+            let query=request["query"].as_str().unwrap_or("").to_string();
+            drop(account);
+            return crate::search_project_paths(app.state::<AppState>(),project,query).await;
+        },
         "chat_recap"=>{
             if state.data.lock().unwrap().find_conversation(id).is_none() {return Err("conversation_not_found".into());}
             return Ok(shell_recap(app.state::<Arc<crate::managed_shells::Shells>>().list(uid,id)));
