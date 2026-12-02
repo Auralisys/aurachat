@@ -15,8 +15,10 @@ import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'attachment_views.dart';
+import 'agent_avatar.dart';
 import 'companion.dart';
 import 'composer_attachments.dart';
+import 'history_v3.dart';
 import 'ui.dart';
 import 'turn_history.dart';
 import 'skill_picker.dart';
@@ -303,13 +305,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   // Prompt the chat opened on, frozen when its messages first arrive.
   int? landingAnchor;
   late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
-  deviceSubscription;
-  late final StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>
-  indexSubscription;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? messageSubscription,
-      approvalSubscription,
+  deviceSubscription,
+      projectSubscription,
+      conversationSubscription,
+      agentSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? approvalSubscription,
       questionSubscription,
       liveSubscription;
+  StreamSubscription<HistoryUpdate>? messageSubscription;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
   requestSubscription;
   final List<Map<String, dynamic>> devices = [];
@@ -318,7 +321,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       approvals = [],
       questions = [];
   Map<String, Map<String, dynamic>> liveTurns = {};
-  Map<String, dynamic> tree = {};
+  // v3 index sources (contracts §4.7): never `companion/state`.
+  Map<String, Map<String, dynamic>>? projectDocs, conversationDocs;
+  Map<String, Map<String, dynamic>> agentDocs = {};
+  ChatIndex index = const ChatIndex();
   String? deviceId,
       conversationId,
       projectId,
@@ -406,7 +412,39 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   };
   Map<String, dynamic>? get device =>
       devices.where((d) => d['id'] == deviceId).firstOrNull;
-  bool get online => device != null && deviceOnline(device!);
+
+  /// Reachable and on relay protocol 11+: older PCs are ignored (§4.7).
+  bool get online =>
+      device != null && deviceOnline(device!) && deviceSupported(device!);
+  bool get deviceOutdated => device != null && !deviceSupported(device!);
+  Map<String, dynamic>? get currentChat =>
+      chats.where((c) => c['id'] == conversationId).firstOrNull;
+  Map<String, Map<String, dynamic>> get agents => index.agents;
+
+  void rebuildIndex() {
+    final projects = projectDocs, conversations = conversationDocs;
+    if (projects == null || conversations == null) return;
+    index = buildIndex(
+      projects: projects,
+      conversations: conversations,
+      agents: agentDocs,
+    );
+    chats = index.chats;
+    notificationIndexReady = true;
+  }
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>> listenIndex(
+    Stream<QuerySnapshot<Map<String, dynamic>>> source,
+    void Function(Map<String, Map<String, dynamic>> docs) store,
+  ) => source.listen((snapshot) {
+    if (!mounted) return;
+    setState(() {
+      store({for (final doc in snapshot.docs) doc.id: doc.data()});
+      rebuildIndex();
+    });
+    openNotification();
+  }, onError: fail);
+
   @override
   void initState() {
     super.initState();
@@ -440,11 +478,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             (a['last_seen'] as num?) ?? 0,
           ),
         );
-        deviceId ??=
-            prefs.getString('device_${widget.user.uid}') ??
-            devices.firstOrNull?['id'];
+        deviceId = busy && deviceId != null
+            ? deviceId
+            : preferredDevice(
+                devices,
+                deviceId ?? prefs.getString('device_${widget.user.uid}'),
+              );
         if (!busy) {
-          deviceId = onlineDeviceReplacement(devices, deviceId) ?? deviceId;
+          final replacement = onlineDeviceReplacement(devices, deviceId);
+          if (devices.any(
+            (d) => d['id'] == replacement && deviceSupported(d),
+          )) {
+            deviceId = replacement;
+          }
         }
         push.visibleDevice = deviceId;
         loading = false;
@@ -461,17 +507,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       }
       openNotification();
     }, onError: fail);
-    indexSubscription = api.index.listen((snapshot) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        tree = Map<String, dynamic>.from(snapshot.data()?['tree'] ?? {});
-        chats = chatIndex(tree);
-        notificationIndexReady = true;
-      });
-      openNotification();
-    }, onError: fail);
+    projectSubscription = listenIndex(
+      api.projects,
+      (docs) => projectDocs = docs,
+    );
+    conversationSubscription = listenIndex(
+      api.conversations,
+      (docs) => conversationDocs = docs,
+    );
+    agentSubscription = listenIndex(api.agents, (docs) => agentDocs = docs);
     clock = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted) {
         setState(() {});
@@ -481,17 +525,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   /// Tells the desktop what is open on the phone. A chat signal enables its
-  /// completion pushes for 30 minutes; any signal makes the relay responsive.
+  /// completion pushes for 30 minutes; an agent chat's signal also follows
+  /// its agent (`agent:{id}`); any signal makes the relay responsive.
   void signalWatch() {
     final target = deviceId;
     final current = device;
     if (!push.foreground || target == null || current == null) return;
-    if (!deviceOnline(current) ||
-        ((current['protocol'] as num?)?.toInt() ?? 0) < watchProtocol) {
-      return;
-    }
+    if (!deviceOnline(current) || !deviceSupported(current)) return;
     final conversation = conversationId;
-    final key = '$target/${conversation ?? ''}';
+    final extra = conversation == null
+        ? const {'notify': false}
+        : watchExtra(currentChat);
+    final key = '$target/${conversation ?? ''}/${extra['agent_id'] ?? ''}';
     final now = DateTime.now().millisecondsSinceEpoch;
     if (!watchDue(watchSent[key], now)) return;
     watchSent[key] = now;
@@ -502,7 +547,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             conversation ?? const Uuid().v4(),
             '',
             action: 'watch',
-            extra: conversation == null ? const {'notify': false} : const {},
+            extra: extra,
           )
           .then<void>((_) {}, onError: (_) => watchSent.remove(key)),
     );
@@ -519,7 +564,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       subscription.cancel();
     }
     deviceSubscription.cancel();
-    indexSubscription.cancel();
+    projectSubscription.cancel();
+    conversationSubscription.cancel();
+    agentSubscription.cancel();
     messageSubscription?.cancel();
     approvalSubscription?.cancel();
     questionSubscription?.cancel();
@@ -846,60 +893,62 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (chat == null) {
       return;
     }
-    var latestSnapshot = 0;
     messageSubscription = api
-        .messages(conversationId!)
+        .history(conversationId!)
         .listen(
-          (snapshot) async {
+          (update) {
             if (!mounted || version != loadVersion) return;
-            final revision = ++latestSnapshot;
-            if (editHistoryReady) setState(() => editHistoryReady = false);
-            try {
-              final decoded = await api.decodeMessages(snapshot.docs);
-              if (!mounted ||
-                  version != loadVersion ||
-                  revision != latestSnapshot) {
-                return;
-              }
-              final wasLoading = loadingMessages;
-              final follow =
-                  wasLoading ||
-                  !scroll.hasClients ||
-                  scroll.positions.length == 1 &&
-                      scroll.position.extentAfter < 100;
-              // A chat at rest opens on its last exchange; one with a turn running,
-              // waiting or queued opens at the bottom, where it is moving.
-              final atRest =
-                  !(busy && requestConversation == conversationId) &&
-                  !liveRunning &&
-                  (currentQueue?.drafts.isEmpty ?? true) &&
-                  (currentGuides?.items.isEmpty ?? true);
+            final decoded = update.messages;
+            if (update.waiting == 'deleted') {
+              openLibrary();
+              setState(() => error = 'Questa chat è stata eliminata sul PC.');
+              return;
+            }
+            if (decoded == null) {
+              // Reader rules: keep what is shown until a complete version;
+              // a chat before its first complete push shows as empty.
               setState(() {
-                messages = decoded;
-                editHistoryReady =
-                    !snapshot.metadata.isFromCache &&
-                    decoded.indexed.every(
-                      (entry) => entry.$2['sequence'] == entry.$1,
-                    );
-                loadingMessages = false;
-                if (wasLoading) {
-                  landingAnchor = atRest ? lastPromptIndex(decoded) : null;
+                editHistoryReady = false;
+                if (update.waiting == 'missing' ||
+                    update.waiting == 'not_ready') {
+                  loadingMessages = false;
                 }
               });
-              // The list lands by itself when it is built; later snapshots only
-              // follow the bottom if the user is already there.
-              if (follow && !wasLoading) {
-                scrollToBottom(animated: scroll.hasClients);
+              return;
+            }
+            final wasLoading = loadingMessages;
+            final follow =
+                wasLoading ||
+                !scroll.hasClients ||
+                scroll.positions.length == 1 &&
+                    scroll.position.extentAfter < 100;
+            // A chat at rest opens on its last exchange; one with a turn running,
+            // waiting or queued opens at the bottom, where it is moving.
+            final atRest =
+                !(busy && requestConversation == conversationId) &&
+                !liveRunning &&
+                (currentQueue?.drafts.isEmpty ?? true) &&
+                (currentGuides?.items.isEmpty ?? true);
+            setState(() {
+              messages = decoded;
+              editHistoryReady =
+                  update.confirmed &&
+                  decoded.indexed.every(
+                    (entry) => entry.$2['sequence'] == entry.$1,
+                  );
+              loadingMessages = false;
+              if (wasLoading) {
+                landingAnchor = atRest ? lastPromptIndex(decoded) : null;
               }
-            } catch (e) {
-              if (version == loadVersion && revision == latestSnapshot) {
-                fail(e);
-              }
+            });
+            // The list lands by itself when it is built; later snapshots only
+            // follow the bottom if the user is already there.
+            if (follow && !wasLoading) {
+              scrollToBottom(animated: scroll.hasClients);
             }
           },
           onError: (Object e) {
             if (!mounted || version != loadVersion) return;
-            latestSnapshot++;
             editHistoryReady = false;
             fail(e);
           },
@@ -1441,12 +1490,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               leading: const Icon(Icons.computer_outlined),
               title: Text(d['name'] ?? 'Computer'),
               subtitle: Text(
-                deviceOnline(d) ? 'Disponibile' : 'Non raggiungibile',
+                !deviceSupported(d)
+                    ? 'Aggiorna AuraChat sul PC'
+                    : deviceOnline(d)
+                    ? 'Disponibile'
+                    : 'Non raggiungibile',
               ),
               trailing: d['id'] == deviceId
                   ? const Icon(Icons.check, color: orchid)
                   : null,
-              onTap: busy
+              onTap: busy || !deviceSupported(d)
                   ? null
                   : () {
                       selectDevice(d['id']);
@@ -1514,10 +1567,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             liveTurn: activeLive,
             anyRunning: workingChats.isNotEmpty || busy,
             messagesStream: api
-                .messages(id)
-                .map(
-                  (snapshot) => snapshot.docs.map((doc) => doc.data()).toList(),
-                ),
+                .history(id)
+                .map((update) => update.messages)
+                .where((messages) => messages != null)
+                .cast<List<Map<String, dynamic>>>(),
             liveStream: target == null
                 ? null
                 : api
@@ -1629,8 +1682,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Map<String, dynamic> get projects =>
-      Map<String, dynamic>.from(tree['projects'] ?? {});
+  Map<String, dynamic> get projects => index.projects;
 
   String? get permissionMode =>
       (device?['project_permissions'] as Map?)?[projectId] as String?;
@@ -1938,6 +1990,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   Widget library({bool inDrawer = false, String query = ''}) => ChatLibrary(
     projects: projects,
     chats: chats,
+    agents: agents,
     selectedId: conversationId,
     query: query,
     working: workingChats,
@@ -1988,6 +2041,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       child: ChatLibrary(
                         projects: projects,
                         chats: chats,
+                        agents: agents,
                         query: query,
                         working: workingChats,
                         onSelect: (chat) {
@@ -2387,7 +2441,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   ),
                   if (!online && !loading)
                     notice(
-                      device?['remote_enabled'] == false
+                      deviceOutdated
+                          ? outdatedPcMessage
+                          : device?['remote_enabled'] == false
                           ? 'Collegamento remoto da abilitare sul PC.'
                           : 'Apri AuraChat sul PC per inviare messaggi.',
                       'Scegli PC',
@@ -2454,6 +2510,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                     in visibleMessages.indexed)
                                   MessageView(
                                     message: message,
+                                    byline: AgentByline.of(
+                                      message,
+                                      chat: currentChat,
+                                      agents: agents,
+                                    ),
                                     onEdit:
                                         canEdit &&
                                             SavedPromptEdit.answered(
@@ -2517,6 +2578,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                             .isNotEmpty))
                                   MessageView(
                                     live: true,
+                                    byline: AgentByline.of(
+                                      const {'role': 'assistant'},
+                                      chat: currentChat,
+                                      agents: agents,
+                                    ),
                                     onStopAgent: (id) => action(
                                       'stop_agent',
                                       extra: {'agent_id': id},
@@ -2952,23 +3018,81 @@ class MessageView extends StatelessWidget {
     this.onStopAgent,
     this.onStopShell,
     this.onEdit,
+    this.byline,
   });
   final Map<String, dynamic> message;
   final bool live;
   final ValueChanged<String>? onStopAgent, onStopShell;
   final VoidCallback? onEdit;
+
+  /// The Super agent that wrote an assistant message; null for AuraChat.
+  final AgentByline? byline;
   @override
   Widget build(BuildContext context) {
     final user = message['role'] == 'user';
     if (!user) {
+      final turn = TurnHistory(
+        message: message,
+        live: live,
+        onStopAgent: onStopAgent,
+        onStopShell: onStopShell,
+      );
+      final author = byline;
       return Padding(
         padding: const EdgeInsets.only(bottom: 28),
-        child: TurnHistory(
-          message: message,
-          live: live,
-          onStopAgent: onStopAgent,
-          onStopShell: onStopShell,
-        ),
+        child: author == null
+            ? turn
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    container: true,
+                    label: [author.name, ?author.subtitle].join(', '),
+                    excludeSemantics: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          AgentAvatar(
+                            author.look,
+                            size: 24,
+                            paused: author.paused,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              author.name,
+                              key: const ValueKey('message-author'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                          ),
+                          if (author.subtitle case final via?) ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                via,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: muted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  turn,
+                ],
+              ),
       );
     }
     final content = message['content'] as String? ?? '';

@@ -36,6 +36,7 @@ mod sync;
 mod migration_v3;
 mod super_agents;
 mod registry;
+mod agent_notice;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
