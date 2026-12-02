@@ -181,6 +181,13 @@ impl AgentTurn {
         }
     }
 
+    /// A turn stopped by the user: still charged, its tasks fail (on drop).
+    pub fn cancel(self, usage: &Usage) {
+        if !self.acting { return; }
+        let (tokens, cost) = (usage.total_tokens as i64, usage.cost_usd.unwrap_or(0.0));
+        if let Err(error) = self.db.write(|tx| record_usage(tx, &self.agent, tokens, cost)) { eprintln!("Super agent turn: {error}"); }
+    }
+
     fn idle(&self) {
         let next = if self.db.read(|c| over_budget(c, &self.agent)).unwrap_or(false) { json!({"kind":"blocked","reason":"budget","since":now()}) } else { json!({"kind":"idle"}) };
         if let (Ok(activity), Some(app)) = (set_activity(&self.db, &self.agent, next), &self.app) { emit_activity(app, &self.agent, &activity); }

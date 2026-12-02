@@ -1038,6 +1038,17 @@ pub async fn chat_completion_steered(
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() { return Err("base_url non configurata".into()); }
     let mut history = compaction::saved_history(messages);
+    // v3:agents — a Super agent's chat: its compiled profile after the app instructions, its memories before the request.
+    if let Some(runtime) = runtime.as_ref() {
+        if let Some(context) = crate::super_agents::runtime::turn_context(runtime, messages) {
+            crate::super_agents::tools::remember_request(&runtime.owner, &runtime.conversation, messages);
+            if let Some(memory) = context.memory {
+                let at = history.iter().rposition(|m| m["role"] == "user").unwrap_or(history.len());
+                history.insert(at, serde_json::json!({"role":"system","content":memory}));
+            }
+            history.insert(0, serde_json::json!({"role":"system","content":context.system}));
+        }
+    }
     let plan = runtime.is_some().then(|| crate::plan::current(messages));
     if runtime.is_some() {
         history.insert(0, serde_json::json!({"role":"system","content":"Use ask_user for interactive questions and decisions. For multiple questions whose text/options are already known, send ONE call with questions:[{question,choices,multi_select},...] so the UI moves between them locally and returns all answers together. Never split a known questionnaire into one tool call per question. Only genuinely dependent questions requiring earlier answers need a new call; optional step:{current,total} marks those. UI supplies custom answers, Skip, Discuss and close. Do not add them as choices. Ambiguous custom answers require clarification; skipped or unasked questions are not approved. Discuss pauses the planned action. Respect the exact answers. A compact user message summarizing the questionnaire is added automatically; do not repeat it unnecessarily."}));
@@ -1256,6 +1267,8 @@ impl Completion<'_> {
             let mut created_chats = 0;
             let mut desktop = crate::computer::DesktopUse::default();
             let mut link_calls = 0;
+            // v3:agents — Super agent tools of this chat (none outside the agents' chats and for subagents).
+            let super_tools = match (&self.runtime, delegate) { (Some(runtime), true) => crate::super_agents::tools::definitions(runtime), _ => vec![] };
             let mut plan = if agent.is_none() {self.plan.clone()} else {None};
             let mut tool_sequence = 0;
             let mut preview_budget = TOOL_PREVIEWS_TURN;
@@ -1286,6 +1299,7 @@ impl Completion<'_> {
                 if delegate && self.runtime.as_ref().is_some_and(|r|r.spawn_chats) {tools.push(crate::chat_links::definition());}
                 if delegate && self.runtime.as_ref().is_some_and(crate::chat_links::has_links) {tools.extend(crate::chat_links::linked_definitions());}
                 if plan.is_some() {tools.push(crate::plan::definition());}
+                tools.extend(super_tools.iter().cloned()); // v3:agents
                 if delegate && self.runtime.is_some() {tools.extend(crate::browser::agent::definitions());}
                 if delegate && self.runtime.is_some() && cfg!(windows) {tools.extend(crate::computer::definitions());}
                 if delegate { tools.push(serde_json::json!({"type":"function","function":{
@@ -1534,6 +1548,11 @@ impl Completion<'_> {
                         if let (Some(agent),Some(execution))=(agent,files.execution.as_mut()) {execution.agent_id=agent["id"].as_str().map(String::from);execution.cancellation=execution.agent_id.as_ref().and_then(|id|{use tauri::Manager;execution.app.state::<crate::agent_runs::AgentRuns>().token(id)});}
                         let action = name.to_string();let arguments = arguments.to_string();
                         tauri::async_runtime::spawn_blocking(move || files.execute(&action,&arguments)).await.map_err(|e|e.to_string())?
+                    } else if let (Some(runtime), true) = (self.runtime.as_ref().filter(|_| !super_tools.is_empty()), crate::super_agents::tools::handles(name)) {
+                        // v3:agents — the cards go into this turn's activity like any card event.
+                        let (result, cards) = crate::super_agents::tools::dispatch(runtime, name, &parsed, &mut link_calls).await;
+                        for card in cards { (self.activity)("__activity", &card.to_string()); }
+                        result
                     } else {serde_json::json!({"error":"Tool unavailable for this task"})};
                     let images = result.as_object_mut().and_then(|object| object.remove(crate::mcp::IMAGES_KEY));
                     if let Some(images) = images.as_ref().and_then(|images| images.as_array()).filter(|images| !images.is_empty()) {

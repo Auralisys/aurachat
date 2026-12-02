@@ -236,7 +236,7 @@ pub(crate) async fn deliver(app: tauri::AppHandle, owner: String, sent: Sent) ->
     let target = sent.message["to_agent"].as_str().or(sent.message["from_agent"].as_str()).unwrap_or_default().to_string();
     let _ = app.emit("agent-message", json!({"id": target, "message": sent.message}));
     let Some(recipient) = sent.to.clone() else {
-        super::runtime::post(&app, &owner, &sent.from, sent.text.clone(), vec![], true)?;
+        super::runtime::post_to_direct_chat(&app, &owner, &sent.from, sent.text.clone(), vec![])?;
         return Ok(());
     };
     let cx = Ctx::new(&state.store, &owner);

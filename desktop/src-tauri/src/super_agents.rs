@@ -21,6 +21,8 @@ pub mod commands;
 #[cfg(test)]
 mod tests;
 
+// Contract §4.6 entry point for the PM and mobile workers (wired at merge).
+#[allow(unused_imports)]
 pub use runtime::post_to_direct_chat;
 
 pub const SCHEMA: &str = r#"

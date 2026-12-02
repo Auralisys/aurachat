@@ -109,7 +109,7 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
             let Some((card, boss)) = take_report(db, timer)? else { return Ok(()) };
             let text = card["text"].as_str().unwrap_or_default().to_string();
             match boss {
-                None => runtime::post(app, owner, &timer.agent_id, text, vec![card], true).map(|_| ()),
+                None => runtime::post_to_direct_chat(app, owner, &timer.agent_id, text, vec![card]).map(|_| ()),
                 Some(boss) => {
                     let state = app.state::<crate::AppState>();
                     let sent = messages::send(&Ctx::new(&state.store, owner), &timer.agent_id, &boss, "report",

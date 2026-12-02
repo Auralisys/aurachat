@@ -708,9 +708,11 @@ async fn chat_inner(
     let (turn, stop) = chat_runs::Turn::start(&state.chat_runs, &uid, &conversation_id, if retry {0} else {llm::image_data_len(&attachments)});
     let guidance = turn.guidance();
     let effective_model = state.data.lock().unwrap().find_conversation(&conversation_id).and_then(|c| c.model.clone()).unwrap_or_else(|| user.active_model.clone());
-    let super_agent = state.data.lock().unwrap().find_conversation(&conversation_id).and_then(|c| c.agent_id.clone());
+    let super_agent = state.data.lock().unwrap().find_conversation(&conversation_id).filter(|c| c.kind != "training").and_then(|c| c.agent_id.clone()); // v3:agents: AuraChat, not the agent, acts in a training chat
     let mc = user.models.get(&effective_model).ok_or("model_not_found")?;
     if user.model_key(mc).is_empty() { return Err("no_api_key".into()); }
+    // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
+    let agent_turn = super_agents::runtime::begin_turn(&app, &uid, &conversation_id)?;
     let base_url = mc.base_url.clone();
     let model = mc.model.clone();
     let api_key = user.model_key(mc).to_string();
@@ -900,9 +902,13 @@ async fn chat_inner(
             .ok_or("conversation_not_found")?;
         conv.messages.truncate(keep_count);
         conv.messages.push(user_message);
-        conv.messages.extend(segments.into_inner().unwrap());
+        let mut segments = segments.into_inner().unwrap();
+        if let Some(turn) = &agent_turn { for segment in &mut segments { turn.stamp(segment); } } // v3:agents
+        conv.messages.extend(segments);
         if !reply.trim().is_empty() || !turn_activity.is_empty() {
-            conv.messages.push(ChatMessage { author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] });
+            let mut message = ChatMessage { author: None, profile_version: None, role:"assistant".into(),content:reply.clone(),attachments:vec![],feedback:None,activity:turn_activity,created_at:Some(data::now_millis()),pastes:vec![] };
+            if let Some(turn) = &agent_turn { turn.stamp(&mut message); } // v3:agents
+            conv.messages.push(message);
         }
         conv.updated_at = data::now_millis();
         if usage.total_tokens > 0 { conv.context_tokens = usage.total_tokens; }
@@ -916,6 +922,7 @@ async fn chat_inner(
     if let Some(cached)=tree.find_conversation_mut(&conversation_id) { *cached=saved; }
     let tree=state.store.refreshed(&uid,&tree)?;
     *state.data.lock().unwrap() = tree.clone();
+    if let Some(turn) = agent_turn { if cancelled { turn.cancel(&usage); } else { turn.finish(&usage, &reply); } } // v3:agents
 
     if let Some(error)=deferred_error {return Err(error);}
     Ok(ChatResponse {
@@ -1714,6 +1721,8 @@ pub fn run() {
                 }
             })?;
             companion::start(app.handle());
+            // v3:agents — Super agent timers (report cadences, waits).
+            super_agents::timers::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1795,6 +1804,8 @@ pub fn run() {
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
+            // v3:agents
+            ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject
         ])
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di AuraChat")

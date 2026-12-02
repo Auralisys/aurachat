@@ -134,6 +134,7 @@ pub async fn dispatch(runtime: &Runtime, name: &str, args: &Value, links: &mut u
 async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> Result<(Value, Vec<Value>), String> {
     let (db, seat) = seat_of(runtime)?;
     let seat = seat.ok_or("tool_unavailable")?;
+    if !tools_for(Some(&seat)).iter().any(|tool| tool["function"]["name"] == name) { return Err("tool_unavailable".into()); }
     let state = runtime.app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, &runtime.owner).with_models(state.user.lock().unwrap().as_ref().map(|u| u.models.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
     let me = match &seat { Seat::Agent(a) => Some(a.clone()), _ => None };

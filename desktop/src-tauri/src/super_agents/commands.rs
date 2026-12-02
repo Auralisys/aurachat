@@ -243,6 +243,12 @@ pub fn agent_messages(state: State<'_, AppState>, id: String, with: Option<Strin
 pub fn agent_mandate_grant(app: AppHandle, state: State<'_, AppState>, grantee: String, scope: Value, limits: Option<Value>, request_ref: Value) -> Res<Value> {
     let owner = owner(&state)?;
     let mandate = mandates::grant(&ctx(&state, &owner), &grantee, &scope, &limits.unwrap_or(Value::Null), &request_ref)?;
+    // The card stays in the chat of the request, where the user can revoke it.
+    if let Some(chat) = mandate["request_ref"]["conversation_id"].as_str() {
+        let mut message = runtime::agent_message(&grantee, String::new(), vec![json!({"id": format!("mandate_{}", mandate["id"].as_str().unwrap_or_default()), "card": mandates::card(&mandate), "kind": "card", "at": super::now()})]);
+        message.author = None;
+        if let Err(error) = runtime::append_when_idle(&app, &owner, chat, vec![message]) { eprintln!("Mandate card: {error}"); }
+    }
     changed(&app, &[&grantee]);
     Ok(mandate)
 }
