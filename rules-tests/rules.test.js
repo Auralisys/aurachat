@@ -47,6 +47,8 @@ const seed = (docPath, data) =>
   env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), docPath), data));
 
 const chat = 'users/alice/conversations/c1';
+// A client clock pushed ahead of the server: it can never equal the stored server time, so the field always changes.
+const clientTime = () => Timestamp.fromMillis(Date.now() + 3_600_000);
 const lock = { device: 'pc-'.padEnd(72, 'x'), epoch: 1, from: 400, count: 900, at: 1_700_000_000_000 };
 const metadata = (extra = {}) => ({
   project_id: null,
@@ -100,7 +102,7 @@ test('the v3 marker cannot be removed or extended, only replaced by a rollback',
 test('complete conversation writes need server synced_at and typed fields', async () => {
   const ref = doc(alice(), chat);
   await assertSucceeds(setDoc(ref, metadata()));
-  await assertFails(setDoc(ref, metadata({ synced_at: Timestamp.now() })));
+  await assertFails(setDoc(ref, metadata({ synced_at: clientTime() })));
   await assertFails(setDoc(ref, metadata({ message_count: '2' })));
   await assertFails(setDoc(ref, metadata({ epoch: -1 })));
   await assertFails(setDoc(ref, metadata({ writer_device: 'x'.repeat(129) })));
@@ -165,7 +167,7 @@ test('projects and agent identities are validated', async () => {
   };
   await assertSucceeds(setDoc(project, projectData));
   await assertFails(setDoc(project, { ...projectData, name: 7 }));
-  await assertFails(setDoc(project, { ...projectData, synced_at: Timestamp.now() }));
+  await assertFails(setDoc(project, { ...projectData, synced_at: clientTime() }));
   await assertSucceeds(deleteDoc(project));
 
   const agent = doc(alice(), 'users/alice/agents/rodrigo');
