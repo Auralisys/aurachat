@@ -1017,6 +1017,153 @@ provider reale con file fixture, migrazione e CRUD remoti. I test browser usano
 un microfono simulato ma AudioContext/AudioWorklet reali; il dispositivo fisico
 e il dialogo permessi nel WebView Windows richiedono prova manuale.
 
+## Migrazione della cronologia v2 → v3 (preparata, non eseguita su dati reali)
+
+Un solo motore, `src-tauri/src/migration_v3.rs` (con `migration_v3/inspect.rs`),
+usato dai comandi dell'app e dallo script `scripts/migration-v3.ps1`: lo script
+compila ed esegue lo stesso codice Rust, non lo duplica. **Non** è
+`scripts/migrate-firestore-user.py` (migrazione di ottobre 2026: legge
+credenziali reali e `gcloud`; non va eseguita per la v3).
+
+**Prerequisito di `migrate` e `rollback`: AuraChat chiuso su tutti i
+dispositivi dell'account** (questo PC e ogni altro PC con AuraChat), prima
+dell'avvio e fino alla fine. Non è un
+consiglio: la procedura non ha atomicità tra dispositivi. Un client v2 ancora
+aperto può scrivere sull'albero mentre la migrazione gira, e la rilettura
+periodica del marcatore (~20 s, vedi i limiti) ferma solo un PC già v3 dopo un
+rollback; non protegge il passaggio. Lo script controlla soltanto questo
+computer (`app_running`; se il controllo stesso fallisce, `app_check_failed`, e
+la scrittura è bloccata): gli altri vanno chiusi a mano. L'avviso «dispositivi
+attivi nell'ultimo minuto» del `preflight` è un indizio, non una prova.
+Questo vale per l'account reale; l'emulatore non ha client concorrenti da
+fermare.
+
+Percorso, ogni passo con il proprio modo dello script:
+
+1. `status` — `v2`, `v3`, `empty` o `unsupported`.
+2. `preflight` — non scrive nulla (nemmeno la cartella dei backup): conta
+   documenti, messaggi, parti, scritture e commit previsti, la dimensione del
+   backup, i dispositivi attivi nell'ultimo minuto, e distingue i **blocchi**
+   (`backup_dir_unusable`, `unsupported_tree`, `already_migrated`,
+   `nothing_to_migrate`) dagli **avvisi** (altri dispositivi attivi nell'ultimo
+   minuto, chat nell'indice senza documento o con messaggi mancanti, documenti
+   fuori indice, residui di una prova precedente, backup già presenti).
+3. `migrate` — backup completo verificato di `users/{uid}` (`history-v2-{uid}-{ms}.json`
+   in `migration-backups/`); poi `projects/{pid}` e patch dei soli metadati delle
+   chat, a gruppi da 400 scritture; rilettura e confronto completo; il marcatore
+   `schema_version:3` si scrive **per ultimo**, con la precondizione `updateTime`
+   del documento utente (`migration_tree_changed` se un altro client è
+   intervenuto). Un errore o un'interruzione prima del marcatore lascia
+   l'account v2 e la migrazione si può rilanciare; i campi v3 già scritti
+   sono gli stessi, quindi il rilancio converge.
+4. `verify-download` — confronta con l'account ciò che scaricherebbe un nuovo PC v3.
+5. `rollback-preview` poi `rollback` — ripristina dal backup i documenti delle chat
+   e `companion/state`, elimina `projects/*` e le chat vuote create dalla
+   migrazione, rilegge e confronta, e **solo allora** rimette il tree v2
+   (di nuovo con precondizione). Se dopo la migrazione l'account ha scritture v3
+   (chat o messaggi nuovi o modificati) il rollback è rifiutato con
+   `rollback_has_v3_writes` salvo `-AcceptLoss`; il `rollback-preview` mostra
+   quante e quali. Un errore prima dell'ultimo passo lascia il marcatore v3 e il
+   rollback si può rilanciare.
+6. `list-backups` e `verify-backup` — solo file: integrità, conteggi, backup
+   «pristine» (stato v2 originale) o no.
+
+Comandi dell'app: `history_migration_status`, `history_migration_preflight`,
+`migrate_history_v3`, `rollback_history_preview`, `rollback_history_v3(backup?,
+accept_loss?)`. La UI espone solo «Migra la cronologia»; stato e rollback si
+usano dallo script.
+
+```powershell
+.\scripts\migration-v3.ps1 test        # test sintetici sul Firestore finto: migration_v3:: e sync::
+.\scripts\migration-v3.ps1 rehearse    # ciclo completo sull'emulatore, con firestore.rules (Firebase CLI + Java)
+# sull'account reale (app chiusa su TUTTI i dispositivi, login Firebase in %APPDATA%\dev.aurachat.desktop\config.json):
+.\scripts\migration-v3.ps1 preflight -AllowReal
+.\scripts\migration-v3.ps1 migrate -AllowReal -Execute -ConfirmUid <uid mostrato da status/preflight>
+.\scripts\migration-v3.ps1 rollback-preview -AllowReal
+.\scripts\migration-v3.ps1 rollback -AllowReal -Execute -ConfirmUid <uid> [-Backup <file>] [-AcceptLoss]
+```
+
+Protezioni dello script: ogni modo sull'account reale richiede `-AllowReal`; le
+scritture anche `-Execute` e `-ConfirmUid` uguale all'UID dell'account, e
+l'app chiusa su questo computer (`app_running`; `app_check_failed` se
+`tasklist`/`pgrep` falliscono, che blocca invece di lasciar passare); con
+`-Emulator host:porta` il motore rifiuta host che non siano questo computer. I
+consensi valgono per la singola invocazione: le variabili `AURACHAT_MIGRATION_*`
+e `FIRESTORE_EMULATOR_HOST` già presenti nell'ambiente vengono azzerate per la
+corsa e ripristinate alla fine, quindi contano solo i flag passati al comando.
+`verify-download` che trova differenze fallisce con
+`download_verification_failed: {…mismatches…}` e uscita 1, non con un risultato
+positivo. Uscita 0 fatto, 1 errore o rifiuto (il codice è stampato), 2
+`rehearse` senza Firebase CLI. L'esecuzione sui dati reali **non è stata fatta
+né autorizzata**: è una decisione successiva dell'utente.
+
+Limiti dichiarati:
+
+- Il rollback senza `-AcceptLoss` è senza perdita solo se l'account non ha
+  scritture v3 dopo la migrazione. Con `-AcceptLoss` i messaggi scritti dopo
+  restano sul server e le chat create solo dalla v3 vengono marcate eliminate
+  (`deleted_at`); `agents/*` resta. Non è dimostrato cosa mostrerebbe allora
+  l'app v2.
+- Un altro PC v3 continua a inviare modifiche per al massimo ~20 s dopo il
+  rollback (`sync::tick` rilegge il marcatore ogni `LOOP_SECS`, solo con
+  modifiche in coda), poi si ferma con `history-migration-required`
+  (`sync::tests::a_rollback_made_elsewhere_stops_the_next_push`). È un
+  contenimento dopo il fatto, non una protezione durante `migrate` o
+  `rollback`: per quelli l'app deve essere chiusa su tutti i dispositivi
+  (prerequisito sopra).
+- Nessuna atomicità tra dispositivi: tra il controllo finale e il marcatore la
+  sola protezione è la precondizione sul documento utente, che intercetta una
+  modifica del solo documento `users/{uid}`, non le scritture di un client
+  aperto su chat, messaggi o altri documenti.
+- Il backup comprende tutte le raccolte che il prodotto scrive (`conversations`,
+  `messages`, `parts`, `projects`, `agents`, `devices` e sottoraccolte,
+  `notifications`, `phones`, `companion`), elencate con una tabella fissa:
+  `listCollectionIds` richiede credenziali di amministratore (l'emulatore con un
+  token utente risponde 403) e la versione precedente del codice lo usava, quindi
+  `migrate_history_v3` non poteva funzionare con un account utente. Una raccolta
+  sconosciuta non è né salvata né segnalata.
+- `devices`, `notifications`, `phones` e `companion` esistono dalla v2 (relay e
+  push): il rollback non le tratta come scritture v3 e non le verifica.
+  `companion/state` viene eliminato dalla migrazione e ripristinato dal rollback.
+- Il database locale `aurachat.db` non viene eliminato dal rollback: si azzerano
+  solo `sync_ready` e `sync_state` (il PC rifà il primo scaricamento).
+- Il backup contiene tutti i messaggi e gli allegati: può essere grande, l'export
+  è tenuto in memoria e non c'è un controllo dello spazio libero. Un backup non
+  «pristine» (preso dopo una prova interrotta) ripristina comunque lo stesso
+  stato richiesto, ma non l'originale. Un tree salvato come stringa JSON
+  ritorna come mappa.
+- Chat con documento ma fuori indice non sono migrate (avviso) e
+  `verify-download` le ignora.
+- Lo script esegue il codice della libreria, non il binario di rilascio né i
+  comandi Tauri: mancano `account_lock`, `running_chats` e `sync::stop`. L'emulatore non
+  è la produzione e il Firestore finto non è l'emulatore: il comportamento delle
+  chiamate REST con un account reale non è dimostrato.
+
+Prove del 2 dicembre 2026, base `2d65af5` (ramo di integrazione) più le modifiche
+non ancora committate di questo lavoro, solo dati sintetici: `migration_v3::` e
+`sync::` 43 passati, 0 falliti, 2 ignorati; suite lib completa 322 passati, 0 falliti,
+18 ignorati; `scripts\migration-v3.ps1 rehearse` (emulatore Firestore con
+`firestore.rules`: amministratore e utente con regole, tre prove di due
+migrazioni simultanee con un solo vincitore, isolamento tra utenti, ciclo completo
+`status → preflight → migrate → verify-download → rollback-preview → rollback`
+con rifiuto di un percorso fuori dalla cartella e rilancio, e un
+`verify-download` che fallisce con `download_verification_failed` quando il
+conto dei messaggi di una chat viene alterato) uscita 0; regole `npm test` in
+`rules-tests` 7 passati (eseguito prima di questa modifica; le regole non sono
+cambiate). Casi sintetici coperti: messaggi a blocchi e allegati, interruzioni di
+`commit_all` e rilancio, chat con messaggi mancanti o fuori indice, marcatore
+cambiato da un altro client, rollback dopo scritture v3, backup alterato o di un
+altro utente, download che non corrisponde all'account (errore con i dettagli),
+controllo dell'app aperta che fallisce (`tasklist`/`pgrep` con errore: la
+scrittura è bloccata, non consentita).
+
+Isolamento dei consensi dello script: `desktop\tests\migration-v3-script.ps1`
+(runner finto, nessuna configurazione o credenziale reale) con ambiente
+contaminato da `AURACHAT_MIGRATION_*` e `FIRESTORE_EMULATOR_HOST`. Prima della
+correzione 28 controlli falliti su 51 (uscita 1), dopo 51 passati, 0 falliti
+(uscita 0):
+`powershell -NoProfile -ExecutionPolicy Bypass -File desktop\tests\migration-v3-script.ps1`.
+
 ## Permessi, sub-agenti e feedback operativo (17 ottobre 2026)
 
 Il selettore accanto al + degli allegati salva la modalità localmente per utente

@@ -277,7 +277,9 @@ tutte le chat AuraChat e nel testo recente delle sessioni esterne
 chat AuraChat a Codex o Claude Code (`chat_dossier`). Avvisa quando il limite
 settimanale di Codex arriva al 90% e, prima di modificare un progetto, segnala
 se un altro strumento ci sta già lavorando. Tutti e cinque i rami di
-lavoro sono ora nel branch di integrazione. La preparazione della migrazione
-(prove di migrazione e rollback su fixture) procede in una sessione separata.
+lavoro sono ora nel branch di integrazione. Il percorso di migrazione v3 e di
+rollback è pronto e provato su dati sintetici (Firestore finto ed emulatore,
+`desktop/scripts/migration-v3.ps1`, dettagli in [[Desktop gateway - Tauri]]);
+l'esecuzione sui dati reali resta una decisione dell'utente.
 Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
 Functions, prova su telefoni reali e iOS.

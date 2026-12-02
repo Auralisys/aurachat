@@ -393,6 +393,12 @@ restano quelle in uso.
   non viene attivata, le Functions si distribuiscono solo con
   `firebase deploy --only functions`; le regole si pubblicano con l'attivazione,
   su decisione esplicita.
+- **Migrazione e regole.** Il percorso di migrazione e rollback
+  (`desktop/scripts/migration-v3.ps1 rehearse`, vedi [[Desktop gateway - Tauri]])
+  è provato sull'emulatore sia come amministratore sia come utente con
+  `firestore.rules` caricato: le regole accettano le scritture della migrazione e
+  del ripristino. Sono prove sintetiche; con le regole remote attuali (non
+  pubblicate quelle v3) e un account reale la migrazione non è mai stata eseguita.
 - **Notifiche degli agenti** (`functions/payload.js`). Un documento
   `users/{uid}/notifications/{id}` con `agent_id` porta anche `name`,
   `avatar_text`, `avatar_color`, `via` e la prova `watch = {until, started,

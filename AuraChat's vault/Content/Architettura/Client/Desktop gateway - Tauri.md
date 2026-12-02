@@ -1750,7 +1750,8 @@ eseguita e regole non pubblicate** (vedi [[Firebase - trasporto e push]]).
   sono modifiche da inviare. Un PC inattivo non legge nulla; uno che continua a
   scrivere si ferma entro un intervallo.
 - **Migrazione** (`migration_v3.rs`, comandi `history_migration_status`,
-  `migrate_history_v3`, `rollback_history_v3`). Rifiutata se una chat è in corso
+  `history_migration_preflight`, `migrate_history_v3`, `rollback_history_preview`,
+  `rollback_history_v3`). Rifiutata se una chat è in corso
   (`account_busy`). Passi: backup JSON verificato di tutto `users/{uid}` in
   `config_dir/migration-backups/`; `projects/{pid}`; patch dei metadati delle chat
   solo nei campi `project_id, title, title_state, model, linked_from, epoch,
@@ -1758,7 +1759,9 @@ eseguita e regole non pubblicate** (vedi [[Firebase - trasporto e push]]).
   precondizione sul documento utente (`migration_tree_changed` se è cambiato);
   eliminazione di `companion/state`. Il ripristino accetta solo backup scritti
   dall'app in quella cartella, rimette il vecchio `tree` e svuota lo stato locale di
-  sincronizzazione; i messaggi scritti dopo la migrazione restano.
+  sincronizzazione; i messaggi scritti dopo la migrazione restano. Percorso
+  operativo, script e limiti nella sezione «Migrazione v3: percorso operativo» più
+  sotto.
 - **Permessi nel database.** `action-permissions.json` viene importato una volta
   nella tabella `permissions` con ambiti `project:{id}`, `__chats__` e
   `agent:{id}` (`Permissions::load_account`).
@@ -1775,6 +1778,94 @@ Rust non ignorata 234 passati, 0 falliti, 15 ignorati (servizi reali o input
 fisico); 13 test della revisione della sincronizzazione, di cui 4 falliti sul codice
 precedente come atteso. Non verificato: migrazione su un account reale, più PC
 reali, Firestore remoto.
+
+## 2 dicembre 2026 — Migrazione v3: percorso operativo
+
+Preparata in una sessione dedicata (ramo `lorenzofiorini-hype-preparazione-migrazione-v3`,
+base `2d65af5`, modifiche **non ancora committate né integrate**). Non è una
+migrazione Neon/Postgres: riguarda l'albero Firestore `users/{uid}` e la cache
+locale `aurachat.db`. Stesso motore (`migration_v3.rs`, `migration_v3/inspect.rs`)
+per i comandi dell'app e per lo script `desktop/scripts/migration-v3.ps1`, che
+compila ed esegue il codice Rust senza duplicarlo; guida completa in
+`desktop/README.md` («Migrazione della cronologia v2 → v3»). Lo script non
+chiama mai `migrate-firestore-user.py`. **Nessun dato reale è stato letto,
+esportato o migrato; nessuna regola né Function pubblicata.**
+
+- **Percorso.** `status` → `preflight` (nessuna scrittura) → `migrate` (backup
+  verificato, `projects/*`, patch dei metadati, rilettura e confronto completo,
+  marcatore per ultimo con precondizione) → `verify-download` → `rollback-preview` →
+  `rollback`. Il rollback ripristina dal backup, rilegge e confronta, e solo
+  dopo rimette il tree v2; è rifiutato (`rollback_has_v3_writes`) se dopo la
+  migrazione ci sono scritture v3, salvo `-AcceptLoss`. Ogni passo si può
+  rilanciare dopo un errore o un'interruzione.
+- **Confini del rollback.** Le raccolte `devices` (con `approvals`, `questions`,
+  `live_turns`, `requests`, `preferences`), `notifications` (con `deliveries`),
+  `phones` e `companion` esistono dalla v2: non contano come scritture v3. Solo
+  `agents/{id}` è solo v3 e resta dopo il rollback, insieme ai messaggi scritti
+  dopo la migrazione e alle chat create solo dalla v3 (marcate `deleted_at`).
+  Cosa mostrerebbe allora l'app v2 non è dimostrato. Il marcatore viene riletto
+  da `sync::tick` (`still_v3`, commit `17bc0ed`): un altro PC v3 può inviare
+  ancora per al massimo ~20 s dopo il rollback e poi si ferma con
+  `history-migration-required`. È un contenimento dopo il fatto, non una
+  protezione durante `migrate` o `rollback`.
+- **Prerequisito: AuraChat chiuso su tutti i dispositivi.** Per `migrate` e
+  `rollback` l'app va chiusa su ogni PC dell'account prima dell'avvio e fino alla
+  fine: non c'è atomicità tra dispositivi, un client v2 aperto può scrivere
+  mentre la migrazione gira e la rilettura periodica del marcatore non protegge
+  il passaggio. Lo script verifica solo questo computer (`app_running`;
+  `app_check_failed` se `tasklist`/`pgrep` falliscono, e la scrittura è
+  bloccata); gli altri PC vanno chiusi a mano e l'avviso «dispositivi attivi» del
+  `preflight` è un indizio, non una prova. Vale per l'account reale: l'emulatore
+  non ha client concorrenti da fermare.
+- **Difetto trovato e corretto.** L'esportazione della migrazione originale
+  (`f3ee4b7`) elencava le raccolte con `listCollectionIds`, che richiede
+  credenziali di amministratore: sull'emulatore con un token utente risponde 403
+  «Metadata operations require admin credentials». Con un account utente
+  `migrate_history_v3` non poteva quindi funzionare; in produzione non è stato
+  provato, solo l'emulatore dimostra il rifiuto. Ora l'esportazione percorre una
+  tabella fissa delle raccolte che il prodotto scrive (`subcollections` in
+  `migration_v3.rs`): una raccolta sconosciuta non è né salvata né segnalata.
+- **Protezioni dello script.** Sull'account reale ogni modo richiede
+  `-AllowReal`; le scritture anche `-Execute`, `-ConfirmUid` uguale all'UID e
+  l'app chiusa su questo computer (`app_running` / `app_check_failed`); l'host
+  dell'emulatore deve essere locale. I consensi valgono per la singola
+  invocazione: `AURACHAT_MIGRATION_*` e `FIRESTORE_EMULATOR_HOST` già presenti
+  nell'ambiente sono azzerati per la corsa e ripristinati (`finally`), tranne
+  l'host che `firebase emulators:exec` imposta per `_rehearsal`. Un
+  `verify-download` con differenze fallisce con `download_verification_failed`
+  e i dettagli (uscita 1). Uscite: 0 fatto, 1 errore o rifiuto, 2 `rehearse`
+  senza Firebase CLI.
+- **Prove** (solo sintetiche, base `2d65af5` più le modifiche non committate):
+  `migration_v3::` + `sync::` 43 passati, 0 falliti, 2 ignorati (uscita 0);
+  suite lib completa 322 passati, 0 falliti, 18 ignorati (uscita 0);
+  `scripts\migration-v3.ps1 rehearse` su emulatore Firestore con
+  `firestore.rules` (amministratore e utente con regole, tre prove di due
+  migrazioni simultanee con un solo vincitore e `migration_tree_changed` per
+  l'altra, isolamento tra utenti, ciclo completo con rifiuto di un backup fuori
+  cartella, `verify-download` con conto messaggi alterato che fallisce con
+  `download_verification_failed`) uscita 0; `npm test` in `rules-tests` 7/7
+  (eseguito prima di questa modifica, regole invariate). I 18 test su Firestore
+  finto (`migration_v3/cycle_tests.rs`) coprono messaggi a blocchi e allegati,
+  interruzioni di `commit_all` e rilancio, chat con messaggi mancanti o fuori
+  indice, un client v2 che salva durante l'esecuzione, rollback dopo scritture v3,
+  backup di un altro utente, download che non corrisponde all'account. Quattro
+  test con processi finti (`migration_v3/rehearsal.rs`) provano che un controllo
+  dell'app fallito (`tasklist`/`pgrep` con errore) blocca la scrittura. Il test
+  `desktop/tests/migration-v3-script.ps1` (runner finto, ambiente contaminato)
+  passa da 28 controlli falliti su 51 prima della correzione a 51 passati, 0
+  falliti dopo.
+- **Non verificato.** Il comportamento delle chiamate REST con un account reale
+  (inclusa `list_documents` sulle raccolte della tabella fissa); il binario di
+  rilascio e i comandi Tauri (lo script esegue la libreria: mancano
+  `account_lock`, `running_chats` e `sync::stop`); nessuna atomicità tra PC; il
+  backup contiene tutti i messaggi e gli allegati, è tenuto in memoria e lo
+  spazio libero non è controllato; `aurachat.db` non viene eliminata dal
+  rollback (si azzerano `sync_ready` e `sync_state`).
+- **Decisione rimasta all'utente.** Eseguire la migrazione sull'account reale:
+  prima `preflight`, poi `migrate` con le conferme e con l'app chiusa su tutti i
+  PC. La prova su emulatore usa le regole v3 del repository (`firestore.rules`),
+  non pubblicate: l'ordine di pubblicazione delle regole rispetto alla
+  migrazione va deciso con [[Firebase - trasporto e push]].
 
 ## 2 dicembre 2026 — Super agents: servizi locali e notifiche
 

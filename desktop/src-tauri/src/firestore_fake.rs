@@ -121,6 +121,20 @@ impl Fake {
             .map(|(_, doc)| doc.clone()).collect()
     }
 
+    /// What `list_documents` asks for: the children of the collection at a REST URL (the host is
+    /// ignored), keeping only the masked top-level fields.
+    pub fn list_url(&self, url: &str, fields: &[&str]) -> Result<Vec<Value>, String> {
+        let url = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+        let name = url.path().strip_prefix("/v1/").ok_or("invalid_collection_url")?.trim_end_matches('/').to_string();
+        let mut documents = self.list(&name);
+        if !fields.is_empty() {
+            for doc in &mut documents {
+                if let Some(object) = doc["fields"].as_object_mut() { object.retain(|key, _| fields.contains(&key.as_str())); }
+            }
+        }
+        Ok(documents)
+    }
+
     /// A structured query over the direct children of `parent` (a full resource name).
     pub fn query(&self, parent: &str, query: &Value) -> Result<Vec<Value>, String> {
         let collection = query["from"][0]["collectionId"].as_str().ok_or("invalid_query")?;

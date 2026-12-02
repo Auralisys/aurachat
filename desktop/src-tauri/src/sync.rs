@@ -266,7 +266,7 @@ fn update_time_of(result: &Value, index: usize) -> Option<String> {
 }
 
 /// Sends every due outbox row; returns how many entities were written.
-async fn push(p: &Pass<'_>) -> Result<usize, String> {
+pub(crate) async fn push(p: &Pass<'_>) -> Result<usize, String> {
     let db = p.db;
     let now = crate::data::now_millis() as i64;
     let due: Vec<(String, i64, i64)> = db.read(|c| {
@@ -497,7 +497,7 @@ fn pending(c: &Connection, key: &str) -> rusqlite::Result<bool> {
 }
 
 /// Downloads what changed since the cursors; `full` also forgets chats purged remotely.
-async fn pull(p: &Pass<'_>, initial: bool) -> Result<bool, String> {
+pub(crate) async fn pull(p: &Pass<'_>, initial: bool) -> Result<bool, String> {
     let db = p.db;
     let now = crate::data::now_millis() as i64;
     let last_full: i64 = cursor(db, "last_full_pull")?.and_then(|v| v.parse().ok()).unwrap_or(0);

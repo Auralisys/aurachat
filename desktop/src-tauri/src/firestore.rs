@@ -94,6 +94,8 @@ impl Firestore {
 
     /// Deletes a transient relay document. A missing document is already clean.
     pub async fn relay_delete(&self, auth: &FirestoreAuth, path: &str) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake { return fake.commit(vec![json!({"delete":document_name(auth, path)})]).await.map(|_| ()); }
         let token = self.id_token(auth).await?;
         let response = self.http.delete(doc_url(&auth.project_id, path)).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
         match response.status().as_u16() {
@@ -320,6 +322,8 @@ impl Firestore {
     }
 
     pub(crate) async fn list_documents(&self,auth:&FirestoreAuth,collection_url:&str,fields:&[&str]) -> Result<Vec<Value>,String> {
+        #[cfg(test)]
+        if let Some(fake)=&self.fake {return fake.list_url(collection_url,fields);}
         let mut documents = Vec::new();let mut page = String::new();
         loop {
             let token=self.id_token(auth).await?;
@@ -385,23 +389,6 @@ impl Firestore {
         let response=self.http.post(url).bearer_auth(token).json(&json!({"structuredQuery":query})).send().await.map_err(|e|e.to_string())?;
         let result=response_json(response).await?;
         Ok(result.as_array().ok_or("invalid_query_response")?.iter().filter_map(|row|row.get("document").cloned()).collect())
-    }
-
-    /// Names of the subcollections directly under the document at `path`.
-    pub(crate) async fn list_collection_ids(&self,auth:&FirestoreAuth,path:&str) -> Result<Vec<String>,String> {
-        let mut ids=Vec::new();let mut page=String::new();
-        loop {
-            let token=self.id_token(auth).await?;
-            let mut body=json!({"pageSize":300});
-            if !page.is_empty(){body["pageToken"]=json!(page);}
-            let response=self.http.post(format!("{}:listCollectionIds",doc_url(&auth.project_id,path))).bearer_auth(token).json(&body)
-                .send().await.map_err(|e|e.to_string())?;
-            let value=response_json(response).await?;
-            if let Some(found)=value["collectionIds"].as_array(){ids.extend(found.iter().filter_map(Value::as_str).map(str::to_string));}
-            page=value["nextPageToken"].as_str().unwrap_or("").into();
-            if page.is_empty(){break;}
-        }
-        Ok(ids)
     }
 
     pub(crate) async fn commit(&self,auth:&FirestoreAuth,writes:Vec<Value>) -> Result<Value,String> {

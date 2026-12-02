@@ -33,6 +33,11 @@ Il codice v3 è sul ramo di integrazione e non in uso. Limiti confermati:
 - **Migrazione e regole non eseguite.** Nessun account reale migrato; le
   regole v3 di `firestore.rules` non sono pubblicate. Un `firebase deploy` senza
   `--only functions` le pubblicherebbe, vedi [[Firebase - trasporto e push]].
+  Il percorso di migrazione e rollback è pronto e provato su dati sintetici
+  (Firestore finto ed emulatore): `desktop/scripts/migration-v3.ps1`, vedi
+  [[Desktop gateway - Tauri]]. Limiti: dopo nuove scritture v3 il rollback è
+  rifiutato salvo perdita accettata; il comportamento con un account reale non è
+  provato.
 - **Notifiche degli agenti.** Su iOS manca l'avatar (serve una Notification
   Service Extension da costruire su Mac). Su Windows il clic dal Centro notifiche
   richiede un attivatore COM e un app ID registrati dall'installazione; nelle

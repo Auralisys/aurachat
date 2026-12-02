@@ -530,6 +530,15 @@ async fn history_migration_status(state: tauri::State<'_, AppState>) -> Result<m
     migration_v3::status(&state.firestore, &auth, &uid).await
 }
 
+/// What `migrate_history_v3` would do and what blocks it. Reads the account, writes nothing.
+#[tauri::command]
+async fn history_migration_preflight(state: tauri::State<'_, AppState>) -> Result<migration_v3::Preflight, String> {
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    let device = companion::identity().0;
+    migration_v3::preflight(&state.firestore, &auth, &uid, &state.config_dir.join("migration-backups"), Some(&device)).await
+}
+
 /// Explicit v2 -> v3 move of the account (plan, "Migrazione"); AuraChat must be closed everywhere else.
 #[tauri::command]
 async fn migrate_history_v3(state: tauri::State<'_, AppState>) -> Result<migration_v3::Outcome, String> {
@@ -544,20 +553,28 @@ async fn migrate_history_v3(state: tauri::State<'_, AppState>) -> Result<migrati
     Ok(outcome)
 }
 
+/// What `rollback_history_v3` would restore and lose. Reads the account, writes nothing.
 #[tauri::command]
-async fn rollback_history_v3(state: tauri::State<'_, AppState>, backup: String) -> Result<usize, String> {
+async fn rollback_history_preview(state: tauri::State<'_, AppState>, backup: Option<String>) -> Result<migration_v3::Rollback, String> {
+    let auth = firebase_auth(&state)?;
+    let uid = ensure_uid(&state, &auth).await?;
+    let path = migration_v3::backup_for(&state.config_dir.join("migration-backups"), &uid, backup)?;
+    migration_v3::rollback_preview(&state.firestore, &auth, &uid, &path).await
+}
+
+/// Puts the account back to the v2 index from a backup. Refused with `rollback_has_v3_writes` when
+/// the account changed since the migration, unless `accept_loss` is true (see `migration_v3::rollback`).
+#[tauri::command]
+async fn rollback_history_v3(state: tauri::State<'_, AppState>, backup: Option<String>, accept_loss: Option<bool>) -> Result<migration_v3::Rollback, String> {
     let _account = state.account_lock.lock().await;
     if !state.running_chats.lock().unwrap().is_empty() { return Err("account_busy".into()); }
     let auth = firebase_auth(&state)?;
     let uid = ensure_uid(&state, &auth).await?;
-    let dir = state.config_dir.join("migration-backups");
-    let path = std::path::Path::new(&backup);
-    // Only backups this app wrote: the command must not become a way to upload arbitrary files.
-    if path.parent().map(|p| p != dir).unwrap_or(true) { return Err("invalid_backup".into()); }
+    let path = migration_v3::backup_for(&state.config_dir.join("migration-backups"), &uid, backup)?;
     sync::stop(&uid);
-    let restored = migration_v3::rollback(&state.firestore, &auth, &uid, path).await?;
+    let restored = migration_v3::rollback(&state.firestore, &auth, &uid, &path, accept_loss.unwrap_or(false)).await?;
     let db = account_db(&state, &uid)?;
-    db.write(|tx| localdb::sql(tx.execute_batch("DELETE FROM meta WHERE key='sync_ready'; DELETE FROM sync_state;")))?;
+    migration_v3::forget_sync(&db)?;
     *state.data.lock().unwrap() = ChatData::default();
     state.data_loaded.store(false, Ordering::SeqCst);
     Ok(restored)
@@ -1773,7 +1790,9 @@ pub fn run() {
             refresh_data,
             sync_now,
             history_migration_status,
+            history_migration_preflight,
             migrate_history_v3,
+            rollback_history_preview,
             rollback_history_v3,
             companion::remote_chat_snapshot,
             companion::remote_chat_request,
