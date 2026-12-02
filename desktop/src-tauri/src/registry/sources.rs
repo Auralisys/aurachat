@@ -5,7 +5,7 @@ use super::util::*;
 use super::{ExtError, Quota};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet, VecDeque}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 
 pub const CODEX: &str = "codex";
 pub const CLAUDE: &str = "claude";
@@ -35,9 +35,51 @@ pub struct Track {
     pub partial: bool,
     /// Codex: latest reset of a rate-limit window observed at 100%.
     pub full_reset: Option<i64>,
+    /// The transcript was read from its start by a version that indexes its text; rows without it
+    /// are read once more so that their conversation becomes searchable.
+    pub indexed: bool,
+    /// Requests and answers read in this pass, newest last, for the search index (never stored here).
+    #[serde(skip)]
+    pub said: VecDeque<String>,
+    #[serde(skip)]
+    pub said_bytes: usize,
+    /// Hash of the last text said: the tools often write the same message twice in a row, sometimes
+    /// across two scans, so it is stored with the track.
+    pub said_last: u64,
+    /// This pass read the transcript from its start: its indexed text is replaced, not extended.
+    #[serde(skip)]
+    pub reread: bool,
 }
 
+/// Bytes of the most recent conversation text kept searchable for one session.
+pub const TEXT_KEEP: usize = 256 << 10;
+/// Longest piece of text indexed as one row (longer messages are split).
+const PIECE: usize = 4000;
+
 impl Track {
+    /// Records a request or an answer for the search index, keeping only the newest `TEXT_KEEP` bytes.
+    pub fn say(&mut self, text: &str) {
+        let mut rest = text.trim();
+        if rest.is_empty() || fnv(rest.as_bytes()) == self.said_last { return; }
+        self.said_last = fnv(rest.as_bytes());
+        while !rest.is_empty() {
+            let mut end = rest.len().min(PIECE);
+            while !rest.is_char_boundary(end) { end -= 1; }
+            if end < rest.len() {
+                if let Some(space) = rest[..end].rfind(char::is_whitespace).filter(|s| *s > PIECE / 2) { end = space; }
+            }
+            let piece = rest[..end].trim();
+            if !piece.is_empty() {
+                self.said_bytes += piece.len();
+                self.said.push_back(piece.to_string());
+            }
+            rest = rest[end..].trim_start();
+        }
+        while self.said_bytes > TEXT_KEEP && self.said.len() > 1 {
+            if let Some(old) = self.said.pop_front() { self.said_bytes -= old.len(); }
+        }
+    }
+
     pub fn touch(&mut self, at: i64) {
         if at <= 0 { return; }
         if self.started_at == 0 || at < self.started_at { self.started_at = at; }
@@ -190,8 +232,9 @@ pub fn codex_line(track: &mut Track, v: &Value, quotas: &mut Vec<Quota>) {
         "turn_context" => if let Some(cwd) = p["cwd"].as_str() { track.cwd = Some(cwd.into()); },
         "event_msg" => match p["type"].as_str().unwrap_or("") {
             "task_started" | "turn_started" => track.start(at),
-            "user_message" => { let text = p["message"].as_str().unwrap_or(""); if !synthetic(text) { track.user(text, at); } }
-            "agent_message" | "agent_reasoning" | "exec_command_begin" | "patch_apply_begin" => track.working(at),
+            "user_message" => { let text = p["message"].as_str().unwrap_or(""); if !synthetic(text) { track.user(text, at); track.say(text); } }
+            "agent_message" => { track.say(p["message"].as_str().unwrap_or("")); track.working(at) }
+            "agent_reasoning" | "exec_command_begin" | "patch_apply_begin" => track.working(at),
             "task_complete" | "turn_complete" => {
                 if p["error"].is_object() || p["error"].is_string() { codex_fail(track, &p["error"], at) } else { track.answer(at) }
             }
@@ -210,7 +253,8 @@ pub fn codex_line(track: &mut Track, v: &Value, quotas: &mut Vec<Quota>) {
             _ => track.touch(at),
         },
         "response_item" => match p["type"].as_str().unwrap_or("") {
-            "message" if p["role"] == "user" => { let text = text_of(&p["content"]); if !synthetic(&text) { track.user(&text, at); } }
+            "message" if p["role"] == "user" => { let text = text_of(&p["content"]); if !synthetic(&text) { track.user(&text, at); track.say(&text); } }
+            "message" if p["role"] == "assistant" => { track.say(&text_of(&p["content"])); track.working(at) }
             "message" | "function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call" | "reasoning"
                 | "function_call_output" | "custom_tool_call_output" => track.working(at),
             _ => track.touch(at),
@@ -230,7 +274,7 @@ fn claude_window(text: &str) -> &'static str {
 fn claude_prompt(track: &mut Track, text: &str, at: i64) {
     let trimmed = text.trim_start();
     if trimmed.starts_with("[Request interrupted") { track.abort(at) }
-    else if !synthetic(trimmed) { track.user(text, at) }
+    else if !synthetic(trimmed) { track.user(text, at); track.say(text) }
 }
 
 pub fn claude_line(track: &mut Track, v: &Value, quotas: &mut Vec<Quota>) {
@@ -268,7 +312,9 @@ pub fn claude_line(track: &mut Track, v: &Value, quotas: &mut Vec<Quota>) {
             }
             let items = message["content"].as_array().cloned().unwrap_or_default();
             let tool = items.iter().any(|i| i["type"] == "tool_use") || message["stop_reason"] == "tool_use";
-            let text = items.iter().any(|i| i["type"] == "text" && i["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
+            let said: Vec<&str> = items.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str()).collect();
+            track.say(&said.join("\n"));
+            let text = said.iter().any(|t| !t.trim().is_empty());
             if tool || !text { track.working(at) } else { track.answer(at) }
         }
         "system" => track.touch(at),
@@ -302,11 +348,13 @@ pub fn copilot_line(track: &mut Track, v: &Value, _quotas: &mut Vec<Quota>) {
             if let Some(cwd) = d["context"]["cwd"].as_str().or(d["cwd"].as_str()) { track.cwd = Some(cwd.into()); }
             track.touch(d["startTime"].as_str().and_then(parse_iso_ms).unwrap_or(at));
         }
-        "user.message" => { let text = text_of(&d["content"]); if !synthetic(&text) { track.user(&text, at); } }
+        "user.message" => { let text = text_of(&d["content"]); if !synthetic(&text) { track.user(&text, at); track.say(&text); } }
         "assistant.turn_start" => track.start(at),
         "assistant.message" => {
+            let text = text_of(&d["content"]);
+            track.say(&text);
             let tools = d["toolRequests"].as_array().is_some_and(|t| !t.is_empty());
-            if tools || text_of(&d["content"]).trim().is_empty() { track.working(at) } else { track.answer(at) }
+            if tools || text.trim().is_empty() { track.working(at) } else { track.answer(at) }
         }
         "tool.execution_start" | "tool.execution_complete" | "assistant.reasoning" => track.working(at),
         "abort" => track.abort(at),
@@ -378,7 +426,7 @@ pub fn read_appended(path: &Path, prev: Option<&FileMark>, track: &mut Track, qu
     let mut file = std::fs::File::open(path)?;
     let mut offset = 0;
     if let Some(prev) = prev { if size >= prev.offset && same_head(&mut file, size, &prev.head) { offset = prev.offset; } }
-    if offset == 0 { *track = Track::default(); }
+    if offset == 0 { *track = Track { indexed: true, reread: true, ..Track::default() }; }
     let head = head_of(&mut file, size.min(HEAD_HASH))?;
     let head = format!("{}:{:x}", head.len(), fnv(&head));
     let mut on_line = |value: &Value| handler(track, value, quotas);

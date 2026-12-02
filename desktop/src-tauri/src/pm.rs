@@ -538,7 +538,7 @@ pub fn tool_defs() -> Vec<Value> {
             Returns sessions (status bloccata_limite|interrotta|in_corso|conclusa, error with resets_at, project) and the usage quotas of each tool; \
             quotas with verified=false are unknown, never assume them. Check quotas before proposing where to continue.",
             json!({
-                "query": {"type": "string", "description": "Words in title, last request or folder."},
+                "query": {"type": "string", "description": "Words in title, folder, requests or answers."},
                 "source": {"type": "string", "enum": registry::SOURCES},
                 "status": {"type": "string", "enum": statuses},
                 "project_id": {"type": "string"},
@@ -556,9 +556,10 @@ pub fn tool_defs() -> Vec<Value> {
                 "target": {"type": "string", "enum": ["aurachat", "claude"], "description": "pm_retry only; default aurachat."},
             }), &["session_id", "kind"]),
         tool("search_chats", "Full-text search in every AuraChat chat of this account, plus the external sessions of Codex, Claude Code and Copilot CLI \
-            (matched on title, requests and folder, not on whole transcripts: read one with session_dossier). Use it for questions like \
-            \"in which chat did we decide X\". AuraChat hits carry ref {conversation_id, message_index} and a snippet with the match in [brackets]: \
-            cite them as sources.",
+            (matched on title, folder and the requests and answers of their transcripts, the most recent 256 KB of text per session; sessions known \
+            only from a tool's database match on title, folder and last request; read one with session_dossier). Use it for questions like \
+            \"in which chat did we decide X\". AuraChat hits carry ref {conversation_id, message_index} and a snippet with the match in [brackets]; \
+            session hits matched in their text carry such a snippet too: cite them as sources.",
             json!({
                 "query": {"type": "string", "description": "Words that must all appear."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
@@ -617,7 +618,13 @@ pub fn tool_in(db: &LocalDb, roots: &Roots, config_dir: &Path, owner: &str, name
                 "conversation_id": hit.conversation_id, "title": hit.title, "snippet": hit.snippet,
                 "ref": {"conversation_id": hit.conversation_id, "message_index": hit.seq},
             })).collect();
-            let sessions = registry::list(db, &Filter { query: Some(query), limit: Some(limit), ..Filter::default() })?;
+            let sessions = registry::list(db, &Filter { query: Some(query.clone()), limit: Some(limit), ..Filter::default() })?;
+            let sessions = sessions.into_iter().map(|session| {
+                let passage = registry::passage(db, &session.id, &query)?;
+                let mut value = json!(session);
+                if let Some(passage) = passage { value["snippet"] = json!(passage); }
+                Ok(value)
+            }).collect::<Result<Vec<Value>, String>>()?;
             Ok(json!({"chats": chats, "sessions": sessions}).to_string())
         }
         "chat_dossier" => {

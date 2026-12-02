@@ -422,6 +422,12 @@ fn chats_are_searched_and_handed_back_to_codex_or_claude() {
     assert_eq!(found["sessions"], json!([]));
     let carrello = parsed("search_chats", json!({"query": "carrello", "limit": 500}));
     assert_eq!(carrello["sessions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect::<Vec<_>>(), [CLAUDE_ID]);
+    let decided = parsed("search_chats", json!({"query": "optato"}));
+    assert_eq!((decided["sessions"][0]["id"].as_str(), decided["sessions"][0]["snippet"].as_str()),
+        (Some(CLAUDE_ID), Some("Abbiamo [optato] per un controllo lato server.")), "an external answer is found and quoted");
+    let gadget = parsed("search_chats", json!({"query": "acme gadget"}));
+    assert_eq!(gadget["sessions"][0]["id"], SESS_C);
+    assert!(gadget["sessions"][0].get("snippet").is_none(), "matched on its project only");
     assert_eq!(run("search_chats", json!({"query": "  "})).unwrap_err(), "query_required");
 
     // Back to the tool the chat came from: Codex, limited until its verified reset.

@@ -457,6 +457,110 @@ fn search_and_filters() {
     assert!(list(&db, &blocked_cart).unwrap().is_empty());
 }
 
+fn texts(db: &LocalDb, id: &str) -> Vec<String> {
+    db.read(|c| {
+        let mut statement = c.prepare("SELECT text FROM ext_text WHERE session_id=?1 ORDER BY id")?;
+        let rows = statement.query_map([id], |r| r.get(0))?;
+        rows.collect()
+    }).unwrap()
+}
+
+fn searched(db: &LocalDb, text: &str) -> Vec<String> {
+    list(db, &Filter { query: Some(text.into()), ..Default::default() }).unwrap().into_iter().map(|s| s.id).collect()
+}
+
+#[test]
+fn conversation_text_is_searched() {
+    let Scanned { fx, db, .. } = scanned();
+    assert_eq!(searched(&db, "deciso serde"), [CODEX_ID], "an answer of the assistant");
+    assert_eq!(searched(&db, "optato server"), [CLAUDE_ID]);
+    assert!(searched(&db, "segreto").is_empty(), "side chains stay out of the text too");
+    assert!(searched(&db, "deciso optato").is_empty(), "every word in one passage");
+    assert_eq!(texts(&db, CODEX_ID), ["Implementa il parser JSON", "Ho deciso di usare serde_json per il parser.", "Aggiungi i test del parser"],
+        "messages written twice in a row and the injected context are indexed once");
+    assert_eq!(texts(&db, CLAUDE_ID), ["Correggi il bug del carrello", "Abbiamo optato per un controllo lato server.", "Aggiungi un test per il carrello"],
+        "tool results and API errors are not conversation");
+    assert_eq!(passage(&db, CODEX_ID, "deciso serde").unwrap().as_deref(), Some("Ho [deciso] di usare [serde]_json per il parser."));
+    assert_eq!(passage(&db, CODEX_ID, "carrello").unwrap(), None);
+    assert!(texts(&db, SESS_D).is_empty(), "sessions known only from a database keep only their metadata");
+
+    // An answer appended later is added, also when its second copy arrives in the next scan.
+    let answer = "Passiamo a tokio per l'I/O asincrono.";
+    append_lines(&fx.codex_file, &[codex_event("2026-12-02T11:45:00.000Z", json!({"type": "agent_message", "message": answer}))]);
+    scan(&db, &fx.roots, &projects(), now()).unwrap();
+    append_lines(&fx.codex_file, &[json!({"timestamp": "2026-12-02T11:45:00.000Z", "type": "response_item", "payload": {"type": "message",
+        "role": "assistant", "content": [{"type": "output_text", "text": answer}]}})]);
+    scan(&db, &fx.roots, &projects(), now()).unwrap();
+    assert_eq!(searched(&db, "tokio asincrono"), [CODEX_ID]);
+    assert_eq!(texts(&db, CODEX_ID).len(), 4, "{:?}", texts(&db, CODEX_ID));
+    let fresh = LocalDb::memory().unwrap();
+    scan(&fresh, &fx.roots, &projects(), now()).unwrap();
+    assert_eq!(texts(&fresh, CODEX_ID), texts(&db, CODEX_ID), "one full read equals the incremental reads");
+
+    // A rewritten transcript replaces its text; a deleted one takes it away.
+    write_lines(&fx.claude_file, &[json!({"type": "user", "timestamp": "2026-12-02T11:50:00.000Z", "cwd": r"C:\fixture-aurachat\work\shop\api",
+        "sessionId": CLAUDE_UUID, "isSidechain": false, "message": {"role": "user", "content": "Ricomincia dal catalogo prodotti"}})]);
+    scan(&db, &fx.roots, &projects(), now()).unwrap();
+    assert_eq!(texts(&db, CLAUDE_ID), ["Ricomincia dal catalogo prodotti"]);
+    assert!(searched(&db, "optato").is_empty());
+    assert_eq!(searched(&db, "catalogo"), [CLAUDE_ID]);
+    std::fs::remove_file(&fx.claude_file).unwrap();
+    scan(&db, &fx.roots, &projects(), now()).unwrap();
+    assert!(texts(&db, CLAUDE_ID).is_empty() && searched(&db, "catalogo").is_empty());
+
+    // Rows stored before the text was indexed are read once more, without new blocking events.
+    let (before, blocked) = (texts(&db, CODEX_ID), blocked_events(&db));
+    db.write(|tx| crate::localdb::sql(tx.execute_batch("UPDATE ext_sessions SET track=json_remove(track, '$.indexed'); DELETE FROM ext_text;"))).unwrap();
+    assert!(searched(&db, "tokio").is_empty());
+    scan(&db, &fx.roots, &projects(), now()).unwrap();
+    assert_eq!(texts(&db, CODEX_ID), before);
+    assert_eq!(searched(&db, "tokio"), [CODEX_ID]);
+    assert_eq!(blocked_events(&db), blocked);
+    let rows = load_rows(&db).unwrap();
+    assert!(rows.values().filter(|r| r.path.is_some()).all(|r| r.track.indexed));
+}
+
+#[test]
+fn conversation_text_keeps_the_newest_part() {
+    let dir = TempDir::new("text");
+    let roots = Roots { codex: Some(dir.path().join("codex")), claude: None, copilot: None };
+    let file = dir.path().join("codex").join("sessions").join("2026").join("12").join("02").join(format!("rollout-2026-12-02T08-00-00-{CODEX_UUID}.jsonl"));
+    let answers = |range: std::ops::Range<usize>| range.map(|n| codex_event("2026-12-02T09:00:00.000Z",
+        json!({"type": "agent_message", "message": format!("voce{n:03} {}", "testo ".repeat(500))}))).collect::<Vec<_>>();
+    let mut lines = vec![json!({"timestamp": "2026-12-02T08:00:00.000Z", "type": "session_meta",
+        "payload": {"id": CODEX_UUID, "timestamp": "2026-12-02T08:00:00.000Z", "cwd": r"C:\fixture-aurachat\widget"}})];
+    lines.extend(answers(0..50));
+    write_lines(&file, &lines);
+    let db = LocalDb::memory().unwrap();
+    scan(&db, &roots, &projects(), now()).unwrap();
+    assert_eq!(texts(&db, CODEX_ID).len(), 50);
+    append_lines(&file, &answers(50..100));
+    scan(&db, &roots, &projects(), now()).unwrap();
+    // 100 answers of 3007 bytes: the newest 87 fit in 256 KB.
+    let kept = texts(&db, CODEX_ID);
+    assert_eq!(kept.len(), 87);
+    assert!(kept[0].starts_with("voce013 ") && kept[86].starts_with("voce099 "));
+    assert!(kept.iter().map(String::len).sum::<usize>() <= TEXT_KEEP);
+    assert!(searched(&db, "voce012").is_empty());
+    assert_eq!(searched(&db, "voce013"), [CODEX_ID]);
+    let fresh = LocalDb::memory().unwrap();
+    scan(&fresh, &roots, &projects(), now()).unwrap();
+    assert_eq!(texts(&fresh, CODEX_ID), kept, "the same text whether read at once or in two scans");
+
+    // Long messages are split on word or character boundaries, repeated ones are skipped.
+    let mut track = Track::default();
+    let long = format!("{}fine", "parola ".repeat(1200));
+    track.say(&long);
+    track.say(&format!("  {long}\n"));
+    assert_eq!(track.said.len(), 3);
+    assert!(track.said.iter().all(|piece| piece.len() <= 4000));
+    assert_eq!(track.said.iter().cloned().collect::<Vec<_>>().join(" "), long);
+    let mut track = Track::default();
+    let accents = "è".repeat(3000);
+    track.say(&accents);
+    assert_eq!((track.said.len(), track.said.iter().map(String::as_str).collect::<String>()), (2, accents));
+}
+
 #[test]
 fn codex_database_threads_history_and_locks() {
     let dir = TempDir::new("codexdb");

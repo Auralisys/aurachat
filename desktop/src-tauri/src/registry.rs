@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS ext_sessions(
 CREATE INDEX IF NOT EXISTS ext_sessions_project ON ext_sessions(project_id, updated_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS ext_sessions_fts USING fts5(text, session_id UNINDEXED,
   tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS ext_text(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, len INTEGER NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ext_text_session ON ext_text(session_id, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS ext_text_fts USING fts5(text, content='ext_text', content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS ext_text_ai AFTER INSERT ON ext_text BEGIN
+  INSERT INTO ext_text_fts(rowid, text) VALUES(new.id, new.text); END;
+CREATE TRIGGER IF NOT EXISTS ext_text_ad AFTER DELETE ON ext_text BEGIN
+  INSERT INTO ext_text_fts(ext_text_fts, rowid, text) VALUES('delete', old.id, old.text); END;
 CREATE TABLE IF NOT EXISTS ext_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
   observed_at INTEGER NOT NULL, handled_at INTEGER);
@@ -110,7 +118,8 @@ pub fn enabled() -> bool {
 pub fn ensure(db: &LocalDb) -> Result<(), String> {
     if db.read(|c| Ok(util::columns(c, "ext_sessions")))?.contains("read_to") { return Ok(()); }
     db.write(|tx| {
-        sql(tx.execute_batch("DROP TABLE IF EXISTS ext_sessions; DROP TABLE IF EXISTS ext_sessions_fts;"))?;
+        sql(tx.execute_batch("DROP TABLE IF EXISTS ext_sessions; DROP TABLE IF EXISTS ext_sessions_fts;
+            DROP TABLE IF EXISTS ext_text; DROP TABLE IF EXISTS ext_text_fts;"))?;
         sql(tx.execute_batch(SCHEMA))
     })
 }
@@ -260,6 +269,21 @@ fn write_row(tx: &rusqlite::Connection, row: &Row, now: i64) -> Result<(), Strin
     let first = row.track.first_user.as_deref().or(row.meta.first_user.as_deref()).unwrap_or("");
     let text = [s.title.as_str(), first, s.last_user_text.as_deref().unwrap_or(""), &s.cwd, &s.project_key].join("\n");
     sql(tx.execute("INSERT INTO ext_sessions_fts(text, session_id) VALUES(?1, ?2)", params![text, s.id]))?;
+    if row.track.reread { sql(tx.execute("DELETE FROM ext_text WHERE session_id=?1", [&s.id]))?; }
+    if !row.track.said.is_empty() {
+        for piece in &row.track.said {
+            sql(tx.execute("INSERT INTO ext_text(session_id, len, text) VALUES(?1, ?2, ?3)", params![s.id, piece.len() as i64, piece]))?;
+        }
+        // Only the newest TEXT_KEEP bytes of each conversation stay searchable.
+        let mut kept = 0usize;
+        let old: Vec<i64> = {
+            let mut statement = sql(tx.prepare("SELECT id, len FROM ext_text WHERE session_id=?1 ORDER BY id DESC"))?;
+            let rows = sql(statement.query_map([&s.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))))?;
+            let rows: Vec<(i64, i64)> = sql(rows.collect())?;
+            rows.into_iter().filter(|(_, len)| { kept += *len as usize; kept > sources::TEXT_KEEP }).map(|(id, _)| id).collect()
+        };
+        for id in old { sql(tx.execute("DELETE FROM ext_text WHERE id=?1", [id]))?; }
+    }
     Ok(())
 }
 
@@ -277,7 +301,7 @@ fn derive(found: Found, previous: Option<&Row>, index: &ProjectIndex, origins: &
     quotas: &mut Vec<Quota>, now: i64) -> Row {
     let Found { id, source, native_id, transcript, meta, history: listed_history, history_checked, lock } = found;
     let path = transcript.as_ref().map(|p| p.to_string_lossy().into_owned());
-    let same = previous.filter(|p| p.path.is_some() && p.path == path);
+    let same = previous.filter(|p| p.path.is_some() && p.path == path && p.track.indexed);
     let mut track = same.map(|p| p.track.clone()).unwrap_or_default();
     let mut mark = same.map(|p| p.mark.clone()).unwrap_or_default();
     let history = if history_checked { listed_history } else { previous.and_then(|p| p.history.clone()) };
@@ -380,10 +404,11 @@ fn run_scan(db: &LocalDb, roots: &Roots, projects: &[Project], now: i64, fresh: 
     quotas.sort_by_key(|q| q.observed_at);
     let blocked_rows: Vec<&Row> = rows.iter().filter(|row| row.session.status == BLOCKED).collect();
     let (blocked, sessions) = db.write(|tx| {
-        if fresh { sql(tx.execute_batch("DELETE FROM ext_sessions; DELETE FROM ext_sessions_fts; DELETE FROM ext_quotas;"))?; }
+        if fresh { sql(tx.execute_batch("DELETE FROM ext_sessions; DELETE FROM ext_sessions_fts; DELETE FROM ext_text; DELETE FROM ext_quotas;"))?; }
         for id in &deleted {
             sql(tx.execute("DELETE FROM ext_sessions WHERE id=?1", [id]))?;
             sql(tx.execute("DELETE FROM ext_sessions_fts WHERE session_id=?1", [id]))?;
+            sql(tx.execute("DELETE FROM ext_text WHERE session_id=?1", [id]))?;
         }
         for row in &upserts { write_row(tx, row, now)?; }
         for q in &quotas {
@@ -437,7 +462,10 @@ pub fn list(db: &LocalDb, filter: &Filter) -> Result<Vec<ExtSession>, String> {
     let search = filter.query.as_deref().and_then(fts_query);
     if let Some(query) = &search {
         values.push(query.clone());
-        text.push_str(" JOIN (SELECT session_id, bm25(ext_sessions_fts) AS rank FROM ext_sessions_fts WHERE ext_sessions_fts MATCH ?1) f ON f.session_id = s.id");
+        text.push_str(" JOIN (SELECT session_id, min(rank) AS rank FROM (
+            SELECT session_id, bm25(ext_sessions_fts) AS rank FROM ext_sessions_fts WHERE ext_sessions_fts MATCH ?1
+            UNION ALL SELECT t.session_id, x.rank FROM (SELECT rowid AS id, bm25(ext_text_fts) AS rank FROM ext_text_fts
+                WHERE ext_text_fts MATCH ?1) x JOIN ext_text t ON t.id = x.id) GROUP BY session_id) f ON f.session_id = s.id");
     }
     let mut clauses = Vec::new();
     for (column, value) in [("s.source", &filter.source), ("s.status", &filter.status), ("s.project_id", &filter.project_id)] {
@@ -459,6 +487,13 @@ pub fn list(db: &LocalDb, filter: &Filter) -> Result<Vec<ExtSession>, String> {
 pub fn get(db: &LocalDb, id: &str) -> Result<Option<ExtSession>, String> {
     ensure(db)?;
     db.read(|c| c.query_row(&format!("SELECT {SESSION_COLUMNS} FROM ext_sessions s WHERE s.id=?1"), [id], session_of).optional())
+}
+
+/// The passage of session `id`'s requests and answers that best matches `query`, the match in [brackets].
+pub fn passage(db: &LocalDb, id: &str, query: &str) -> Result<Option<String>, String> {
+    let Some(query) = fts_query(query) else { return Ok(None) };
+    db.read(|c| c.query_row("SELECT snippet(ext_text_fts, 0, '[', ']', '…', 12) FROM ext_text_fts WHERE ext_text_fts MATCH ?1
+        AND rowid IN (SELECT id FROM ext_text WHERE session_id=?2) ORDER BY rank LIMIT 1", params![query, id], |r| r.get(0)).optional())
 }
 
 /// The external sessions an agent following `pm::FOLLOW` shows among its followed chats: blocked,
