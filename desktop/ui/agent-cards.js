@@ -1,0 +1,337 @@
+// Super agents cards inside the chat flow (v3:ui-a, contracts §4.6): dossier, report, agent_thread,
+// team_package and mandate. A card event carries references plus a snapshot: the snapshot is the last known
+// state, live state is read from the backend by reference, and every action is a backend command.
+(() => {
+  const ui = window.saAgents?.ui;
+  if (!ui || typeof agentCards === 'undefined') return;
+  const {h, ic, tx, count, call, errMsg, byId, listJoin, loc} = ui;
+  const SOURCES = {codex:'Codex', claude:'Claude', copilot:'Copilot'};
+  const sourceName = source => SOURCES[source] || String(source || '');
+  const safeId = value => String(value).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const nameOf = id => byId(id)?.name || '';
+  const avatarOf = (id, fallbackName) => {
+    const agent = byId(id);
+    return agentAvatar(agent || {id, name:fallbackName || '?', state:'active'}, {size:'sm', presence:false});
+  };
+
+  // Rebuilds a card only when what it shows changed, so focus and hover survive live updates.
+  function paint(node, sig, build) {
+    if (node._saSig === sig) return node;
+    const focusKey = node.contains(document.activeElement) ? document.activeElement.closest('[data-sa-key]')?.dataset.saKey : null;
+    node._saSig = sig;
+    node.replaceChildren(...build().filter(Boolean));
+    if (focusKey) node.querySelector(`[data-sa-key="${CSS.escape(focusKey)}"]`)?.focus({preventScroll:true});
+    return node;
+  }
+
+  function shell(existing, type) {
+    const node = existing || h('div', {class:'sa-card'});
+    node.classList.add('sa-card');
+    node.dataset.saCard = type;
+    node._sa ||= {};
+    return node;
+  }
+
+  // Re-runs the renderer on the same node once async data lands.
+  function rerender(node) {
+    if (node.isConnected && node._cardEvent) agentCards.render(node._cardEvent, node);
+  }
+
+  function errorLine(text) {
+    return text ? h('p', {class:'sa-field-err', role:'alert', text}) : null;
+  }
+
+  function pill(tone, glyph, text) {
+    return h('span', {class:`sa-pill ${tone}`}, glyph ? ic(glyph) : null, text);
+  }
+
+  async function act(node, key, run) {
+    const st = node._sa;
+    if (st.busy) return;
+    st.busy = key;st.error = '';
+    node._saSig = '';rerender(node);
+    try {await run();} catch (error) {st.error = errMsg(error);}
+    st.busy = '';
+    node._saSig = '';rerender(node);
+  }
+
+  function button(node, key, cls, label, onclick) {
+    const busy = node._sa.busy === key;
+    return h('button', {type:'button', class:`sa-btn ${cls}${busy ? ' is-busy' : ''}`, dataset:{saKey:key}, disabled:!!node._sa.busy,
+      'aria-busy':busy ? 'true' : null, onclick}, label);
+  }
+
+  const time = ms => ms ? h('time', {datetime:new Date(ms).toISOString(), text:ui.shortTime(ms)}) : null;
+  const weekdayShort = ms => new Intl.DateTimeFormat(loc(), {weekday:'short', day:'numeric', month:'short'}).format(ms).replace(/\./g, '');
+  const weekdayLong = ms => new Intl.DateTimeFormat(loc(), {weekday:'long'}).format(ms);
+  const at = ms => tx('agents.time.at', {time:ui.hm(ms)});
+  function bytes(size) {
+    const number = new Intl.NumberFormat(loc(), {maximumFractionDigits:1});
+    if (size >= 1_048_576) return `${number.format(size / 1_048_576)} MB`;
+    return `${number.format(Math.max(1, Math.round(size / 1024)))} KB`;
+  }
+
+  // ===== dossier: an external session (Codex / Claude / Copilot) the PM can continue =====
+  function dossier(event, existing) {
+    const node = shell(existing, 'dossier');
+    const card = event.card || {};
+    const st = node._sa;
+    if (!('live' in st) && card.session_id) {
+      st.live = undefined;
+      call('ext_sessions', {query:card.title || '', source:card.source, limit:20})
+        .then(list => {st.live = (Array.isArray(list) ? list : []).find(item => item.id === card.session_id) || null;}, () => {st.live = null;})
+        .finally(() => {node._saSig = '';rerender(node);});
+    }
+    const s = {...card, ...(st.live || {})};
+    const quota = card.quota || null;
+    const resets = quota?.resets_at || s.error?.resets_at || null;
+    const decision = st.result || card.decision || null;
+    const stopped = s.status === 'bloccata_limite' || s.status === 'interrotta';
+    const sig = JSON.stringify([s, quota, decision, st.busy, st.error, loc()]);
+    return paint(node, sig, () => {
+      const status = {
+        bloccata_limite:pill('err', 'ban', tx('agents.card.dossier.status.bloccata_limite')),
+        interrotta:pill('wait', 'alert', tx('agents.card.dossier.status.interrotta')),
+        in_corso:pill('acc', null, tx('agents.card.dossier.status.in_corso')),
+        conclusa:pill('ok', 'check', tx('agents.card.dossier.status.conclusa')),
+      }[s.status] || null;
+      const projectName = typeof card.project === 'string' ? card.project : card.project?.name;
+      const folder = String(s.cwd || '').split(/[\\/]/).filter(Boolean).pop();
+      const place = projectName ? tx('agents.card.dossier.project', {name:projectName}) : folder ? tx('agents.card.dossier.folder', {name:folder}) : '';
+      const sub = [place, s.updated_at ? tx('agents.card.dossier.last_try', {date:ui.longDay(s.updated_at)}) : ''].filter(Boolean).join(' · ');
+      const facts = [];
+      if (quota && quota.used_percent != null) {
+        const window = ['5h', '7d', 'credits'].includes(quota.window) ? quota.window : 'unknown';
+        facts.push(h('dt', {text:tx(`agents.card.dossier.window_${window}`)}),
+          h('dd', {}, h('span', {class:'sa-num', text:`${Math.round(quota.used_percent)}%`}),
+            resets ? ` · ${tx('agents.card.dossier.resets', {when:`${weekdayShort(resets)} ${at(resets)}`})}` : ''));
+      } else if (s.error?.message) {
+        facts.push(h('dt', {text:tx('agents.card.dossier.error')}), h('dd', {text:s.error.message}));
+      }
+      if (s.last_user_text) {
+        facts.push(h('dt', {text:tx('agents.card.dossier.last_message')}),
+          h('dd', {text:tx(stopped ? 'agents.card.dossier.unanswered' : 'agents.card.dossier.quoted', {text:s.last_user_text})}));
+      }
+      if (s.size_bytes) facts.push(h('dt', {text:tx('agents.card.dossier.context')}), h('dd', {text:tx('agents.card.dossier.transcript', {size:bytes(s.size_bytes)})}));
+      const source = sourceName(s.source);
+      const choose = target => act(node, `pm-${target}`, async () => {
+        const result = await call('pm_continue', {id:card.session_id, target});
+        st.result = {target, ...(result && typeof result === 'object' ? result : {})};
+        const conversation = st.result.conversation_id;
+        if (target !== 'wait' && conversation && conversation !== ui.activeConversationId()) await ui.openConversationById(conversation);
+      });
+      let footer;
+      if (decision) {
+        const open = decision.conversation_id && decision.conversation_id !== ui.activeConversationId()
+          ? h('button', {type:'button', class:'sa-link', dataset:{saKey:'pm-open'}, text:tx('agents.card.dossier.open_chat'), onclick:() => ui.openConversationById(decision.conversation_id)}) : null;
+        const text = decision.target === 'wait'
+          ? resets ? tx('agents.card.dossier.done_wait_at', {source, when:`${weekdayLong(resets)} ${at(resets)}`}) : tx('agents.card.dossier.done_wait', {source})
+          : decision.target === 'claude' ? tx('agents.card.dossier.done_claude') : tx('agents.card.dossier.done_here');
+        footer = h('div', {class:'sa-actions sa-decided'}, pill(decision.target === 'wait' ? 'wait' : 'ok', decision.target === 'wait' ? 'clock' : 'check', text), open);
+      } else if (stopped && card.session_id) {
+        footer = h('div', {class:'sa-actions'},
+          button(node, 'pm-aurachat', 'primary', tx('agents.card.dossier.continue_here'), () => choose('aurachat')),
+          button(node, 'pm-wait', 'secondary', resets
+            ? tx('agents.card.dossier.resume_at', {source, when:`${weekdayLong(resets)} ${at(resets)}`})
+            : tx('agents.card.dossier.resume_later', {source}), () => choose('wait')),
+          s.source === 'claude' ? null : button(node, 'pm-claude', 'ghost', tx('agents.card.dossier.open_claude'), () => choose('claude')));
+      }
+      return [
+        h('div', {class:'sa-pc-head'}, source ? h('span', {class:'sa-tool-tag', text:source}) : null, h('span', {class:'sa-pc-title', text:s.title || card.title || ''}), status),
+        sub ? h('div', {class:'sa-pc-sub', text:sub}) : null,
+        facts.length ? h('dl', {class:'sa-facts'}, ...facts) : null,
+        footer,
+        errorLine(st.error),
+      ];
+    });
+  }
+
+  // ===== report: a boss summarising its team, upwards =====
+  function report(event, existing) {
+    const node = shell(existing, 'report');
+    const card = event.card || {};
+    const rows = Array.isArray(card.rows) ? card.rows : [];
+    const who = [card.agent_id, card.to_agent, ...rows.map(row => row.agent_id)].map(id => {const a = byId(id);return a ? [a.id, a.name, a.avatar_text, a.avatar_color, a.state] : id;});
+    const sig = JSON.stringify([card, event.at, who, loc()]);
+    return paint(node, sig, () => {
+      const to = card.to_agent ? nameOf(card.to_agent) || card.to_agent : '';
+      const title = card.to_agent ? tx('agents.card.report.title', {name:to}) : tx('agents.card.report.title_you');
+      return [
+        h('div', {class:'sa-pc-head'}, card.agent_id ? avatarOf(card.agent_id) : null, h('span', {class:'sa-pc-title', text:title}), time(event.at || card.at)),
+        h('ul', {class:'sa-rep'}, ...rows.map(row => {
+          const name = nameOf(row.agent_id) || row.name || row.agent_id || '';
+          const parts = [row.done, row.doing].filter(Boolean).join(' · ');
+          return h('li', {}, avatarOf(row.agent_id, name),
+            h('span', {},
+              byId(row.agent_id)
+                ? h('button', {type:'button', class:'sa-rep-name', dataset:{saKey:`rep-${row.agent_id}`}, title:tx('agents.card.report.open', {name}),
+                  onclick:() => ui.openAgentChat(row.agent_id, 'direct')}, name)
+                : h('b', {text:name}),
+              ` ${parts}`,
+              row.blocked ? h('span', {class:'sa-rep-blocked'}, `${parts ? ' · ' : ''}${tx('agents.card.report.blocked', {text:row.blocked})}`) : null));
+        })),
+        h('div', {class:'sa-pc-foot', text:[count('agents.card.report.summary', rows.length), card.to_agent ? tx('agents.card.report.no_notice') : ''].filter(Boolean).join(' · ')}),
+      ];
+    });
+  }
+
+  // ===== agent_thread: messages between two agents, one compact row that opens =====
+  function thread(event, existing) {
+    const node = shell(existing, 'agent_thread');
+    const card = event.card || {};
+    const st = node._sa;
+    st.open ??= false;
+    if (st.open && st.messages === undefined && !st.loading) {
+      st.loading = true;
+      call('agent_messages', {id:card.from, with:card.to, limit:50})
+        .then(list => {
+          const pair = new Set([card.from, card.to]);
+          st.messages = (Array.isArray(list) ? list : [])
+            .filter(m => pair.has(m.from_agent) && pair.has(m.to_agent) && m.from_agent !== m.to_agent && (!card.task_id || m.task_id === card.task_id))
+            .sort((a, b) => a.created_at - b.created_at);
+          st.error = '';
+        }, error => {st.messages = null;st.error = errMsg(error);})
+        .finally(() => {st.loading = false;node._saSig = '';rerender(node);});
+    }
+    const from = byId(card.from), to = byId(card.to);
+    const sig = JSON.stringify([card, st.open, st.loading, st.messages, st.error, [from, to].map(a => a && [a.name, a.avatar_text, a.avatar_color, a.reports_to]), loc()]);
+    return paint(node, sig, () => {
+      const listId = `sa-th-${safeId(event.id || `${card.from}-${card.to}`)}`;
+      const total = Array.isArray(st.messages) ? st.messages.length : card.count || 0;
+      const toggle = h('button', {type:'button', class:'sa-thread', 'aria-expanded':String(st.open), 'aria-controls':listId, dataset:{saKey:'thread'},
+        onclick:() => {st.open = !st.open;if (st.open && st.messages === null) st.messages = undefined;node._saSig = '';rerender(node);}},
+      h('span', {class:'sa-pair'}, avatarOf(card.from), avatarOf(card.to)),
+      h('span', {class:'sa-grow'}, h('b', {text:`${from?.name || card.from} ↔ ${to?.name || card.to}`}), ` · ${count('agents.card.thread.messages', total)}`),
+      time(card.last_at),
+      ic('down'));
+      let body = null;
+      if (st.open) {
+        body = h('div', {class:'sa-tmsgs', id:listId},
+          st.loading && !st.messages ? h('p', {class:'sa-note-s', text:tx('agents.loading')}) : null,
+          Array.isArray(st.messages) && !st.messages.length ? h('p', {class:'sa-note-s', text:tx('agents.card.thread.empty')}) : null,
+          ...(st.messages || []).map(m => h('div', {class:'sa-tmsg'}, avatarOf(m.from_agent),
+            h('p', {}, h('b', {text:nameOf(m.from_agent) || m.from_agent}), m.body || ''))));
+      }
+      let foot = '';
+      if (from && to) {
+        if ((from.reports_to || null) === (to.reports_to || null)) foot = tx('agents.card.thread.colleagues');
+        else if (from.reports_to === to.id || to.reports_to === from.id) foot = tx('agents.card.thread.boss');
+      }
+      return [toggle, body, errorLine(st.error), foot ? h('div', {class:'sa-pc-foot', text:foot}) : null];
+    });
+  }
+
+  // ===== team_package: several manage_agents changes, applied together =====
+  function describeChange(change) {
+    if (typeof change === 'string') return change;
+    if (!change || typeof change !== 'object') return '';
+    if (change.text || change.summary || change.title) return change.text || change.summary || change.title;
+    const agent = byId(change.agent_id || change.id);
+    const name = change.name || agent?.name || change.agent_id || '';
+    const boss = 'reports_to' in change ? change.reports_to ? nameOf(change.reports_to) || change.reports_to : tx('agents.you_lower') : null;
+    switch (change.op || change.action || change.kind) {
+    case 'create': return [tx('agents.card.package.create', {name}), change.role, boss != null ? tx('agents.meta.reports_to', {name:boss}) : ''].filter(Boolean).join(' · ');
+    case 'train': return tx('agents.card.package.train', {name});
+    case 'delete': return tx('agents.card.package.delete', {name});
+    default: return boss != null ? tx('agents.card.package.move', {name, boss}) : tx('agents.card.package.update', {name});
+    }
+  }
+
+  function teamPackage(event, existing) {
+    const node = shell(existing, 'team_package');
+    const card = event.card || {};
+    const st = node._sa;
+    const live = st.live || {};
+    const state = live.state || card.state || 'proposed';
+    const changes = Array.isArray(live.changes) ? live.changes : Array.isArray(card.changes) ? card.changes : [];
+    const errors = Array.isArray(live.errors) ? live.errors : Array.isArray(card.errors) ? card.errors : [];
+    const names = S => S.map(a => a && [a.id, a.name]);
+    const sig = JSON.stringify([card.package_id, state, changes, errors, st.busy, st.error, names(changes.map(c => byId(c?.agent_id))), loc()]);
+    return paint(node, sig, () => {
+      const byIndex = new Map();
+      const general = [];
+      errors.forEach(error => {
+        const index = Number.isInteger(error?.index) ? error.index : Number.isInteger(error?.change) ? error.change : null;
+        const text = errMsg(error?.code ?? error?.message ?? error);
+        if (index != null) byIndex.set(index, text); else general.push(text);
+      });
+      const tone = {proposed:['acc', null], applied:['ok', 'check'], rejected:['', 'ban'], partial:['wait', 'alert']}[state] || ['acc', null];
+      const run = cmd => act(node, cmd, async () => {
+        const result = await call(cmd, {package_id:card.package_id});
+        if (result && typeof result === 'object') st.live = result;
+        else st.live = {state:cmd === 'agent_package_apply' ? 'applied' : 'rejected', errors:[]};
+      });
+      const actions = state === 'proposed'
+        ? h('div', {class:'sa-actions'}, button(node, 'agent_package_apply', 'primary', tx('agents.card.package.apply'), () => run('agent_package_apply')),
+          button(node, 'agent_package_reject', 'ghost', tx('agents.card.package.reject'), () => run('agent_package_reject')))
+        : state === 'partial'
+          ? h('div', {class:'sa-actions'}, button(node, 'agent_package_apply', 'secondary', tx('agents.card.package.retry'), () => run('agent_package_apply')))
+          : null;
+      return [
+        h('div', {class:'sa-pc-head'}, h('span', {class:'sa-pc-title', text:count('agents.card.package.title', changes.length)}),
+          pill(tone[0], tone[1], tx(`agents.card.package.state.${state}`))),
+        h('ul', {class:'sa-changes'}, ...changes.map((change, index) => {
+          const error = byIndex.get(index);
+          const dot = error ? 'err' : state === 'applied' || state === 'partial' ? 'ok' : '';
+          return h('li', {}, h('span', {class:`sa-sdot${dot ? ` ${dot}` : ''}`, 'aria-hidden':'true'}),
+            h('span', {class:'sa-grow'}, describeChange(change), error ? h('small', {class:'sa-change-err', text:error}) : null));
+        })),
+        ...general.map(errorLine),
+        state === 'proposed' ? h('p', {class:'sa-pc-note', text:tx('agents.card.package.note')}) : null,
+        actions,
+        errorLine(st.error),
+      ];
+    });
+  }
+
+  // ===== mandate: what you allowed an agent to do for you, revocable =====
+  function mandate(event, existing) {
+    const node = shell(existing, 'mandate');
+    const card = event.card || {};
+    const st = node._sa;
+    if (!('live' in st) && card.grantee && card.mandate_id) {
+      st.live = undefined;
+      call('agent_get', {id:card.grantee})
+        .then(info => {st.live = (info?.mandates || []).find(item => item.id === card.mandate_id) || null;}, () => {st.live = null;})
+        .finally(() => {node._saSig = '';rerender(node);});
+    }
+    const live = st.revoked || st.live || null;
+    const scope = live?.scope || card.scope || {};
+    const limits = live?.limits || card.limits || {};
+    const expires = live?.expires_at ?? limits.expires_at ?? null;
+    const state = live?.revoked_at ? 'revoked' : expires && expires < Date.now() ? 'expired' : live ? 'active' : card.state || 'active';
+    const grantee = byId(card.grantee);
+    const sig = JSON.stringify([card, scope, limits, state, st.busy, st.error, grantee && [grantee.name, grantee.avatar_text, grantee.avatar_color], (scope.agents || []).map(nameOf), loc()]);
+    return paint(node, sig, () => {
+      const actions = (scope.actions || []).map(action => tx(`agents.card.mandate.action.${action}`));
+      const targets = [];
+      if (scope.agents?.length) targets.push(listJoin(scope.agents.map(id => nameOf(id) || id)));
+      if (scope.roles?.length) targets.push(tx('agents.card.mandate.roles', {roles:listJoin(scope.roles)}));
+      if (scope.project_id) targets.push(tx('agents.card.mandate.project', {name:ui.projectName(scope.project_id) || scope.project_id}));
+      const bounds = [];
+      if (limits.max_agents != null) bounds.push(count('agents.card.mandate.max_agents', limits.max_agents));
+      if (expires) bounds.push(tx('agents.card.mandate.until', {date:ui.longDay(expires)}));
+      const tone = {active:['acc', null], revoked:['', 'ban'], expired:['', 'clock']}[state] || ['acc', null];
+      return [
+        h('div', {class:'sa-pc-head'}, avatarOf(card.grantee), h('span', {class:'sa-pc-title', text:tx('agents.card.mandate.title', {name:grantee?.name || card.grantee || ''})}),
+          pill(tone[0], tone[1], tx(`agents.card.mandate.state.${state}`))),
+        h('dl', {class:'sa-facts'},
+          h('dt', {text:tx('agents.card.mandate.can')}), h('dd', {text:actions.length ? listJoin(actions) : '–'}),
+          h('dt', {text:tx('agents.card.mandate.on')}), h('dd', {text:targets.length ? targets.join(' · ') : tx('agents.card.mandate.whole_team')}),
+          h('dt', {text:tx('agents.card.mandate.limits')}), h('dd', {text:bounds.length ? bounds.join(' · ') : tx('agents.card.mandate.no_limits')})),
+        h('p', {class:'sa-pc-note', text:tx('agents.card.mandate.note')}),
+        state === 'active' ? h('div', {class:'sa-actions'}, button(node, 'mandate-revoke', 'danger sm', tx('agents.card.mandate.revoke'), () => act(node, 'mandate-revoke', async () => {
+          const result = await call('agent_mandate_revoke', {id:card.mandate_id});
+          st.revoked = result && typeof result === 'object' && result.revoked_at ? result : {...(st.live || {}), scope, limits, revoked_at:Date.now()};
+        }))) : null,
+        errorLine(st.error),
+      ];
+    });
+  }
+
+  agentCards.register('dossier', dossier);
+  agentCards.register('report', report);
+  agentCards.register('agent_thread', thread);
+  agentCards.register('team_package', teamPackage);
+  agentCards.register('mandate', mandate);
+})();

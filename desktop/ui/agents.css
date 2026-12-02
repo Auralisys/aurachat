@@ -224,9 +224,6 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-onode .sa-st .sa-i { width:13px; height:13px; }
 .sa-onode .sa-st .agent-dots { margin-left:2px; }
 .sa-onode .sa-st .agent-spin { width:11px; height:11px; }
-.sa-onode .sa-st.sa-st-typing, .sa-onode .sa-st.sa-st-work { color:var(--c-glow); }
-.sa-onode .sa-st.sa-st-wait { color:var(--c-warning); }
-.sa-onode .sa-st.sa-st-stop { color:var(--c-error); }
 .sa-onode.is-paused b { color:var(--c-muted); }
 .sa-onode.me { width:auto; grid-auto-flow:column; align-items:center; gap:8px; padding:5px 14px 5px 5px !important; border-radius:999px; }
 .sa-onode.me .agent-avatar { margin:0; }
@@ -294,3 +291,34 @@ button.sa-onode:hover { background:#272633 !important; }
   .sa-agent, .sa-member, .sa-onode, .sa-chip, .sa-btn, .sa-thread, .sa-thread > .sa-i, .sa-swatches button, .sa-input { transition:none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none; }
 }
+:root { --sa-panel:#1c1c25; }
+
+/* Sidebar block above Progetti */
+#sa-sidebar { padding-bottom:8px; }
+#sa-sidebar .sa-agents { margin-bottom:0; }
+
+/* Page / settings extras */
+.sa-onode.is-dim { opacity:.4; }
+.sa-budget { display:flex; gap:8px; }
+.sa-budget > .sa-field { flex:1 1 0; grid-template-columns:minmax(0,1fr); }
+.sa-roster__body { display:contents; }
+.sa-danger-zone__row { flex-wrap:wrap; }
+.sa-danger-zone .sa-field-err { color:var(--c-error); }
+.sa-move-note { margin:0; font-size:12px; line-height:1.5; color:var(--c-muted); }
+.sa-page-error { margin:0; padding:10px 12px; border-radius:var(--radius-lg,10px); background:rgba(255,154,171,.08); color:var(--c-error); font-size:13px; line-height:1.5; }
+.sa-link { color:var(--c-glow); text-decoration:none; padding:0; background:none; font-size:inherit; }
+.sa-link:hover { text-decoration:underline; }
+.sa-field-slot { display:contents; }
+.sa-member__status.sa-st-typing, .sa-member__status.sa-st-work { color:var(--c-glow); }
+.sa-member__status.sa-st-wait { color:var(--c-warning); }
+.sa-member__status.sa-st-stop { color:var(--c-error); }
+
+/* Card details */
+.sa-pc-note { margin:0; font-size:13px; line-height:1.5; color:var(--c-muted); }
+.sa-card .sa-note-s { padding:0 4px; }
+.sa-rep-name { padding:0 !important; background:none !important; font:inherit; font-weight:600; color:var(--c-text); border-radius:4px; }
+.sa-rep-name:hover { text-decoration:underline; }
+.sa-rep-blocked { color:var(--c-warning); }
+.sa-change-err { display:block; font-size:12px; line-height:1.5; color:var(--c-error); }
+.sa-decided { align-items:center; }
+.sa-btn.is-busy { opacity:.7; cursor:progress; }
