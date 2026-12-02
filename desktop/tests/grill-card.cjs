@@ -178,6 +178,7 @@ const assert=require('node:assert/strict');
   await page.evaluate(why=>window.__ask({id:'long',question:'Ancora?',choices:['Sì','No'],why,why_ref:{message_index:0}}),why);
   await card.getByRole('button',{name:'Richiesta successiva',exact:true}).click();
   assert.equal(await card.getAttribute('data-request-id'),'long');
+  await card.getByRole('button',{name:'Mostra altro',exact:true}).waitFor();
   assert.equal(await card.locator('.why__link').evaluate(el=>el.tabIndex),-1);
   await card.getByRole('button',{name:'Mostra altro',exact:true}).click();
   assert.equal(await card.locator('.why__link').evaluate(el=>el.tabIndex),0);
