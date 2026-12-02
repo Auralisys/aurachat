@@ -1836,3 +1836,39 @@ che una riscrittura abbandonata lascia incompleto o con parti di due versioni
 rinvia la lettura di quella chat (`history_inconsistent`) invece di bloccare
 tutto il pull; la riparazione del lucchetto conserva nella copia di conflitto
 ogni messaggio successivo ancora leggibile.
+
+### Domande, piano, addestramento e schede — 2 dicembre 2026
+
+Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
+
+- **Card di `ask_user`** (`questions.js`, `grill.css`): titolo, giro, passi
+  «Q1 · titolo», motivo ridotto a tre righe con «Mostra altro», selettore
+  «1 di 2» tra più richieste e tasti 1–9 quando il fuoco è nella card. La
+  risposta consigliata parte già selezionata ma non conta come risposta
+  finché l'utente non la conferma o la cambia. «Accetta tutte le consigliate»
+  riempie le bozze senza inviare; per le scelte multiple le consigliate sono
+  separate da ` | `. Il formato inviato al modello non cambia.
+- **Nodi di decisione** (`grill.rs`): nelle chat di addestramento ogni domanda
+  con la sua risposta diventa una riga di `grill_nodes` (stati `open`,
+  `decided`, `skipped`, `deferred`, `changed`). Comandi `grill_nodes` e
+  `grill_node_update`, evento `grill-changed`.
+- **Piano** (`plan.js`): elenco piatto nelle chat normali, raggruppato per
+  agente assegnatario nelle chat degli agenti e della squadra.
+- **Addestramento** (`training.js`): la chat di addestramento è la vista chat
+  comune con due card in più, proposta di profilo (diff, applica, rifiuta) ed
+  esercitazione, e i comandi «Interrogami» ed «Esercitazione» nel composer.
+- **Schede del pannello laterale** (`grill-panel.js`, dentro `browser.js`):
+  «Super agents», «Contesto di X» e «Decisioni di X». Le schede di un agente
+  appartengono all'agente e restano aperte quando si cambia chat; non vengono
+  duplicate, e Ctrl+Shift+T riapre l'ultima chiusa. Le chat normali non aprono
+  il pannello da sole. La barra di navigazione dei messaggi (`chat-rail.js`)
+  non è stata toccata.
+
+Scostamenti noti dal prototipo: la card delle domande sta sopra il composer e
+non dentro il messaggio dell'agente; manca il link «Vai al messaggio» (serve un
+campo `why_ref` nel contratto); il riquadro del telefono nel contesto è omesso
+perché il backend non espone quel dato.
+
+Verifiche sul ramo di integrazione dopo l'unione: suite Rust 269 passati,
+0 falliti, 16 ignorati; test dell'interfaccia 53 eseguiti, falliti solo
+`mentions` e `skills`, che falliscono allo stesso modo sulla base.
