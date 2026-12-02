@@ -1980,7 +1980,9 @@ Interfaccia dei Super agents (piano, sezioni 3, 5 e 11), costruita sui comandi
 
 - **Barra laterale** (`agents.js`, `agents.css`): gli ultimi 3 agenti usati
   sopra «Progetti», con ultimo messaggio, stato, ora e non letti; «Tutti» e «+»
-  nell'intestazione; il «+» di «Recenti» apre una nuova chat.
+  nell'intestazione. «Recenti» parte chiusa: come in «Progetti», il «+» compare
+  al passaggio del mouse o con il focus da tastiera; su touch resta visibile.
+  Apre una bozza senza espandere la sezione.
 - **Pagina Tutti**: ricerca per nome o ruolo, filtri Tutti / Attivi / Ti
   aspettano / In pausa, vista elenco e organigramma, pulsante «Gestione
   squadra» per la chat `team_management`.
