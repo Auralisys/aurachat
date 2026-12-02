@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
     const errors = [];page.on('pageerror', error => errors.push(error.message));
     const locales = JSON.parse(readFileSync(resolve(__dirname, '../ui/locales/it.json'), 'utf8'));
     await page.addInitScript({path:resolve(__dirname, 'fixtures/agents-fixture.js')});
+    await page.addInitScript(() => {window.__agentsFixture.grill.queue.rodrigo = [];});
     await page.addInitScript(({locales}) => {
       window.__events = {};
       const tool = plan => ({kind:'tool', id:'p1', action:'update_plan', status:'completed', plan});

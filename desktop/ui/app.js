@@ -2311,6 +2311,7 @@ async function init() {
   setupSidebarSections();
   await setupActivity();
   await setupPlanTeam(); // v3:grill
+  await setupGrillPanel(); // v3:grill
   await setupBrowser();
   await appWindow.listen('conversation-title-updated', ({payload}) => {
     if (payload?.email !== state.config.firebase_email || typeof payload.title !== 'string') return;

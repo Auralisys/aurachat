@@ -83,6 +83,7 @@ function syncBrowser() {
 function panelTabTitle(tab) {
   if (tab.terminal) return t('terminal.title');
   if (tab.section === 'git') return `${t('git.changes')}${gitProject() ? ` · ${gitProject().name}` : ''}`;
+  if (isGrillPanelSection(tab.section)) return grillPanelFullTitle(tab); // v3:grill
   if (tab.section) return t(`activity.${tab.section}`);
   if (tab.title) return tab.title;
   if (tab.url) {
@@ -120,9 +121,13 @@ function renderPanelTabs() {
     const select = node.querySelector('[role=tab]');
     select.setAttribute('aria-selected', String(selected));select.tabIndex = selected ? 0 : -1;select.title = title;
     node.querySelector('.panel-tab__label').textContent = title;
+    const grill = isGrillPanelSection(tab.section); // v3:grill
+    node.classList.toggle('is-grill', grill);
+    if (grill) node.querySelector('.panel-tab__label').textContent = grillPanelLabel(tab);
     const glyphName = tab.terminal ? 'terminal' : tab.file ? tab.file.icon : tab.section === 'git' ? 'git' : {outputs:'file',sources:'sources',agents:'agents',shells:'terminal',plan:'plan'}[tab.section] || 'globe';
     const glyph = node.querySelector('.panel-tab__icon');
-    if (glyph.dataset.icon !== glyphName) {glyph.dataset.icon = glyphName;glyph.replaceChildren(tab.file ? fileIcon(tab.file.path) : icon(glyphName));}
+    if (grill) grillPanelTabGlyph(glyph, tab); // v3:grill
+    else if (glyph.dataset.icon !== glyphName) {glyph.dataset.icon = glyphName;glyph.replaceChildren(tab.file ? fileIcon(tab.file.path) : icon(glyphName));}
     glyph.classList.toggle('is-loading', !!tab.loading);
     const close = node.querySelector('.panel-tab__close');
     close.setAttribute('aria-label', `${t('panel.close_tab')}: ${title}`);
@@ -262,6 +267,7 @@ function panelToolInfo(section, items) {
 }
 
 function renderNewTab() {
+  renderGrillNewTab(); // v3:grill
   const items = activityItems();
   for (const info of document.querySelectorAll('[data-panel-info]')) {
     const value = panelToolInfo(info.dataset.panelInfo, items);
@@ -407,6 +413,7 @@ async function closePanelTab(tab = activePanelTab()) {
   }
   const index = browserPage.tabs.indexOf(tab), wasActive = tab.id === browserPage.active;
   if (index < 0) return;
+  grillPanelRecordClosed(tab); // v3:grill
   browserPage.tabs.splice(index, 1);
   if (wasActive) {
     const next = browserPage.tabs[Math.min(index, browserPage.tabs.length - 1)];
