@@ -1866,9 +1866,43 @@ Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
 
 Scostamenti noti dal prototipo: la card delle domande sta sopra il composer e
 non dentro il messaggio dell'agente; manca il link «Vai al messaggio» (serve un
-campo `why_ref` nel contratto); il riquadro del telefono nel contesto è omesso
-perché il backend non espone quel dato.
+campo `why_ref` nel contratto). Il riquadro «Notifiche sul telefono» del contesto
+usa `phone_watch` di `agent_get` (finestra, ora di apertura, chat seguite) e
+sparisce alla scadenza.
 
 Verifiche sul ramo di integrazione dopo l'unione: suite Rust 269 passati,
 0 falliti, 16 ignorati; test dell'interfaccia 53 eseguiti, falliti solo
 `mentions` e `skills`, che falliscono allo stesso modo sulla base.
+
+### Barra laterale, Tutti, impostazioni e revisione grafica — 2 dicembre 2026
+
+Interfaccia dei Super agents (piano, sezioni 3, 5 e 11), costruita sui comandi
+`agent_*` e sull'evento `super-agent-activity`.
+
+- **Barra laterale** (`agents.js`, `agents.css`): gli ultimi 3 agenti usati
+  sopra «Progetti», con ultimo messaggio, stato, ora e non letti; «Tutti» e «+»
+  nell'intestazione; il «+» di «Recenti» apre una nuova chat.
+- **Pagina Tutti**: ricerca per nome o ruolo, filtri Tutti / Attivi / Ti
+  aspettano / In pausa, vista elenco e organigramma, pulsante «Gestione
+  squadra» per la chat `team_management`.
+- **Impostazioni** (pannello a destra): sigla di al massimo 2 grafemi, campo
+  hex con selettore colore dell'app e colori più usati, nome, ruolo e profilo;
+  modello, capo, resoconti, budget e permessi stanno nel gruppo chiuso «Altre
+  impostazioni» (in creazione restano tutti visibili). Pausa, stop, ripresa ed
+  eliminazione con anteprima di chi passa a quale capo.
+- **Organigramma**: livelli, frecce di resoconto e deleghe aperte, pannello
+  «Posizione in squadra» con capo (i rami che creerebbero un giro sono
+  disattivati), cadenza dei resoconti, collaboratori e chi può scrivere a chi.
+- **Chat dell'agente**: la vista chat comune con pillole dei giorni, spunte,
+  riga di lavoro «passo N di M» con timer, coda delle attività e riga di stato
+  condivisa con la barra laterale e la scheda «Super agents» del pannello.
+  Nessun dock del riepilogo nelle chat degli agenti.
+
+Revisione grafica contro le 8 schermate del prototipo approvato, a parità di
+viewport (1440×1100), dati e ora: confronti affiancati, misure di stile, stati
+di caricamento, vuoto, errore, hover, focus, scorrimento e riduzione del
+movimento. Corrette le differenze trovate; restano dichiarati gli scostamenti
+della base (barra dei menu, intestazioni e azioni dei messaggi, composer,
+pannello) elencati in [[Problemi noti]]. Le notifiche (schermata 8) sono del
+sistema operativo: verificate sull'XML del toast e sulle immagini generate, non
+fotografate.

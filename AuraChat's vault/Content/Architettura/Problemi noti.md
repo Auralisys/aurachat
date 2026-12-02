@@ -39,6 +39,31 @@ Il codice v3 è sul ramo di integrazione e non in uso. Limiti confermati:
   build di sviluppo il nome dell'app nel toast è «Windows PowerShell». FCM/APNs
   reali e telefoni fisici non sono stati provati.
 
+## Scostamenti grafici dei Super agents dal prototipo — 2 dicembre 2026
+
+Revisione contro le 8 schermate dell'anteprima approvata: le differenze dei
+componenti nuovi sono corrette; restano quelle della base AuraChat, che
+cambierebbero tutte le chat e aspettano una scelta dell'utente:
+
+- barra dei menu nativa e voce «Account» in fondo alla barra laterale;
+- icone di «Progetti» e «Recenti» visibili al passaggio (il prototipo le
+  disegna sempre visibili); il «+» di «Recenti» è sempre visibile;
+- intestazione della chat con i pulsanti della base («token», opzioni,
+  riepilogo) e senza il sottotitolo «progetto · modello» nelle chat normali;
+- spazio tra i messaggi, righe di azioni sotto i messaggi dell'utente e riga
+  «Ragionamento e attività»; composer più alto di 8 px;
+- card di `ask_user` sopra il composer e non dentro il messaggio, con la X di
+  chiusura anche in addestramento; manca «Vai al messaggio» (serve `why_ref`);
+- dock del piano dentro la scheda «Riepilogo» della base;
+- permessi «Accesso completo»: il pannello scrive «Agisce senza chiedere
+  conferma» perché la modalità completa non chiede prima di push ed
+  eliminazioni come scrive il prototipo; per quella frase serve una nuova
+  protezione, non un testo.
+
+Pulsante «Gestione squadra» e gruppo «Altre impostazioni» sono aggiunte
+necessarie al piano che il prototipo non disegna. Le notifiche di sistema non
+si possono fotografare in modo automatico: verificate sull'XML del toast.
+
 ## iOS e turni live — 18 ottobre 2026
 
 iOS non è ancora verificato su dispositivo reale. L'app Firebase con bundle

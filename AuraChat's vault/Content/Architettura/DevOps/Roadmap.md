@@ -221,7 +221,7 @@ Da fare: login Mobbin reale, cookie/password WebView2 e macOS da verificare;
 Whisper (whisper.cpp con Vulkan per GPU AMD) non è implementato, la dettatura resta
 su Cohere Transcribe.
 
-## Cantiere v3 e Super agents — 1 dicembre 2026 (in pausa)
+## Cantiere v3 e Super agents — 1 dicembre 2026
 
 Punto di ripresa sintetico; la documentazione completa si scrive alla ripresa.
 
@@ -258,3 +258,17 @@ dei rami WIP, revisione visiva contro l'anteprima approvata, suite complete, iOS
 **Primo passo alla ripresa:** portare `v3-agents` e `v3-registry` alla
 compilazione, poi completare le altre aree, unire i rami nel branch di
 integrazione, collegarli, fare la revisione visiva e lanciare tutte le suite.
+
+## Cantiere v3 e Super agents — 2 dicembre 2026
+
+Uniti nel branch di integrazione i rami `v3-agents`, `v3-mobile`, `v3-grill` e
+`v3-ui-a`: servizi locali degli agenti con mandati, deleghe, budget, timer e
+diario; regole versionate, push degli agenti con finestra di 30 minuti, relay
+e companion Flutter; card di `ask_user`, piano, addestramento e schede del
+pannello; barra laterale, pagina Tutti, impostazioni, organigramma e chat
+dell'agente. Revisione grafica fatta contro le 8 schermate del prototipo:
+differenze corrette, scostamenti della base elencati in [[Problemi noti]].
+
+Ancora da unire: `v3-registry` (registro delle sessioni esterne, dossier e
+agente PM). Restano non fatti, per scelta: migrazione dei dati reali, deploy
+di regole e Functions, prova su telefoni reali e iOS.
