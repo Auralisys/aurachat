@@ -81,6 +81,13 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#messages .msg--assistant .tcard').count(), 4, 'cards sit inside the assistant messages');
     assert.deepEqual(await page.evaluate(() => ['#composer-attach', '.composer__toolbar .model-select', '#composer-send'].map(sel => document.querySelector(sel).checkVisibility())),
       [false, false, true], 'as in screen-05 the training composer has the chips and send');
+    // As in screen-05 the training chat opens without the summary dock; the toggle still opens it.
+    assert.equal(await page.locator('#activity-dock').isHidden(), true);
+    assert.equal(await page.locator('#activity-toggle').getAttribute('aria-expanded'), 'false');
+    await page.click('#activity-toggle');
+    assert.equal(await page.locator('#activity-dock').isVisible(), true);
+    await page.click('#activity-toggle');
+    assert.equal(await page.locator('#activity-dock').isHidden(), true);
 
     // v7, applied: the live diff wins over the snapshot, with the source of each rule and «Torna alla v6».
     const v7 = cardOf(7);
