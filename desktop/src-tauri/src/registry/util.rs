@@ -55,13 +55,6 @@ pub fn parse_iso_ms(text: &str) -> Option<i64> {
     Some((days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se - offset_min * 60) * 1000 + ms)
 }
 
-pub fn iso(ms: i64) -> String {
-    let secs = ms.div_euclid(1000);
-    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
-    let rem = secs.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rem / 3600, rem % 3600 / 60)
-}
-
 /// Offset of this computer's time zone at the UTC instant `utc_ms`, in ms (UTC+1 gives 3_600_000).
 pub fn local_offset_ms(utc_ms: i64) -> i64 { local_offset(utc_ms).unwrap_or(0) }
 
@@ -236,13 +229,17 @@ fn sqlite_uri(path: &Path, extra: &str) -> String {
     format!("file://{lead}{encoded}?mode=ro{extra}")
 }
 
-/// Opens another tool's database strictly read-only. When it is locked (or its WAL cannot be
-/// shared) it falls back to `immutable=1`, which takes no lock at all, so the owner is never blocked.
+/// Opens another tool's database strictly read-only. Without a live WAL (the tool is not writing)
+/// it uses `immutable=1`, which takes no lock and creates no `-shm`/`-wal` beside the file; with a
+/// live WAL it reads as an ordinary reader and falls back to `immutable=1` when that fails.
 pub fn open_ro(path: &Path) -> Option<rusqlite::Connection> {
     use rusqlite::OpenFlags;
     if !path.is_file() { return None; }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    for extra in ["", "&immutable=1"] {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let modes: &[&str] = if Path::new(&wal).is_file() { &["", "&immutable=1"] } else { &["&immutable=1"] };
+    for extra in modes {
         let Ok(conn) = rusqlite::Connection::open_with_flags(sqlite_uri(path, extra), flags) else { continue };
         let _ = conn.busy_timeout(Duration::from_millis(200));
         if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_ok() { return Some(conn); }

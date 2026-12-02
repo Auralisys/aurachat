@@ -38,8 +38,6 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn has_events(&self) -> bool { self.updated_at > 0 }
-
     pub fn touch(&mut self, at: i64) {
         if at <= 0 { return; }
         if self.started_at == 0 || at < self.started_at { self.started_at = at; }
@@ -103,9 +101,9 @@ impl Track {
     }
 }
 
-fn at_of(v: &Value) -> i64 { v["timestamp"].as_str().and_then(parse_iso_ms).unwrap_or(0) }
+pub fn at_of(v: &Value) -> i64 { v["timestamp"].as_str().and_then(parse_iso_ms).unwrap_or(0) }
 
-fn text_of(content: &Value) -> String {
+pub fn text_of(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().filter_map(|item| match item {
@@ -407,8 +405,10 @@ pub struct Found {
     pub transcript: Option<PathBuf>,
     /// Metadata kept by the tool's own database (title, folder, times, sometimes the last request).
     pub meta: Track,
-    /// Status rebuilt from the tool's database, used when the transcript is gone; `None` keeps the stored one.
+    /// Status rebuilt from the tool's database, used when the transcript is gone.
     pub history: Option<Track>,
+    /// `history` was looked up in this listing (even when nothing was found); otherwise the stored one is kept.
+    pub history_checked: bool,
     /// Codex: a writer lock exists. Copilot: a live process holds the session.
     pub lock: bool,
 }
@@ -452,7 +452,11 @@ pub fn list_codex(root: &Path, history_needed: &dyn Fn(&str, i64) -> bool) -> Li
         .filter(|(_, f)| f.transcript.is_none() && history_needed(&f.id, f.meta.updated_at)).map(|(i, _)| i).collect();
     if !missing.is_empty() {
         if let Some(conn) = open_ro(&root.join("thread_history_1.sqlite")) {
-            for i in missing { let found = &mut listing.found[i]; found.history = codex_history(&conn, &found.native_id); }
+            for i in missing {
+                let found = &mut listing.found[i];
+                found.history = codex_history(&conn, &found.native_id);
+                found.history_checked = true;
+            }
         }
     }
     let mut rollouts = Vec::new();
@@ -506,7 +510,7 @@ fn codex_threads(conn: &rusqlite::Connection, root: &Path, out: &mut Vec<Found>,
     }
 }
 
-fn item_text(item: &Value) -> String {
+pub fn item_text(item: &Value) -> String {
     if let Some(text) = item["text"].as_str() { return text.to_string(); }
     text_of(&item["content"])
 }
@@ -634,6 +638,7 @@ pub fn list_copilot(root: &Path, last_user_needed: &dyn Fn(&str, i64) -> bool) -
             let last: Option<(String, Option<String>)> = rusqlite::OptionalExtension::optional(conn.query_row(
                 "SELECT user_message, timestamp FROM turns WHERE session_id=?1 AND user_message IS NOT NULL ORDER BY turn_index DESC LIMIT 1",
                 [&found.native_id], |r| Ok((r.get(0)?, r.get(1)?)))).ok().flatten();
+            found.history_checked = true;
             if let Some((text, at)) = last {
                 let mut track = Track::default();
                 let at = at.as_deref().and_then(parse_iso_ms).unwrap_or(found.meta.updated_at);
