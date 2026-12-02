@@ -54,17 +54,16 @@ impl Digest {
     fn turn(&mut self, role: &'static str, text: &str, at: i64) {
         let text = text.trim();
         if text.is_empty() || (role == "user" && synthetic(text)) { return; }
-        if role == "user" {
-            if self.first_user.is_none() { self.first_user = Some(clip(text, 1500)); }
-            self.requests += 1;
-        }
+        if role == "user" && self.first_user.is_none() { self.first_user = Some(clip(text, 1500)); }
+        // Codex writes each message twice (response item and event): count it once.
         if let Some(last) = self.turns.last_mut().filter(|(r, _, _)| *r == role) {
             if last.1 == text || last.1.ends_with(text) { return; }
+            if role == "user" { self.requests += 1; }
             last.1 = tail_clip(&format!("{}\n\n{text}", last.1), 4000);
             last.2 = at.max(last.2);
             return;
         }
-        if role == "assistant" { self.answers += 1; }
+        if role == "user" { self.requests += 1; } else { self.answers += 1; }
         self.turns.push((role, tail_clip(text, 4000), at));
         if self.turns.len() > KEEP_TURNS { self.turns.remove(0); }
     }

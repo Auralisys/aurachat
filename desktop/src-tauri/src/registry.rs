@@ -6,7 +6,7 @@ pub(crate) mod sources;
 pub(crate) mod util;
 pub mod dossier;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::data::Project;
 use crate::localdb::{sql, LocalDb};

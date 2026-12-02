@@ -105,7 +105,8 @@ fn month(token: &str) -> Option<i64> {
 pub fn parse_reset(text: &str, at: i64, offset: &dyn Fn(i64) -> i64) -> Option<i64> {
     let lower = text.to_lowercase();
     let start = ["resets at ", "resets ", "try again at ", "reset at "].iter()
-        .filter_map(|key| lower.find(key).map(|i| (i, i + key.len()))).min()?.1;
+        .filter_map(|key| lower.find(key).map(|i| (i, i + key.len())))
+        .min_by_key(|(i, end)| (*i, std::cmp::Reverse(*end)))?.1;
     let tokens: Vec<&str> = lower[start..].split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).take(8).collect();
     let mut i = 0;
     let mut date = None;
