@@ -1830,3 +1830,9 @@ Verifiche del 2 dicembre 2026 sul ramo di integrazione: suite Rust non ignorata
 262 passati, 0 falliti, 16 ignorati (servizi reali o input fisico). Non
 verificato: comportamento nell'app avviata, provider reali, notifiche su
 telefoni reali.
+
+Correzione della sincronizzazione (stesso giorno): un messaggio diviso in parti
+che una riscrittura abbandonata lascia incompleto o con parti di due versioni
+rinvia la lettura di quella chat (`history_inconsistent`) invece di bloccare
+tutto il pull; la riparazione del lucchetto conserva nella copia di conflitto
+ogni messaggio successivo ancora leggibile.

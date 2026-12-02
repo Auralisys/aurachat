@@ -33,9 +33,6 @@ Il codice v3 è sul ramo di integrazione e non in uso. Limiti confermati:
 - **Migrazione e regole non eseguite.** Nessun account reale migrato; le
   regole v3 di `firestore.rules` non sono pubblicate. Un `firebase deploy` senza
   `--only functions` le pubblicherebbe, vedi [[Firebase - trasporto e push]].
-- **Messaggi divisi in parti.** Se una riscrittura lunga separa in gruppi
-  diversi le parti dello stesso messaggio, la lettura (`fetch_messages`) può
-  fallire: rischio residuo emerso in revisione, non riprodotto con dati reali.
 - **Notifiche degli agenti.** Su iOS manca l'avatar (serve una Notification
   Service Extension da costruire su Mac). Su Windows il clic dal Centro notifiche
   richiede un attivatore COM e un app ID registrati dall'installazione; nelle
