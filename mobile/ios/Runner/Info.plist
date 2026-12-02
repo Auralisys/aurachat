@@ -30,6 +30,19 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AuraChat usa il microfono per dettare i messaggi.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scatta una foto da allegare alla chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Scegli le foto da allegare alla chat.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array><string>aurachat</string></array>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

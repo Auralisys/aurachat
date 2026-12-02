@@ -1,6 +1,6 @@
 # AuraChat mobile
 
-Client Flutter Android del gateway Windows, nella stessa root del desktop.
+Client Flutter Android e iOS del gateway Windows, nella stessa root del desktop.
 L'app usa Firebase Auth (stessa email/password), Firestore e notifiche FCM.
 Android package: `dev.aurachat.mobile`. Il progetto Firebase è `auralisys-chat`.
 Il file google-services.json e FirebaseOptions contengono identificativi pubblici,
@@ -21,7 +21,7 @@ Il desktop resta attivo nel tray quando la finestra viene chiusa.
 
 La cronologia mostra chat libere e progetti del desktop. Una nuova chat può
 appartenere a un progetto esistente; cartelle e permessi rimangono sul PC.
-Il menu nell'intestazione sceglie il modello. Le operazioni che richiedono consenso
+Il selettore del composer sceglie il modello. Le operazioni che richiedono consenso
 si autorizzano dal telefono con la stessa anteprima usata dal desktop.
 Le richieste in corso si ritrovano riaprendo l'app. Stop annulla una richiesta
 ancora in coda oppure interrompe il turno del desktop, conservando il testo parziale.
@@ -88,6 +88,29 @@ perché non identificano il proprietario: usare una nuova notifica.
 Le impostazioni del sistema (permesso negato, Non disturbare o arresto forzato)
 possono impedire la visualizzazione. Il logout rimuove la registrazione push.
 
+### Live Activity su iPhone (iOS 16.2+)
+
+La scheda nasce **solo sull’iPhone che apre AuraChat e visualizza la chat mentre il PC lavora**.
+Un turno avviato soltanto sul PC, la libreria aperta o lo sblocco del telefono non bastano.
+Le normali notifiche mantengono la loro finestra di 30 minuti; non autorizzano
+l’avvio remoto di una Live Activity. Una scheda già avviata segue solo quel turno,
+anche a telefono bloccato. Il tap riapre la chat verificando account e PC.
+
+In corso: titolo, tempo trascorso e anteprima della risposta pubblica. Se il
+segnale scade, appare **In attesa di aggiornamenti**. Solo l’esito esplicito del
+PC dà **Completata**, **Interrotta** o **Terminata con errore**: sul blocco schermo
+restano titolo ed esito, senza timer né anteprima. La rimozione è richiesta dopo
+cinque minuti; iOS governa visibilità e permanenza, anche sulla Dynamic Island.
+
+Il target WidgetKit `TurnActivity` va firmato insieme a Runner. In background le
+Functions `turnActivityPush` e `turnActivityRegistration` mandano ad APNs via FCM
+solo `update`/`end` per il token ActivityKit del telefono, PC, chat e turno
+corrispondenti. Non usano token *push-to-start*. Gli aggiornamenti intermedi sono
+raggruppati per minuto; la fine non viene ritardata. I token rimangono nel documento
+privato `users/{uid}/phones/{installation}`. Prima del rilascio, distribuire i due
+trigger e verificare su un iPhone firmato il passaggio da app aperta a schermo
+bloccato e i tre esiti del turno; i test sintetici non verificano la consegna Apple.
+
 ## Interfaccia mobile — 18 ottobre 2026
 
 ### Controlli glass — 2 dicembre 2026
@@ -100,14 +123,16 @@ Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,
 con glifo chiaro #F5F0FF come l'occhio della password nel login. Invio, stop e
 conferma della dettatura sono un disco bianco #F5F0FF con glifo #1B191F (invio
 disabilitato: #3A3542 con glifo #9D97A6), come nel prototipo approvato. Mentre
-si detta, testo e strumenti sono sostituiti da onda orchidea, X e ✓: X
+si detta, testo e strumenti sono sostituiti da un’onda chiara che segue il
+livello reale del microfono (statica con movimento ridotto), X e ✓: X
 (`cancelDictation`) annulla la registrazione senza trascriverla né inviarla,
 ✓ (`finishDictation`) trascrive e aggiunge il testo alla bozza senza inviare;
 anche il timeout di 60 s finisce nella bozza. Il login
-mostra il logo ufficiale (`assets/logo.svg` = `desktop/ui/assets/logo-auralisys.svg`). Anche l'icona
-Skill gia presente nella sidebar, i medaglioni degli allegati e i badge dei
-commenti usano il glass. Pannelli e bolle restano opachi. PC/progetto sono testo
-nell'intestazione, non chip; non vengono introdotti nuovi controlli o funzioni.
+mostra il logo ufficiale (`assets/logo.svg` = `desktop/ui/assets/logo-auralisys.svg`).
+I medaglioni degli allegati e i badge dei commenti usano il glass. Pannelli e
+bolle restano opachi. Il drawer riunisce chat e progetti, Skill e conversazioni
+recenti. La ricerca è a schermo intero: filtra l’indice per Tutti, Chat,
+Progetti o Super agents, senza cercare nel contenuto dei messaggi.
 
 La distinzione tra superficie e strumenti segue il confronto diretto con le
 [immagini ufficiali ChatGPT per iPhone](https://apps.apple.com/us/app/chatgpt/id6448311069),
@@ -121,7 +146,7 @@ gli stessi target invisibili senza aggiungere spazio decorativo. Su telefoni str
 e invio in coda mandano la barra su due righe senza nascondere azioni. Restano
 tooltip, focus da tastiera, stati disabilitati e annullamento della pressione.
 Contrasto elevato e navigazione assistita rendono il materiale opaco senza blur.
-Non ci sono nuove animazioni; quelle esistenti rispettano Reduce Motion.
+Le transizioni del composer rispettano Reduce Motion.
 Flutter non espone Reduce Transparency in `MediaQuery` su questo SDK: non si
 promette il collegamento automatico a quell'impostazione iOS.
 
@@ -164,7 +189,7 @@ richiedere stack trace copiati o un browser.
 Aggiornamento 22 ottobre: nella chat aperta il pulsante in alto a destra e
 **Opzioni chat** (`...`): attività e cambiamenti, rinomina, copia conversazione
 ed elimina con conferma.
-Nuova chat resta nella home e nel menu laterale, non nel dettaglio.
+Nuova chat è disponibile anche accanto a Opzioni chat, oltre che dalla home e dal menu laterale.
 Rinomina/eliminazione richiedono PC online e fermo per quella chat; la coda
 locale di messaggi deve essere vuota. Il PC ricontrolla titolo e timestamp:
 una chat modificata nel frattempo non viene cancellata. La copia usa il testo
@@ -211,8 +236,10 @@ Timeout/esiti incerti non vengono ritentati automaticamente: controllare il PC.
 Home con progetti espandibili e recenti, ricerca e campo compatto in basso,
 ispirata ai riferimenti iOS forniti dall'utente. Palette del desktop e bolle
 utente viola. Menu laterale per navigazione e account; controlli circolari da
-48 dp, PC/progetto allineati a sinistra. Durante la scrittura la barra del campo
-espone modello e permessi; testo fino a quattro righe, poi scorrimento interno.
+48 dp, PC/progetto allineati a sinistra. A tastiera chiusa il composer resta su
+una riga; il **+** dà accesso anche alle opzioni con tastiera fisica. A tastiera
+aperta appaiono progetto (nelle nuove chat), modello e permessi; testo fino a
+quattro righe, poi scorrimento interno.
 Le transizioni rispettano l'impostazione di riduzione delle animazioni.
 
 Protocollo desktop 2: il dispositivo pubblica `project_permissions` per i progetti

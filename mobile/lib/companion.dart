@@ -38,10 +38,10 @@ Future<void> ensureFirebase() async {
 /// The signed-in user once auth has restored it in this isolate.
 Future<User?> restoredUser() async =>
     FirebaseAuth.instance.currentUser ??
-    await FirebaseAuth.instance
-        .authStateChanges()
-        .first
-        .timeout(const Duration(seconds: 5), onTimeout: () => null);
+    await FirebaseAuth.instance.authStateChanges().first.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => null,
+    );
 
 Future<void> initializeNotifications(
   FlutterLocalNotificationsPlugin local, {
@@ -86,11 +86,7 @@ Future<void> backgroundMessage(RemoteMessage message) async {
 /// «Rispondi» on an agent notification, also when the app is not running.
 @pragma('vm:entry-point')
 Future<void> agentNotificationResponse(NotificationResponse response) async {
-  final reply = agentReply(
-    response.actionId,
-    response.input,
-    response.payload,
-  );
+  final reply = agentReply(response.actionId, response.input, response.payload);
   if (reply == null) return;
   DartPluginRegistrant.ensureInitialized();
   await sendAgentReply(FlutterLocalNotificationsPlugin(), reply);
@@ -109,9 +105,7 @@ Future<void> sendAgentReply(
     if (user == null || user.uid != push.uid) {
       throw StateError('account');
     }
-    await Companion(
-      user.uid,
-    ).send(push.device, push.conversation, reply.text);
+    await Companion(user.uid).send(push.device, push.conversation, reply.text);
     await showAgentReply(local, push, reply.text);
   } catch (_) {
     await showAgentReply(
@@ -260,7 +254,10 @@ class Companion {
   Stream<QuerySnapshot<Map<String, dynamic>>> get agents =>
       user.collection('agents').snapshots();
   Stream<QuerySnapshot<Map<String, dynamic>>> liveTurns(String device) =>
-      devices.doc(device).collection('live_turns').snapshots();
+      devices
+          .doc(device)
+          .collection('live_turns')
+          .snapshots(includeMetadataChanges: true);
   Stream<QuerySnapshot<Map<String, dynamic>>> questions(String device) =>
       devices.doc(device).collection('questions').snapshots();
 
@@ -632,6 +629,17 @@ class NotificationTarget {
   });
   final String uid, conversation, device;
 
+  static NotificationTarget? fromActivityLink(Uri uri) {
+    if (uri.scheme != 'aurachat' ||
+        uri.authority != 'turn' ||
+        uri.path.isNotEmpty ||
+        !uri.queryParameters.containsKey('device_id')) {
+      return null;
+    }
+    final target = fromData(uri.queryParameters);
+    return target == null || target.device.isEmpty ? null : target;
+  }
+
   static NotificationTarget? fromData(Map<String, dynamic> data) {
     final uid = data['uid'], conversation = data['conversation_id'];
     final device = data['device_id'] ?? '';
@@ -890,7 +898,27 @@ class PushNotifications {
               ? 'ios'
               : 'android',
           'updated_at': DateTime.now().millisecondsSinceEpoch,
-        });
+        }, SetOptions(merge: true));
+  }
+
+  Future<void> registerActivity(Map<String, String> activity) async {
+    final uid = _uid, installation = _installation;
+    if (uid == null || uid != activity['owner'] || installation == null) {
+      throw StateError('Registrazione del telefono non pronta.');
+    }
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('phones')
+        .doc(installation)
+        .set({
+          'live_activity': {
+            'device': activity['device'],
+            'chat': activity['chat'],
+            'turn': activity['turn'],
+            'token': activity['token'],
+          },
+        }, SetOptions(merge: true));
   }
 
   Future<void> signOut() async {

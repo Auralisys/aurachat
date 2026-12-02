@@ -59,6 +59,26 @@ lista chat mostra un indicatore sulle conversazioni in corso, anche per i turni
 avviati dal desktop, e lo stop dal telefono interrompe lo stesso turno registrato
 in `chat_runs`. A turno concluso contano i messaggi salvati nella cronologia.
 
+**Live Activity iOS (16.2+).** Solo la chat vista in primo piano sull’iPhone può
+avviare la scheda di un turno in corso. Il server può aggiornare o chiudere quella
+scheda a schermo bloccato, non avviarla per chi lavora solo dal PC. Nel blocco
+schermo e nella Dynamic Island il timer indica il lavoro; un segnale scaduto
+indica attesa, non successo. Gli esiti reali sono Completata, Interrotta ed Errore,
+senza anteprima. Il tap usa lo stesso controllo account/PC/chat delle notifiche.
+Il server usa `turnActivityPush` e `turnActivityRegistration` per inviare solo
+`update` o `end` al token di quella scheda: niente avvio remoto e nessun cambio
+alla finestra di 30 minuti delle notifiche ordinarie. I due trigger non sono
+stati distribuiti con l’installer Windows 0.1.7. Restano da verificare firma
+del target WidgetKit e consegna APNs su iPhone reale; vedi `mobile/README.md`.
+
+**Composer e navigazione.** A tastiera chiusa il composer resta su una riga;
+il **+** conserva accesso ad allegati, menzioni e opzioni di scrittura anche
+con tastiera fisica. A tastiera aperta compaiono modello, permessi e, nelle
+nuove chat, progetto. L’onda della dettatura segue il livello del microfono;
+**×** scarta e **✓** trascrive nella bozza senza inviarla. La barra laterale
+riunisce chat, progetti, Skill e recenti. La ricerca a schermo intero filtra
+l’indice per Tutti, Chat, Progetti o Super agents, non il testo dei messaggi.
+
 La matita **Modifica messaggio** su un prompt a cui il modello ha già risposto
 apre una copia del testo. **Annulla** lascia intatte cronologia e bozza;
 **Invia modifica** fa ripartire la chat da quel prompt, sostituendo i messaggi

@@ -14,6 +14,58 @@ Widget host(Widget child) => MaterialApp(
 );
 
 void main() {
+  testWidgets(
+    'compact composer expands without losing focus, draft, stop or queue',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final controller = TextEditingController(text: 'La mia bozza');
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      Future<void> render(bool compact, {bool dictating = false}) =>
+          tester.pumpWidget(
+            host(
+              AuraComposer(
+                controller: controller,
+                focusNode: focus,
+                compact: compact,
+                micActive: dictating,
+                onMic: () {},
+                online: true,
+                busy: true,
+                allowQueue: true,
+                onAttach: () {},
+                onSend: () {},
+                onStop: () {},
+              ),
+            ),
+          );
+      await render(true);
+      final field = find.byKey(const ValueKey('chat-composer'));
+      final compactHeight = tester.getSize(find.byType(AuraComposer)).height;
+      expect(tester.widget<TextField>(field).maxLines, 1);
+      expect(find.byTooltip('Interrompi risposta'), findsOneWidget);
+      expect(find.byTooltip('Invia in coda'), findsOneWidget);
+      await tester.tap(field);
+      await render(false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(AuraComposer)).height,
+        greaterThan(compactHeight),
+      );
+      expect(focus.hasFocus, isTrue);
+      await render(false, dictating: true);
+      expect(find.byType(DictationWave), findsOneWidget);
+      expect(field, findsNothing);
+      await render(false);
+      expect(focus.hasFocus, isTrue);
+      expect(controller.text, 'La mia bozza');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('composer shares one glass surface with plain secondary tools', (
     tester,
   ) async {

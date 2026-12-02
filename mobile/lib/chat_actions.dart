@@ -71,62 +71,76 @@ class ChatActionsMenu extends StatelessWidget {
   const ChatActionsMenu({
     super.key,
     required this.onSelected,
+    this.onNew,
     this.canModify = true,
     this.canCopy = true,
   });
 
   final ValueChanged<ChatAction> onSelected;
+  final VoidCallback? onNew;
   final bool canModify, canCopy;
 
   @override
   Widget build(BuildContext context) => GlassSurface(
-    child: PopupMenuButton<ChatAction>(
-      tooltip: 'Opzioni chat',
-      icon: const Icon(Icons.more_horiz_rounded),
-      constraints: const BoxConstraints(minWidth: 200),
-      style: glassButtonStyle().copyWith(
-        fixedSize: const WidgetStatePropertyAll(Size.square(48)),
-        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      onSelected: onSelected,
-      itemBuilder: (context) => [
-        const PopupMenuItem(
-          value: ChatAction.recap,
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.fact_check_outlined),
-            title: Text('Attività e cambiamenti'),
-            subtitle: Text('Git, output, fonti e agenti'),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (onNew != null)
+          IconButton(
+            tooltip: 'Nuova chat',
+            onPressed: onNew,
+            icon: const Icon(Icons.edit_square),
+            style: glassButtonStyle(),
           ),
-        ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: ChatAction.rename,
-          enabled: canModify,
-          child: const ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.edit_outlined),
-            title: Text('Rinomina chat'),
+        PopupMenuButton<ChatAction>(
+          tooltip: 'Opzioni chat',
+          icon: const Icon(Icons.more_horiz_rounded),
+          constraints: const BoxConstraints(minWidth: 200),
+          style: glassButtonStyle().copyWith(
+            fixedSize: const WidgetStatePropertyAll(Size.square(48)),
+            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-        ),
-        PopupMenuItem(
-          value: ChatAction.copy,
-          enabled: canCopy,
-          child: const ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.copy_outlined),
-            title: Text('Copia conversazione'),
-          ),
-        ),
-        PopupMenuItem(
-          value: ChatAction.delete,
-          enabled: canModify,
-          child: const ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.delete_outline_rounded),
-            title: Text('Elimina chat'),
-          ),
+          onSelected: onSelected,
+          itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: ChatAction.recap,
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.fact_check_outlined),
+                title: Text('Attività e cambiamenti'),
+                subtitle: Text('Git, output, fonti e agenti'),
+              ),
+            ),
+            const PopupMenuDivider(),
+            PopupMenuItem(
+              value: ChatAction.rename,
+              enabled: canModify,
+              child: const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.edit_outlined),
+                title: Text('Rinomina chat'),
+              ),
+            ),
+            PopupMenuItem(
+              value: ChatAction.copy,
+              enabled: canCopy,
+              child: const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.copy_outlined),
+                title: Text('Copia conversazione'),
+              ),
+            ),
+            PopupMenuItem(
+              value: ChatAction.delete,
+              enabled: canModify,
+              child: const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.delete_outline_rounded),
+                title: Text('Elimina chat'),
+              ),
+            ),
+          ],
         ),
       ],
     ),

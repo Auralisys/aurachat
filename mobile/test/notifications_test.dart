@@ -20,6 +20,33 @@ void main() {
     expect(NotificationTarget.fromData({...data, 'device_id': ''})!.device, '');
   });
 
+  test('only a scoped Activity link opens a conversation', () {
+    final link = Uri(
+      scheme: 'aurachat',
+      host: 'turn',
+      queryParameters: {
+        'uid': 'account-a',
+        'device_id': 'pc-b',
+        'conversation_id': 'chat-b',
+      },
+    );
+    final target = NotificationTarget.fromActivityLink(link)!;
+    expect(
+      (target.uid, target.device, target.conversation),
+      ('account-a', 'pc-b', 'chat-b'),
+    );
+    for (final invalid in [
+      link.replace(host: 'other'),
+      link.replace(scheme: 'https'),
+      link.replace(queryParameters: {...link.queryParameters, 'device_id': ''}),
+      link.replace(
+        queryParameters: {...link.queryParameters, 'conversation_id': 'a/b'},
+      ),
+    ]) {
+      expect(NotificationTarget.fromActivityLink(invalid), isNull);
+    }
+  });
+
   test(
     'all tap paths retain their target before authentication and index loading',
     () {

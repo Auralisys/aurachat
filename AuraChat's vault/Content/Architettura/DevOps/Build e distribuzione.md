@@ -204,6 +204,23 @@ Regressioni UI mirate passate: `activity-panel`, `chat-links`,
 la firma Windows Authenticode non e configurata, quindi SmartScreen puo
 comparire al momento dell'installazione.
 
+### Installazione locale Windows — 2 dicembre 2026
+
+Aggiornamento dalla **0.1.6 alla 0.1.7** completato con l’app chiusa, usando il
+setup NSIS già preparato dal commit desktop `89cdc8d`. Dopo l’installazione,
+eseguibile e registro Windows indicano 0.1.7; la finestra riaperta risponde.
+Questa build include la card **Gestione squadra** con i dettagli delle proposte,
+la card laterale compatta a 279 px e la sezione **Recenti** chiusa all’avvio.
+
+- SHA-256 di `AuraChat_0.1.7_x64-setup.exe`:
+  `104780d52f0694dded9518a6effaa2c070b7ee7be9eef5779b05805a6355e32a`.
+- SHA-256 di `%LOCALAPPDATA%\AuraChat\aurachat.exe` installato:
+  `6ae755661cad823780ee067600b28e9489cd2be223183fc7655aacc6dac7e4e0`.
+
+Installazione solo su questo PC: nessuna pubblicazione sull’updater e nessuna
+migrazione dei dati eseguita come parte dell’installazione. Il client Flutter e
+le Functions per iPhone si distribuiscono separatamente; vedi [[Companion mobile - Flutter]].
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows

@@ -39,7 +39,8 @@ MessageFile? messageFile(Object? file) {
   final data = file['data'], content = file['content'];
   final name = file['name']?.toString().trim() ?? '';
   // Same rule as the desktop: whatever is not an image is shown as a file.
-  final Object result = data is String && _imageTypes.contains(file['mime_type'])
+  final Object result =
+      data is String && _imageTypes.contains(file['mime_type'])
       ? _notFile
       : MessageFile(
           name.isEmpty ? 'File' : name,
@@ -115,7 +116,10 @@ class ComposerAttachmentStrip extends StatelessWidget {
                               ], images.indexOf(file)),
                               onRemove: () => onRemove(file),
                             )
-                          : _FileTile(file: file, onRemove: () => onRemove(file)),
+                          : _FileTile(
+                              file: file,
+                              onRemove: () => onRemove(file),
+                            ),
                     ),
                   for (var i = 0; i < preparing; i++)
                     _Appear(
@@ -251,7 +255,9 @@ class _FileTile extends StatelessWidget {
                 ),
               ),
             ),
-            Center(child: _RemoveButton(name: file.name, onPressed: onRemove)),
+            Center(
+              child: _RemoveButton(name: file.name, onPressed: onRemove),
+            ),
             const SizedBox(width: 4),
           ],
         ),
@@ -525,11 +531,22 @@ Future<AttachmentPick?> showAttachmentSheet(
   BuildContext context, {
   required int imageRoom,
   bool mention = false,
+  WidgetBuilder? controls,
 }) => showModalBottomSheet<AttachmentPick>(
   context: context,
   showDragHandle: true,
   useSafeArea: true,
-  builder: (_) => AttachmentSheet(imageRoom: imageRoom, mention: mention),
+  isScrollControlled: true,
+  builder: (context) => SafeArea(
+    top: false,
+    child: SingleChildScrollView(
+      child: AttachmentSheet(
+        imageRoom: imageRoom,
+        mention: mention,
+        controls: controls?.call(context),
+      ),
+    ),
+  ),
 );
 
 class AttachmentSheet extends StatelessWidget {
@@ -537,8 +554,10 @@ class AttachmentSheet extends StatelessWidget {
     super.key,
     required this.imageRoom,
     this.mention = false,
+    this.controls,
   });
   final int imageRoom;
+  final Widget? controls;
 
   /// Shows «Menziona» first, which starts an `@` in the composer.
   final bool mention;
@@ -659,6 +678,8 @@ class AttachmentSheet extends StatelessWidget {
               style: const TextStyle(fontSize: 12, height: 1.4, color: muted),
             ),
           ),
+          if (controls != null)
+            Padding(padding: const EdgeInsets.only(top: 16), child: controls),
         ],
       ),
     );

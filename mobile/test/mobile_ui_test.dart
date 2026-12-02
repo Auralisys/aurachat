@@ -7,6 +7,54 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:aurachat_mobile/ui.dart';
 
 void main() {
+  testWidgets(
+    'full-screen search filters the index and opens the chosen result once',
+    (tester) async {
+      String? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: auraTheme(),
+          home: LibrarySearch(
+            results: (query, scope) => ChatLibrary(
+              query: query,
+              scope: scope,
+              projects: const {
+                'p': {'name': 'Progetto esempio'},
+              },
+              chats: const [
+                {'id': 'a', 'title': 'Documento esempio', 'project_id': 'p'},
+                {'id': 'b', 'title': 'Altro'},
+              ],
+              onNew: (_) {},
+              onSelect: (chat) => selected = chat['id'],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      await tester.enterText(find.byType(TextField), 'esempio');
+      await tester.pumpAndSettle();
+      expect(find.text('Documento esempio'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('Progetto esempio'), findsNothing);
+      await tester.tap(find.text('Documento esempio'));
+      expect(selected, 'a');
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Super agents'));
+      await tester.pumpAndSettle();
+      expect(find.text('Documento esempio'), findsNothing);
+      expect(find.text('Nessun agente trovato.'), findsOneWidget);
+    },
+  );
+
   testWidgets('glass respects accessibility settings without losing actions', (
     tester,
   ) async {

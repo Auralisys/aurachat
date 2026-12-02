@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A0AC00000000000000000011 /* TurnActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0AC00000000000000000001; };
+		A0AC00000000000000000012 /* TurnAttributes.swift in Runner */ = {isa = PBXBuildFile; fileRef = A0AC00000000000000000002; };
+		A0AC00000000000000000013 /* TurnAttributes.swift in TurnActivity */ = {isa = PBXBuildFile; fileRef = A0AC00000000000000000002; };
+		A0AC00000000000000000014 /* TurnWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0AC00000000000000000003; };
+		A0AC00000000000000000015 /* TurnActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A0AC00000000000000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		A1F1B2C3D4E5F60718293A4B /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = A1F1B2C3D4E5F60718293A4C /* GoogleService-Info.plist */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -22,6 +27,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		A0AC00000000000000000021 = {isa = PBXContainerItemProxy; containerPortal = 97C146E61CF9000F007C117D; proxyType = 1; remoteGlobalIDString = A0AC00000000000000000030; remoteInfo = TurnActivity; };
 		331C8085294A63A400263BE5 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
@@ -32,6 +38,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		A0AC00000000000000000022 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (A0AC00000000000000000015, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
 		9705A1C41CF9048500538489 /* Embed Frameworks */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -45,6 +52,12 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A0AC00000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnActivityBridge.swift; sourceTree = "<group>"; };
+		A0AC00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnAttributes.swift; sourceTree = "<group>"; };
+		A0AC00000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnWidget.swift; sourceTree = "<group>"; };
+		A0AC00000000000000000004 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TurnActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0AC00000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A0AC00000000000000000006 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = TurnActivity.xcconfig; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		A1F1B2C3D4E5F60718293A4C /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -95,6 +108,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A0AC00000000000000000023 /* TurnActivity */ = {isa = PBXGroup; children = (A0AC00000000000000000002, A0AC00000000000000000003, A0AC00000000000000000005, A0AC00000000000000000006, ); path = TurnActivity; sourceTree = "<group>"; };
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -143,6 +157,7 @@
 			children = (
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
+				A0AC00000000000000000023 /* TurnActivity */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				39EFAD6B4C14E71C8D956339 /* Pods */,
@@ -154,6 +169,7 @@
 			isa = PBXGroup;
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
+				A0AC00000000000000000004 /* TurnActivity.appex */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -171,6 +187,7 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				A0AC00000000000000000001 /* TurnActivityBridge.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -180,6 +197,7 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A0AC00000000000000000030 /* TurnActivity */ = {isa = PBXNativeTarget; buildConfigurationList = A0AC00000000000000000040; buildPhases = (A0AC00000000000000000024, ); buildRules = (); dependencies = (); name = TurnActivity; productName = TurnActivity; productReference = A0AC00000000000000000004; productType = "com.apple.product-type.app-extension"; };
 		331C8080294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerTests" */;
@@ -209,6 +227,7 @@
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
+				A0AC00000000000000000022 /* Embed App Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				451CF43E23700CB066C517F3 /* [CP] Embed Pods Frameworks */,
 				E84292A4780847E6AA908E82 /* [CP] Copy Pods Resources */,
@@ -216,6 +235,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				A0AC00000000000000000025 /* TurnActivity */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -267,6 +287,7 @@
 			projectRoot = "";
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
+				A0AC00000000000000000030 /* TurnActivity */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
 		};
@@ -407,6 +428,7 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		A0AC00000000000000000024 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0AC00000000000000000013, A0AC00000000000000000014, ); runOnlyForDeploymentPostprocessing = 0; };
 		331C807D294A63A400263BE5 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -420,6 +442,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				A0AC00000000000000000011 /* TurnActivityBridge.swift in Sources */,
+				A0AC00000000000000000012 /* TurnAttributes.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
@@ -428,6 +452,7 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		A0AC00000000000000000025 = {isa = PBXTargetDependency; target = A0AC00000000000000000030; targetProxy = A0AC00000000000000000021; };
 		331C8086294A63A400263BE5 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
@@ -455,6 +480,9 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		A0AC00000000000000000041 = {isa = XCBuildConfiguration; baseConfigurationReference = A0AC00000000000000000006; buildSettings = {}; name = Debug; };
+		A0AC00000000000000000042 = {isa = XCBuildConfiguration; baseConfigurationReference = A0AC00000000000000000006; buildSettings = {}; name = Release; };
+		A0AC00000000000000000043 = {isa = XCBuildConfiguration; baseConfigurationReference = A0AC00000000000000000006; buildSettings = {}; name = Profile; };
 		249021D3217E4FDB00AE95B9 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -741,6 +769,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		A0AC00000000000000000040 = {isa = XCConfigurationList; buildConfigurations = (A0AC00000000000000000041, A0AC00000000000000000042, A0AC00000000000000000043, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

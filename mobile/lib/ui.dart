@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -7,10 +8,10 @@ import 'aura_icons.dart';
 import 'history_v3.dart' show agentChat;
 
 // Shared with the flat shell in desktop/ui/styles.css.
-const ink = Color(0xff1b191f),
-    panel = Color(0xff29252f),
+const ink = Color(0xff08080a),
+    panel = Color(0xff242327),
     bubble = Color(0xff2a1458),
-    sidebar = Color(0xff151319),
+    sidebar = Color(0xff101012),
     input = Color(0xff333038),
     violet = Color(0xff8b3fe0),
     orchid = Color(0xffbb93fb),
@@ -708,6 +709,8 @@ class AuraComposer extends StatelessWidget {
     this.onMicCancel,
     this.allowQueue = false,
     this.showControls = true,
+    this.compact = false,
+    this.micLevels,
   });
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -715,6 +718,8 @@ class AuraComposer extends StatelessWidget {
 
   /// False when [ComposerTopChips] shows permissions and model instead.
   final bool showControls;
+  final bool compact;
+  final Stream<double>? micLevels;
 
   /// Draft attachments, shown above the text; [preparing] while images are
   /// still being resized, which holds sending back.
@@ -759,6 +764,24 @@ class AuraComposer extends StatelessWidget {
         onPressed: onStop,
         icon: Icons.stop_rounded,
       );
+      final attach = _ComposerButton(
+        label: 'Allega',
+        onPressed: onAttach,
+        icon: Icons.add_rounded,
+        size: 25,
+      );
+      final mic = _ComposerButton(
+        label: micBusy ? 'Trascrizione in corso' : 'Dettatura',
+        onPressed: micBusy ? null : onMic,
+        icon: Icons.mic_none_rounded,
+        size: 24,
+        glyph: micBusy
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : null,
+      );
       return GlassSurface(
         borderRadius: BorderRadius.circular(28),
         child: AnimatedContainer(
@@ -785,20 +808,18 @@ class AuraComposer extends StatelessWidget {
               if (micActive)
                 ConstrainedBox(
                   key: const ValueKey('composer-dictation'),
-                  constraints: const BoxConstraints(minHeight: 56),
+                  constraints: const BoxConstraints(minHeight: 48),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: Row(
                       children: [
-                        const Expanded(child: DictationWave()),
-                        const SizedBox(width: 12),
                         _ComposerButton(
                           label: 'Annulla la dettatura',
                           onPressed: onMicCancel,
                           icon: Icons.close_rounded,
                           size: 22,
                         ),
-                        const SizedBox(width: 12),
+                        Expanded(child: DictationWave(levels: micLevels)),
                         _ComposerButton.disc(
                           label: 'Usa il testo detto',
                           onPressed: onMic,
@@ -808,99 +829,110 @@ class AuraComposer extends StatelessWidget {
                       ],
                     ),
                   ),
-                )
-              else ...[
-                TextField(
-                  key: const ValueKey('chat-composer'),
-                  controller: controller,
-                  focusNode: focusNode,
-                  minLines: 1,
-                  maxLines: 4,
-                  maxLength: 25000,
-                  textCapitalization: TextCapitalization.sentences,
-                  keyboardType: TextInputType.multiline,
-                  cursorColor: orchid,
-                  style: const TextStyle(fontSize: 16, height: 1.4),
-                  decoration: const InputDecoration(
-                    hintText: 'Chiedi ad AuraChat',
-                    counterText: '',
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
-                  ),
-                  onTapOutside: (_) => focusNode.unfocus(),
                 ),
-                // Wrap the two groups only when stop + queued send cannot fit.
-                Wrap(
-                  key: const ValueKey('composer-toolbar'),
-                  alignment: WrapAlignment.spaceBetween,
-                  runAlignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 4,
+              Offstage(
+                offstage: micActive,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        _ComposerButton(
-                          label: 'Allega',
-                          onPressed: onAttach,
-                          icon: Icons.add_rounded,
+                        if (compact) attach,
+                        Expanded(
+                          key: const ValueKey('composer-editor'),
+                          child: TextField(
+                            key: const ValueKey('chat-composer'),
+                            controller: controller,
+                            focusNode: focusNode,
+                            minLines: 1,
+                            maxLines: compact ? 1 : 4,
+                            maxLength: 25000,
+                            textCapitalization: TextCapitalization.sentences,
+                            keyboardType: TextInputType.multiline,
+                            cursorColor: orchid,
+                            style: const TextStyle(fontSize: 16, height: 1.4),
+                            decoration: InputDecoration(
+                              hintText: busy
+                                  ? 'Aggiungi un messaggio'
+                                  : 'Chiedi ad AuraChat',
+                              counterText: '',
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              isDense: compact,
+                              contentPadding: compact
+                                  ? const EdgeInsets.symmetric(
+                                      vertical: 10,
+                                      horizontal: 3,
+                                    )
+                                  : const EdgeInsets.fromLTRB(14, 10, 14, 2),
+                            ),
+                            onTapOutside: (_) => focusNode.unfocus(),
+                          ),
                         ),
-                        if (showControls)
-                          ComposerDropdown(
-                            key: const ValueKey('composer-permissions'),
-                            icon: Icons.shield_outlined,
-                            label: permissionLabel,
-                            choices: permissions,
-                            selected: selectedPermission,
-                            enabled: !busy,
-                            onSelected: (value) =>
-                                onPermissionSelected?.call(value),
-                          ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (showControls)
-                          ComposerDropdown(
-                            key: const ValueKey('composer-model'),
-                            icon: Icons.auto_awesome_rounded,
-                            label: 'Modello: $modelName',
-                            choices: models,
-                            selected: selectedModel,
-                            enabled: online && !busy,
-                            onSelected: (value) => onModelSelected?.call(value),
-                          ),
-                        if (showMic)
-                          _ComposerButton(
-                            label: micBusy
-                                ? 'Trascrizione in corso'
-                                : 'Dettatura',
-                            onPressed: micBusy ? null : onMic,
-                            icon: Icons.mic_none_rounded,
-                            glyph: micBusy
-                                ? const SizedBox.square(
-                                    dimension: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        // Stop stays available while a draft is ready to queue.
-                        if (busy) ...[
-                          stop,
-                          if (allowQueue && ready) send,
-                        ] else
+                        if (compact && showMic) mic,
+                        if (compact && busy) stop,
+                        if (compact &&
+                            (ready && (!busy || allowQueue) ||
+                                !showMic && !busy))
                           send,
                       ],
                     ),
+                    // Wrap the two groups only when stop + queued send cannot fit.
+                    if (!compact)
+                      Wrap(
+                        key: const ValueKey('composer-toolbar'),
+                        alignment: WrapAlignment.spaceBetween,
+                        runAlignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              attach,
+                              if (showControls)
+                                ComposerDropdown(
+                                  key: const ValueKey('composer-permissions'),
+                                  icon: Icons.shield_outlined,
+                                  label: permissionLabel,
+                                  choices: permissions,
+                                  selected: selectedPermission,
+                                  enabled: !busy,
+                                  onSelected: (value) =>
+                                      onPermissionSelected?.call(value),
+                                ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (showControls)
+                                ComposerDropdown(
+                                  key: const ValueKey('composer-model'),
+                                  icon: Icons.auto_awesome_rounded,
+                                  label: 'Modello: $modelName',
+                                  choices: models,
+                                  selected: selectedModel,
+                                  enabled: online && !busy,
+                                  onSelected: (value) =>
+                                      onModelSelected?.call(value),
+                                ),
+                              if (showMic) mic,
+                              // Stop stays available while a draft is ready to queue.
+                              if (busy) ...[
+                                stop,
+                                if (allowQueue && ready) send,
+                              ] else
+                                send,
+                            ],
+                          ),
+                        ],
+                      ),
                   ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -909,38 +941,48 @@ class AuraComposer extends StatelessWidget {
   );
 }
 
-/// Orchid level bars of the dictation row: 36 bars rising to 26 px in turn,
-/// still when the system asks for reduced motion.
+/// A short history of microphone levels in dBFS, never the recorded audio.
 class DictationWave extends StatefulWidget {
-  const DictationWave({super.key});
+  const DictationWave({super.key, this.levels});
+  final Stream<double>? levels;
 
   @override
   State<DictationWave> createState() => _DictationWaveState();
 }
 
-class _DictationWaveState extends State<DictationWave>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _beat = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  );
+class _DictationWaveState extends State<DictationWave> {
+  final samples = <double>[];
+  StreamSubscription<double>? subscription;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _still = MediaQuery.disableAnimationsOf(context);
-    if (_still) {
-      _beat.stop();
-    } else if (!_beat.isAnimating) {
-      _beat.repeat();
-    }
+  void initState() {
+    super.initState();
+    listen();
   }
 
-  bool _still = false;
+  @override
+  void didUpdateWidget(DictationWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.levels != oldWidget.levels) listen();
+  }
+
+  void listen() {
+    subscription?.cancel();
+    samples.clear();
+    subscription = widget.levels?.listen((db) {
+      if (!mounted || !db.isFinite || MediaQuery.disableAnimationsOf(context)) {
+        return;
+      }
+      setState(() {
+        if (samples.length == _WavePainter.bars) samples.removeAt(0);
+        samples.add(((db + 55) / 55).clamp(0, 1));
+      });
+    });
+  }
 
   @override
   void dispose() {
-    _beat.dispose();
+    subscription?.cancel();
     super.dispose();
   }
 
@@ -953,31 +995,27 @@ class _DictationWaveState extends State<DictationWave>
       height: 32,
       child: CustomPaint(
         size: Size.infinite,
-        painter: _WavePainter(_still ? null : _beat),
+        painter: _WavePainter(
+          MediaQuery.disableAnimationsOf(context) ? const [] : List.of(samples),
+        ),
       ),
     ),
   );
 }
 
 class _WavePainter extends CustomPainter {
-  _WavePainter(this.beat) : super(repaint: beat);
-  final Animation<double>? beat;
+  _WavePainter(this.levels);
+  final List<double> levels;
   static const bars = 36;
 
   @override
   void paint(Canvas canvas, Size size) {
     final width = ((size.width - (bars - 1) * 2) / bars).clamp(1.0, 4.0);
     final step = (size.width - width) / (bars - 1);
-    final paint = Paint()..color = orchid;
+    final paint = Paint()..color = textColor;
     for (var k = 0; k < bars; k++) {
-      final rest = 6.0 + (k * 7) % 20;
-      var height = rest;
-      if (beat case final beat?) {
-        // Same stagger as the prototype: bar k starts (k*70)%900 ms later.
-        final phase = (beat.value + 1 - ((k * 70) % 900) / 1000) % 1;
-        final rise = phase < .5 ? phase * 2 : 2 - phase * 2;
-        height += (26 - rest) * Curves.easeInOut.transform(rise);
-      }
+      final index = k - (bars - levels.length);
+      final height = 3.0 + (index < 0 ? 0.0 : levels[index]) * 25;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(
@@ -993,7 +1031,7 @@ class _WavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WavePainter old) => old.beat != beat;
+  bool shouldRepaint(_WavePainter old) => old.levels != levels;
 }
 
 /// Two compact lines for the navigation bar: chat title above, project and PC
@@ -1087,6 +1125,108 @@ class ChatContextLabel extends StatelessWidget {
   }
 }
 
+enum LibraryScope {
+  all('Tutti'),
+  chats('Chat'),
+  projects('Progetti'),
+  agents('Super agents');
+
+  const LibraryScope(this.label);
+  final String label;
+}
+
+class LibrarySearch extends StatefulWidget {
+  const LibrarySearch({super.key, required this.results});
+  final Widget Function(String, LibraryScope) results;
+  @override
+  State<LibrarySearch> createState() => _LibrarySearchState();
+}
+
+class _LibrarySearchState extends State<LibrarySearch> {
+  final input = TextEditingController();
+  var scope = LibraryScope.all;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final option in LibraryScope.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(option.label),
+                        selected: option == scope,
+                        showCheckmark: false,
+                        side: BorderSide.none,
+                        shape: const StadiumBorder(),
+                        backgroundColor: ink,
+                        selectedColor: raised,
+                        onSelected: (_) => setState(() => scope = option),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(child: widget.results(input.text, scope)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GlassSurface(
+                    child: TextField(
+                      controller: input,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Cerca in AuraChat',
+                        filled: false,
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: input.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Cancella ricerca',
+                                icon: const Icon(Icons.cancel_rounded),
+                                onPressed: () => setState(input.clear),
+                              ),
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                RoundButton(
+                  icon: Icons.close_rounded,
+                  label: 'Chiudi ricerca',
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ChatLibrary extends StatefulWidget {
   const ChatLibrary({
     super.key,
@@ -1097,6 +1237,7 @@ class ChatLibrary extends StatefulWidget {
     this.agents = const {},
     this.selectedId,
     this.query = '',
+    this.scope = LibraryScope.all,
     this.working = const {},
   });
   final Map<String, dynamic> projects;
@@ -1108,6 +1249,7 @@ class ChatLibrary extends StatefulWidget {
   final ValueChanged<String?> onNew;
   final String? selectedId;
   final String query;
+  final LibraryScope scope;
   final Set<String> working;
   @override
   State<ChatLibrary> createState() => _ChatLibraryState();
@@ -1146,7 +1288,12 @@ class _ChatLibraryState extends State<ChatLibrary> {
       final shownOthers = query.isEmpty || nameMatches
           ? others
           : others.where(matches).toList();
-      if (query.isNotEmpty && !nameMatches && shownOthers.isEmpty) continue;
+      if (query.isNotEmpty &&
+          !nameMatches &&
+          shownOthers.isEmpty &&
+          (direct == null || !matches(direct))) {
+        continue;
+      }
       final role = (agent['role'] as String?)?.trim() ?? '';
       rows
         ..add(
@@ -1274,15 +1421,25 @@ class _ChatLibraryState extends State<ChatLibrary> {
               matches.any((c) => c['project_id'] == p.key),
         )
         .toList();
-    final recent = query.isEmpty
-        ? matches.where((c) => c['project_id'] == null).toList()
-        : matches;
+    final recent = widget.scope == LibraryScope.chats
+        ? matches
+        : matches.where((c) => c['project_id'] == null).toList();
+    final agentRows =
+        widget.scope == LibraryScope.all || widget.scope == LibraryScope.agents
+        ? agentSection(query)
+        : const <Widget>[];
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
-        ...agentSection(query),
-        if (projects.isNotEmpty) ...[
+        ...agentRows,
+        if (widget.scope == LibraryScope.agents && agentRows.isEmpty)
+          const ListTile(title: Text('Nessun agente trovato.')),
+        if (widget.scope == LibraryScope.projects && projects.isEmpty)
+          const ListTile(title: Text('Nessun progetto trovato.')),
+        if ((widget.scope == LibraryScope.all ||
+                widget.scope == LibraryScope.projects) &&
+            projects.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
             child: Text(
@@ -1376,42 +1533,50 @@ class _ChatLibraryState extends State<ChatLibrary> {
           }),
           const SizedBox(height: 16),
         ],
-        Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(
-                  query.isEmpty ? 'Recenti' : 'Conversazioni',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    height: 1.3,
-                    fontWeight: FontWeight.w600,
-                    color: muted,
+        if (widget.scope == LibraryScope.all ||
+            widget.scope == LibraryScope.chats) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(
+                    query.isEmpty && widget.scope != LibraryScope.chats
+                        ? 'Recenti'
+                        : 'Conversazioni',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: muted,
+                    ),
                   ),
                 ),
               ),
-            ),
-            RoundButton(
-              compact: true,
-              label: 'Nuova chat',
-              onPressed: () => widget.onNew(null),
-              icon: Icons.edit_outlined,
-              glyph: const AuraGlyph('new_chat', size: 22),
-            ),
-          ],
-        ),
-        if (recent.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 16, 4, 24),
-            child: Text(
-              query.isEmpty
-                  ? 'Le tue chat appariranno qui.'
-                  : 'Nessuna conversazione trovata.',
-              style: const TextStyle(color: muted),
-            ),
+              RoundButton(
+                compact: true,
+                label: 'Nuova chat',
+                onPressed: () => widget.onNew(null),
+                icon: Icons.edit_outlined,
+                glyph: const AuraGlyph('new_chat', size: 22),
+              ),
+            ],
           ),
-        ...recent.map(chatRow),
+          if (recent.isEmpty &&
+              (query.isEmpty ||
+                  widget.scope == LibraryScope.chats ||
+                  projects.isEmpty && agentRows.isEmpty))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 16, 4, 24),
+              child: Text(
+                query.isEmpty
+                    ? 'Le tue chat appariranno qui.'
+                    : 'Nessuna conversazione trovata.',
+                style: const TextStyle(color: muted),
+              ),
+            ),
+          ...recent.map(chatRow),
+        ],
       ],
     );
   }

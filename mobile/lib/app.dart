@@ -22,6 +22,7 @@ import 'history_v3.dart';
 import 'mentions.dart';
 import 'ui.dart';
 import 'turn_history.dart';
+import 'turn_activity.dart';
 import 'skill_picker.dart';
 import 'aura_icons.dart';
 import 'message_queue.dart';
@@ -46,12 +47,27 @@ class AuraChat extends StatefulWidget {
   State<AuraChat> createState() => _AuraChatState();
 }
 
-class _AuraChatState extends State<AuraChat> {
+class _AuraChatState extends State<AuraChat> with WidgetsBindingObserver {
   late Future<void> startup;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     startup = initialize();
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation route) async {
+    final target = NotificationTarget.fromActivityLink(route.uri);
+    if (target == null) return false;
+    push.open(target);
+    return true;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> initialize() async {
@@ -322,6 +338,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Map<String, dynamic>> pendingAttachments = const [];
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final recorder = AudioRecorder();
+  Stream<double>? micLevels;
   bool micActive = false, micTranscribing = false;
   String? micPath;
   Timer? micTimer;
@@ -332,9 +349,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   int? landingAnchor;
   late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
   deviceSubscription,
-      projectSubscription,
-      conversationSubscription,
-      agentSubscription;
+  projectSubscription,
+  conversationSubscription,
+  agentSubscription;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? approvalSubscription,
       questionSubscription,
       liveSubscription;
@@ -347,6 +364,53 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       approvals = [],
       questions = [];
   Map<String, Map<String, dynamic>> liveTurns = {};
+  (String, String)? followedTurn;
+  String? activityDevice;
+  bool liveConfirmed = false;
+  late final turnActivity = TurnActivity(
+    widget.user.uid,
+    push.registerActivity,
+    (error) {
+      if (mounted) {
+        setState(
+          () => this.error =
+              'Live Activity non disponibile: ${friendlyError(error)}',
+        );
+      }
+    },
+  );
+
+  void syncTurnActivity({bool force = false}) {
+    if (!turnActivity.supported || !liveConfirmed) return;
+    final visibleChat =
+        canWatchFromPhone &&
+            !libraryVisible &&
+            (ModalRoute.isCurrentOf(context) ?? false) &&
+            scaffoldKey.currentState?.isDrawerOpen != true
+        ? conversationId
+        : null;
+    final previous = followedTurn;
+    final followed = followedActivityTurn(
+      previous: previous,
+      openChat: visibleChat,
+      live: liveTurns,
+    );
+    followedTurn = followed;
+    if (followed == null) {
+      if (previous != null) turnActivity.show(null);
+      return;
+    }
+    final chat = followed.$1;
+    final title =
+        chats.where((item) => item['id'] == chat).firstOrNull?['title']
+            as String?;
+    turnActivity.show(
+      turnBadge(deviceId, chat, title, liveTurns[chat]),
+      force: force,
+      allowStart: visibleChat == chat,
+    );
+  }
+
   // v3 index sources (contracts §4.7): never `companion/state`.
   Map<String, Map<String, dynamic>>? projectDocs, conversationDocs;
   Map<String, Map<String, dynamic>> agentDocs = {};
@@ -442,6 +506,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   /// Reachable and on relay protocol 11+: older PCs are ignored (§4.7).
   bool get online =>
       device != null && deviceOnline(device!) && deviceSupported(device!);
+  bool get canWatchFromPhone => push.foreground && online;
   bool get deviceOutdated => device != null && !deviceSupported(device!);
   Map<String, dynamic>? get currentChat =>
       chats.where((c) => c['id'] == conversationId).firstOrNull;
@@ -484,6 +549,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       }
     });
     api = Companion(widget.user.uid);
+    turnActivity.bind();
     push.bind(widget.user.uid);
     push.target.addListener(openNotification);
     deviceSubscription = api.devices.snapshots().listen((snapshot) async {
@@ -547,6 +613,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {});
         signalWatch();
+        syncTurnActivity();
       }
     });
   }
@@ -556,9 +623,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   /// its agent (`agent:{id}`); any signal makes the relay responsive.
   void signalWatch() {
     final target = deviceId;
-    final current = device;
-    if (!push.foreground || target == null || current == null) return;
-    if (!deviceOnline(current) || !deviceSupported(current)) return;
+    if (!canWatchFromPhone || target == null) return;
     final conversation = conversationId;
     final extra = conversation == null
         ? const {'notify': false}
@@ -583,6 +648,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    turnActivity.dispose();
     push.visibleConversation = null;
     push.visibleDevice = null;
     notificationWait?.cancel();
@@ -626,6 +692,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (push.foreground) {
       push.bind(widget.user.uid);
       signalWatch();
+      syncTurnActivity(force: true);
     }
   }
 
@@ -741,6 +808,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   void watchLiveTurns() {
     liveSubscription?.cancel();
+    if (activityDevice != null && activityDevice != deviceId) {
+      turnActivity.show(null, force: true);
+      followedTurn = null;
+    }
+    activityDevice = deviceId;
+    liveConfirmed = false;
     if (deviceId == null) {
       liveTurns = {};
       return;
@@ -757,6 +830,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           scroll.positions.length != 1 ||
           scroll.position.extentAfter < 120;
       setState(() {
+        liveConfirmed = !snapshot.metadata.isFromCache;
         liveTurns = {for (final doc in snapshot.docs) doc.id: doc.data()};
         for (final lane in outbox.values.where(
           (q) => q.device == watchedDevice,
@@ -765,6 +839,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         }
         syncGuides(watchedDevice);
       });
+      syncTurnActivity();
       flushQueues();
       if (follow) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -917,6 +992,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       loadingMessages = chat != null;
       error = null;
     });
+    syncTurnActivity();
     signalWatch();
     if (chat == null) {
       return;
@@ -2028,6 +2104,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         path: path,
       );
       micPath = path;
+      micLevels = recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 80))
+          .map((sample) => sample.current)
+          .handleError(fail);
       micTimer?.cancel();
       // The desktop model accepts up to two minutes; keep the upload small.
       micTimer = Timer(const Duration(seconds: 60), () {
@@ -2099,80 +2179,42 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  Widget library({bool inDrawer = false, String query = ''}) => ChatLibrary(
+  Widget library() => ChatLibrary(
     projects: projects,
     chats: chats,
     agents: agents,
     selectedId: conversationId,
-    query: query,
     working: workingChats,
     onSelect: (chat) {
-      if (inDrawer) Navigator.pop(context);
       composerFocus.unfocus();
       selectChat(chat);
     },
-    onNew: (project) {
-      if (inDrawer) Navigator.pop(context);
-      newChat(project);
-    },
+    onNew: newChat,
   );
 
   Future<void> searchChats() {
-    var query = '';
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (sheetContext, update) => Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-            ),
-            child: SizedBox(
-              height:
-                  (MediaQuery.sizeOf(sheetContext).height -
-                      MediaQuery.viewInsetsOf(sheetContext).bottom) *
-                  .82,
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                      child: TextField(
-                        autofocus: true,
-                        decoration: const InputDecoration(
-                          hintText: 'Cerca nelle chat',
-                          prefixIcon: Icon(Icons.search_rounded),
-                        ),
-                        onChanged: (value) => update(() => query = value),
-                      ),
-                    ),
-                    Expanded(
-                      child: ChatLibrary(
-                        projects: projects,
-                        chats: chats,
-                        agents: agents,
-                        query: query,
-                        working: workingChats,
-                        onSelect: (chat) {
-                          Navigator.pop(sheetContext);
-                          selectChat(chat);
-                        },
-                        onNew: (project) {
-                          Navigator.pop(sheetContext);
-                          newChat(project);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (route) => LibrarySearch(
+          results: (query, scope) => ChatLibrary(
+            projects: projects,
+            chats: chats,
+            agents: agents,
+            query: query,
+            scope: scope,
+            working: workingChats,
+            onSelect: (chat) {
+              Navigator.pop(route);
+              if (mounted) selectChat(chat);
+            },
+            onNew: (project) {
+              Navigator.pop(route);
+              if (mounted) newChat(project);
+            },
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -2219,7 +2261,48 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     ),
   );
 
-  /// The composer "+": camera, photos or files, like the desktop paperclip.
+  Widget composerOptions({BuildContext? sheet}) {
+    void close() {
+      if (sheet != null) Navigator.pop(sheet);
+    }
+
+    return ComposerTopChips(
+      isNew: conversationId == null,
+      projectLabel: projectName ?? 'Chat libera',
+      deviceOnline: online,
+      onProject: () {
+        close();
+        chooseContext();
+      },
+      permissionMode: permissionMode,
+      permissionLabel: permissionLabel,
+      permissions: permissionChoices,
+      onPermissionSelected: (mode) {
+        close();
+        applyPermission(mode);
+      },
+      locked: turnBusy,
+      onLocked: () => ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Non puoi cambiare i permessi mentre l’agente lavora.',
+            ),
+          ),
+        ),
+      modelName: modelName,
+      models: modelChoices,
+      selectedModel: selectedModelId,
+      onModelSelected: (id) {
+        close();
+        selectModel(id);
+      },
+      modelEnabled: online && !turnBusy,
+    );
+  }
+
+  /// The composer "+" keeps writing options reachable with a hardware keyboard too.
   Future<void> attachFiles() async {
     if (picking) return;
     picking = true;
@@ -2228,6 +2311,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         context,
         imageRoom: attachments.imageRoom,
         mention: true,
+        controls: MediaQuery.viewInsetsOf(context).bottom == 0
+            ? (sheet) => composerOptions(sheet: sheet)
+            : null,
       );
       if (pick == null || !mounted) return;
       if (pick == AttachmentPick.mention) {
@@ -2279,9 +2365,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         setState(
           () => error = switch (e.code) {
             'camera_access_denied' =>
-              'Consenti l’accesso alla fotocamera nelle impostazioni di Android.',
+              'Consenti l’accesso alla fotocamera nelle impostazioni di sistema.',
             'photo_access_denied' =>
-              'Consenti l’accesso alle foto nelle impostazioni di Android.',
+              'Consenti l’accesso alle foto nelle impostazioni di sistema.',
             'no_available_camera' => 'Nessuna fotocamera disponibile.',
             _ => 'Impossibile aprire la selezione dei file.',
           },
@@ -2373,6 +2459,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         key: scaffoldKey,
         appBar: AppBar(
           toolbarHeight: 64,
+          centerTitle: libraryVisible,
           leadingWidth: 72,
           leading: Padding(
             padding: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
@@ -2391,7 +2478,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             maxScaleFactor: 1.4,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
+              crossAxisAlignment: libraryVisible
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
               children: [
                 Text(
                   libraryVisible
@@ -2433,6 +2522,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.only(right: 16),
                 child: ChatActionsMenu(
+                  onNew: busy ? null : () => newChat(projectId),
                   canModify:
                       online &&
                       !workingChats.contains(conversationId) &&
@@ -2444,7 +2534,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           ],
         ),
         drawer: Drawer(
-          width: MediaQuery.sizeOf(context).width * .87,
+          width: (MediaQuery.sizeOf(context).width * .82).clamp(0, 390),
           backgroundColor: sidebar,
           surfaceTintColor: Colors.transparent,
           shape: const RoundedRectangleBorder(
@@ -2484,20 +2574,73 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                Expanded(child: library(inDrawer: true)),
-                ListTile(
-                  leading: const SizedBox.square(
-                    dimension: 40,
-                    child: GlassSurface(
-                      child: Icon(Icons.description_outlined, color: textColor),
-                    ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.folder_open_outlined),
+                        title: const Text('Chat e progetti'),
+                        selected: libraryVisible,
+                        selectedColor: textColor,
+                        selectedTileColor: panel,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          openLibrary();
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.description_outlined),
+                        title: const Text('Skill'),
+                        onTap: () {
+                          Navigator.pop(context);
+                          openSkills();
+                        },
+                      ),
+                      const Divider(height: 32, indent: 16, endIndent: 16),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(
+                          'Conversazioni recenti',
+                          style: TextStyle(color: muted),
+                        ),
+                      ),
+                      for (final chat in chats.take(8))
+                        ListTile(
+                          title: Text(
+                            chat['title'] ?? 'Chat',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          selected: chat['id'] == conversationId,
+                          selectedColor: textColor,
+                          trailing: workingChats.contains(chat['id'])
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : null,
+                          onTap: () {
+                            Navigator.pop(context);
+                            composerFocus.unfocus();
+                            selectChat(chat);
+                          },
+                        ),
+                      if (chats.length > 8)
+                        ListTile(
+                          title: const Text('Vedi tutte le chat'),
+                          onTap: () {
+                            Navigator.pop(context);
+                            searchChats();
+                          },
+                        ),
+                    ],
                   ),
-                  title: const Text('Skill'),
-                  subtitle: const Text('Globali e di progetto sul PC'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    openSkills();
-                  },
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -2924,34 +3067,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               : projectName ?? 'progetto',
                           onPick: pickMention,
                         ),
-                        ComposerTopChips(
-                          isNew: conversationId == null,
-                          projectLabel: projectName ?? 'Chat libera',
-                          deviceOnline: online,
-                          onProject: chooseContext,
-                          permissionMode: permissionMode,
-                          permissionLabel: permissionLabel,
-                          permissions: permissionChoices,
-                          onPermissionSelected: applyPermission,
-                          locked: turnBusy,
-                          onLocked: () => ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Non puoi cambiare i permessi mentre l’agente lavora.',
-                                ),
-                              ),
-                            ),
-                          modelName: modelName,
-                          models: modelChoices,
-                          selectedModel: selectedModelId,
-                          onModelSelected: selectModel,
-                          modelEnabled: online && !turnBusy,
-                        ),
+                        if (keyboard && !micActive) composerOptions(),
                         ListenableBuilder(
                           listenable: attachments,
                           builder: (context, _) => AuraComposer(
+                            compact: !keyboard,
+                            micLevels: micLevels,
                             controller: composer,
                             focusNode: composerFocus,
                             online: online,

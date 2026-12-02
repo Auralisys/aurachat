@@ -1,0 +1,11 @@
+#include "../Flutter/Generated.xcconfig"
+APPLICATION_EXTENSION_API_ONLY = YES
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM = P99J2ZWE68
+INFOPLIST_FILE = TurnActivity/Info.plist
+IPHONEOS_DEPLOYMENT_TARGET = 16.2
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+PRODUCT_BUNDLE_IDENTIFIER = com.ridney.aurachat.TurnActivity
+PRODUCT_NAME = $(TARGET_NAME)
+SKIP_INSTALL = YES
+SWIFT_VERSION = 5.0
