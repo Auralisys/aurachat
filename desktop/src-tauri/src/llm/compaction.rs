@@ -218,7 +218,7 @@ mod tests {
     }
     fn result(id: &str, content: &str) -> Value { json!({"role": "tool", "tool_call_id": id, "content": content}) }
     fn saved(role: &str, content: &str, activity: Vec<Value>) -> ChatMessage {
-        ChatMessage { role: role.into(), content: content.into(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
+        ChatMessage { author: None, profile_version: None, role: role.into(), content: content.into(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
     }
     fn event(from: u64, status: &str, summary: &str) -> Value {
         json!({"kind": "tool", "action": ACTION, "status": status, "from": from, "summary": summary})

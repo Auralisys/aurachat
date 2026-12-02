@@ -212,7 +212,7 @@ mod tests {
     fn ids(plan: &[Item]) -> Vec<&str> { plan.iter().map(|item| item.id.as_str()).collect() }
     fn event(plan: Value) -> Value { json!({"kind":"tool","action":ACTION,"status":"completed","plan":plan}) }
     fn message(activity: Vec<Value>) -> ChatMessage {
-        ChatMessage { role: "assistant".into(), content: String::new(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
+        ChatMessage { author: None, profile_version: None, role: "assistant".into(), content: String::new(), attachments: vec![], feedback: None, activity, created_at: None, pastes: vec![] }
     }
 
     #[test]

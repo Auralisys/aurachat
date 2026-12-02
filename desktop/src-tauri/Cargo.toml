@@ -36,6 +36,8 @@ async-trait = "0.1"
 portable-pty = "0.9"
 # Local source of truth (aurachat.db) and read-only external session registry (registro.db); bundled SQLite includes FTS5.
 rusqlite = { version = "0.37", features = ["bundled"] }
+unicode-segmentation = "1"
+chrono = "0.4"
 # Incremental watching of Codex/Claude/Copilot session folders for the registry.
 notify = "8"
 
