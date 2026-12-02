@@ -1,5 +1,6 @@
 // v3:grill — ask_user card in the grill design: title, steps, recommended badge, reason, round, «1 di 2» selector,
-// «Accetta tutte le consigliate» (fills, never sends), " | " for multi-select recommendations and 1–9 keys.
+// «Accetta tutte le consigliate» (fills, never sends), recommended choices pre-selected (plan §8.3), " | " for multi-select
+// recommendations and 1–9 keys.
 const {chromium}=require('playwright');
 const {readFileSync,mkdirSync}=require('node:fs');
 const {resolve}=require('node:path');
@@ -43,14 +44,16 @@ const assert=require('node:assert/strict');
   ]}),why);
   await tray.waitFor({state:'visible'});
   assert.equal(await card.locator('.grill__head .t').innerText(),'Giro 2');
-  assert.equal(await card.locator('.grill__head .s').innerText(),'4 domande · 0 risposte');
+  assert.equal(await card.locator('.grill__head .s').innerText(),'4 domande · 0 risposte','Pre-selected recommendations are not answers yet');
   assert.deepEqual(await card.locator('.steps > span').allInnerTexts(),['Q1 · Pagamenti','Q2 · Canali','Q3 · Tono','Q4 · Lingue']);
   assert.equal(await card.locator('.question-step').innerText(),'Q1 di 4');
   assert.equal(await card.getByRole('progressbar').getAttribute('aria-valuetext'),'Q1 di 4');
-  // The recommended option is marked, described to assistive tech, and never pre-selected.
+  // The recommended option is marked, described to assistive tech, and already selected (plan §8.3).
   const stripe=card.getByRole('radio',{name:'Stripe',exact:true});
   assert.equal(await stripe.getAttribute('aria-description'),'Consigliata');
-  assert.equal(await stripe.isChecked(),false);
+  assert.equal(await stripe.isChecked(),true);
+  assert.equal(await card.locator('.opt.is-on').innerText().then(text=>text.split('\n')[0]),'Stripe');
+  assert.equal(await card.getByRole('button',{name:'Avanti',exact:true}).isEnabled(),true);
   assert.equal(await card.locator('.opt').filter({hasText:'Stripe'}).locator('.pill.acc').innerText(),'Consigliata');
   assert.equal(await card.locator('.opt .pill.acc').count(),1);
   assert.equal(await card.locator('.hint').innerText(),'Una risposta · 1–3 per scegliere');
@@ -119,8 +122,8 @@ const assert=require('node:assert/strict');
   await page.waitForFunction(()=>document.querySelector('#question-requests .question-card')?.dataset.requestId==='second');
   assert.equal(await card.getAttribute('data-request-id'),'second');
   assert.equal(await card.locator('.req').count(),0);
-  assert.equal(await card.getByRole('radio',{name:'No',exact:true}).isChecked(),false);
-  await card.getByRole('button',{name:'Accetta tutte le consigliate',exact:true}).click();
+  // An untouched pre-selected recommendation is sent as it is.
+  assert.equal(await card.getByRole('radio',{name:'No',exact:true}).isChecked(),true);
   await card.getByRole('button',{name:'Invia risposta',exact:true}).click();await tray.waitFor({state:'hidden'});
   assert.deepEqual(await page.evaluate(()=>window.__answers.at(-1).answer),{action:'answer',selected:['No'],custom:''});
   // Compact width: Back and Accept collapse to icons, nothing overflows.
@@ -138,6 +141,6 @@ const assert=require('node:assert/strict');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({path:resolve(shots,'card-compact.png')});
   assert.deepEqual(errors,[]);
-  console.log('PASS: grill card title/round/steps, recommended badge not pre-selected, reason clamp, 1-9 keys, accept-all fills only, " | " multi, request selector, compact layout.');
+  console.log('PASS: grill card title/round/steps, recommended badge pre-selected but not counted as an answer, reason clamp, 1-9 keys, accept-all fills only, " | " multi, request selector, compact layout.');
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1)});

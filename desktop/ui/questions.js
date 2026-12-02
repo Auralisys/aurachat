@@ -14,7 +14,7 @@ function pendingQuestions(conversationId) {
 function retainQuestion(item) {
   const record = questionRecord(item.conversation_id), previous = record.get(item.id);
   if (previous && previous.status !== 'pending' && item.status === 'pending') return;
-  record.set(item.id, {...item, draft:previous?.draft || {index:0, answers:(item.questions || [item]).map(() => ({action:'answer',selected:[],custom:''}))}});
+  record.set(item.id, {...item, draft:previous?.draft || questionDraft(item.questions?.length ? item.questions : [item])});
   if (item.status !== 'pending') cancelQuestionDictation(item.id);
 }
 
@@ -51,7 +51,7 @@ function questionVoiceTarget(item, index) {
       if (error) {error.textContent = message;error.hidden = !message;}
     }
   }, field, () => item.draft.answers[index].custom,
-  text => {item.draft.answers[index].action = 'answer';item.draft.answers[index].custom = text;},
+  text => {item.draft.answers[index].action = 'answer';item.draft.answers[index].custom = text;item.draft.preset.delete(index);},
   QUESTION_CUSTOM_LIMIT, 'questions.dictation_limit');
 }
 
@@ -133,10 +133,11 @@ function questionIconButton(glyph, label, className = '') {
   return button;
 }
 
-function questionSummary(questions, answers, index, step, batch) {
+function questionSummary(questions, draft, index, step, batch) {
   if (!step) return '';
   if (!batch) return `${questionCount('grill.questions', step.total)} · ${questionCount('grill.answers', step.current - 1)}`;
-  return `${questionCount('grill.questions', questions.length)} · ${questionCount('grill.answers', answers.filter((answer, i) => i !== index && questionFilled(answer)).length)}`;
+  const given = draft.answers.filter((answer, i) => i !== index && !draft.preset.has(i) && questionFilled(answer)).length;
+  return `${questionCount('grill.questions', questions.length)} · ${questionCount('grill.answers', given)}`;
 }
 
 function questionStepLabel(question, number, round) {
@@ -188,15 +189,29 @@ function questionWhy(text) {
   return box;
 }
 
+// The recommended answer among the choices: several « | »-separated values for a multi-select question.
+function recommendedChoices(question) {
+  const value = question.recommended?.trim(), choices = question.choices || [];
+  if (!value) return [];
+  return question.multi_select ? value.split(' | ').map(part => part.trim()).filter(part => choices.includes(part)) : choices.includes(value) ? [value] : [];
+}
+
+// Plan §8.3: every question starts with its recommended choice already selected. `preset` keeps the steps whose
+// selection is still that untouched default, so the header does not count them as answers.
+function questionDraft(questions) {
+  const answers = questions.map(question => ({action:'answer', selected:recommendedChoices(question), custom:''}));
+  return {index:0, answers, preset:new Set(answers.flatMap((answer, i) => answer.selected.length ? [i] : []))};
+}
+
 // Fills every draft with the recommended answers; nothing is sent until the user submits.
-function acceptRecommended(questions, answers) {
+function acceptRecommended(questions, draft) {
   questions.forEach((question, i) => {
     const value = question.recommended?.trim();
     if (!value) return;
-    const choices = question.choices || [];
-    const picked = question.multi_select ? value.split(' | ').map(part => part.trim()).filter(part => choices.includes(part)) : choices.includes(value) ? [value] : [];
-    Object.assign(answers[i], {action:'answer', selected:picked, custom:picked.length ? answers[i].custom : value});
+    const picked = recommendedChoices(question);
+    Object.assign(draft.answers[i], {action:'answer', selected:picked, custom:picked.length ? draft.answers[i].custom : value});
   });
+  draft.preset.clear();
 }
 
 function questionRequestNav(item) {
@@ -227,12 +242,12 @@ function questionCard(item) {
   form.dataset.index = index;form.classList.toggle('is-round', !!round);
   const header = questionElement('div', 'grill__head');
   const title = questionElement('span', 't', round ? questionText('grill.round', {n:round}) : t(step ? 'grill.questions_title' : 'questions.title'));
-  const summary = questionElement('span', 's', questionSummary(questions, item.draft.answers, index, step, batch));
+  const summary = questionElement('span', 's', questionSummary(questions, item.draft, index, step, batch));
   header.append(title, summary);
   if (questions.some(q => q.recommended?.trim())) {
     const accept = questionElement('button', 'btn ghost grill-accept');accept.type = 'button';
     accept.append(grillIcon('checks'), questionElement('span', '', t('grill.accept_all')));accept.title = t('grill.accept_all');
-    accept.onclick = () => {acceptRecommended(questions, item.draft.answers);replaceCard();};
+    accept.onclick = () => {acceptRecommended(questions, item.draft);replaceCard();};
     header.append(accept);
   }
   const nav = questionRequestNav(item);
@@ -291,6 +306,7 @@ function questionCard(item) {
     for (const label of options.children) label.classList.toggle('is-on', label.querySelector('input').checked);
   };
   fieldset.oninput = () => {
+    item.draft.preset.delete(index);
     draft.action = 'answer';
     draft.selected = [...fieldset.querySelectorAll('input:checked')].map(input => input.value);
     draft.custom = custom.value;
@@ -313,7 +329,7 @@ function questionCard(item) {
     // Whatever is still being dictated would land in an answer that no longer exists or was just discarded.
     if (action !== 'answer') cancelFieldVoice(questionVoiceMatcher(item.id, action === 'skip' ? index : undefined));
     if (action!=='cancel') {
-      Object.assign(draft,{action,selected,custom:action==='skip'?'':custom.value});
+      Object.assign(draft,{action,selected,custom:action==='skip'?'':custom.value});item.draft.preset.delete(index);
       if (batch && index<questions.length-1 && action!=='discuss') {
         item.draft.index++;replaceCard();return;
       }
