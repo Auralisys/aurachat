@@ -141,11 +141,16 @@
   };
   const versions = {
     rodrigo:[
-      {id:'pv-rodrigo-8', agent_id:'rodrigo', version:8, state:'draft', rules:[], compiled:'', author:'agent:rodrigo', mandate_id:null, created_at:now, applied_at:null,
+      {id:'pv-rodrigo-8', agent_id:'rodrigo', version:8, state:'draft', compiled:'', author:'agent:rodrigo', mandate_id:null, created_at:now, applied_at:null,
+        rules:[{id:'r15', text:'Quando Codex si blocca continua su Claude, non su DeepSeek.', section:"Limiti d'uso", source_refs:[{kind:'message', label:'Dalla tua risposta alla Q2 del giro 2'}]}],
         diff:[{op:'add', rule_id:'r15', after:'Quando Codex si blocca continua su Claude, non su DeepSeek.'},
           {op:'edit', rule_id:'r4', before:'Avvisami quando i limiti finiscono.', after:'Avvisami quando i limiti arrivano al 90%.'},
           {op:'remove', rule_id:'r9', before:'Chiedimi sempre prima di aprire una PR.'}]},
-      {id:'pv-rodrigo-7', agent_id:'rodrigo', version:7, state:'applied', rules:[], compiled:'', author:'user', mandate_id:null, created_at:now - day, applied_at:now - day, diff:[]},
+      {id:'pv-rodrigo-7', agent_id:'rodrigo', version:7, state:'applied', compiled:'', author:'user', mandate_id:null, created_at:now - day, applied_at:now - day,
+        rules:[{id:'r13', text:'Le notifiche sul telefono solo se mi hai aperto negli ultimi 30 minuti.', section:'Notifiche', source_refs:[{kind:'message', label:'Dalla tua risposta alla Q3 del giro 1'}]},
+          {id:'r7', text:'Il riepilogo settimanale si manda il venerdì alle 18:00, non il lunedì.', section:'Compiti', source_refs:[{kind:'message', label:'Dalla tua risposta alla Q2 del giro 1'}]}],
+        diff:[{op:'add', rule_id:'r13', after:'Le notifiche sul telefono solo se mi hai aperto negli ultimi 30 minuti.'},
+          {op:'edit', rule_id:'r7', before:'Il riepilogo settimanale si manda il lunedì alle 9:00.', after:'Il riepilogo settimanale si manda il venerdì alle 18:00, non il lunedì.'}]},
       {id:'pv-rodrigo-6', agent_id:'rodrigo', version:6, state:'superseded', rules:[], compiled:'', author:'user', mandate_id:null, created_at:now - 5 * day, applied_at:now - 5 * day, diff:[]},
     ],
   };

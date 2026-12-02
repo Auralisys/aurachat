@@ -1525,7 +1525,8 @@ function updateComposerControls() {
   const notReady = state.preparing || state.loadingConversation || state.changingModel || activeConversation()?.conversation.messages_loaded === false;
   const busy = state.busy, run = state.runs.get(state.activeConversationId);
   const input = composerEl(), placeholderKey = busy ? 'chat.placeholder_steer' : 'chat.placeholder';
-  const placeholder = t(placeholderKey);
+  const trainingHint = typeof trainingComposerPlaceholder === 'function' ? trainingComposerPlaceholder() : null; // v3:grill
+  const placeholder = (!busy && trainingHint) || t(placeholderKey); // v3:grill
   input.dataset.i18nPlaceholder = placeholderKey;
   input.dataset.placeholder = placeholder;
   input.setAttribute('aria-placeholder', placeholder);
@@ -2312,6 +2313,7 @@ async function init() {
   await setupActivity();
   await setupPlanTeam(); // v3:grill
   await setupGrillPanel(); // v3:grill
+  setupTraining(); // v3:grill
   await setupBrowser();
   await appWindow.listen('conversation-title-updated', ({payload}) => {
     if (payload?.email !== state.config.firebase_email || typeof payload.title !== 'string') return;

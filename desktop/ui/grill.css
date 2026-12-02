@@ -298,3 +298,43 @@
   .gpane .cm,.gpane .cm__act,.gpane .seg .icon-btn,.grill-avatars .avrow button { transition:none; }
   .gpane .spin { animation:none; }
 }
+
+/* ===== Training view (piano §8): profile proposal and exercise cards in the chat flow, composer chips ===== */
+.tcard.grill-ui { display:grid; gap:12px; margin:8px 0; padding:16px; border-radius:var(--radius-xl); background:var(--c-raised); color:var(--c-text); font-size:14px; line-height:1.65; white-space:normal; overflow-wrap:anywhere; }
+.tcard .pc-head { display:flex; align-items:center; gap:10px; min-width:0; }
+.tcard .pc-title { flex:1; min-width:0; font-size:15px; font-weight:600; }
+.tcard .pc-sub { margin-top:-8px; font-size:12.5px; color:var(--c-quiet); }
+.grill-ui .pill.quiet { color:var(--c-muted); background:var(--c-hover); }
+.grill-ui .s-err { color:var(--c-error); }
+.tcard .diff,.tcard .tex { display:grid; gap:2px; }
+.tcard .diff > div { display:grid; grid-template-columns:18px 1fr; gap:8px; padding:6px 8px; border-radius:var(--radius-md); font-size:13.5px; }
+.tcard .diff > .none { display:block; padding:0; color:var(--c-quiet); }
+.tcard .diff .add { background:rgba(134,217,160,.07); }
+.tcard .diff .add > b { color:var(--c-done); }
+.tcard .diff .chg { background:rgba(245,184,61,.07); }
+.tcard .diff .chg > b { color:var(--c-warning); }
+.tcard .diff .del { background:rgba(255,154,171,.07); }
+.tcard .diff .del > b { color:var(--c-error); }
+.tcard .diff .del > span { color:var(--c-muted); }
+.tcard .diff small,.tcard .tex small { display:block; color:var(--c-quiet); font-size:12px; }
+.tcard .actions { display:flex; flex-wrap:wrap; gap:8px; }
+.tcard .btn[aria-disabled="true"],.tcard .link-btn[aria-disabled="true"] { opacity:.45; cursor:default; pointer-events:none; }
+.tcard .btn .ring.sm { margin-right:2px; }
+.tcard .tex__row { display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:start; gap:8px; padding:6px 8px; border-radius:var(--radius-md); font-size:13.5px; }
+.tcard .tex__row > .gi { margin-top:3px; }
+.tcard .tex__row > .pill { margin-top:1px; }
+.tcard .tex__row.is-fail { background:rgba(255,154,171,.07); }
+.tcard .tex__row.is-changed { background:rgba(245,184,61,.07); }
+.tcard .tex__body { display:grid; min-width:0; }
+.tcard .g-empty { padding:10px 12px; }
+.training-chips { display:flex; align-items:center; gap:8px; flex:none; }
+.training-chips:not([hidden]) { margin-right:auto; }
+/* Training composer as in screen-05: chips on the left, send on the right (attach, permissions and model belong to work chats). */
+.composer__toolbar:has(.training-chips:not([hidden])) :is(.composer__attach, .permission-control, .model-select) { display:none; }
+.composer__toolbar:has(#voice-recording:not([hidden])) .training-chips { display:none; }
+.training-chips .chip { display:inline-flex; align-items:center; gap:6px; height:28px; min-height:0; padding:0 10px; border-radius:999px; font-size:12.5px; line-height:1.6; color:var(--c-muted); background:transparent; box-shadow:inset 0 0 0 1px var(--c-soft-border); white-space:nowrap; transition:background-color 120ms ease-out,color 120ms ease-out; }
+.training-chips .chip:hover { background:var(--c-hover); color:var(--c-text); }
+@media (prefers-reduced-motion:reduce) {
+  .training-chips .chip { transition:none; }
+  .tcard .ring { animation:none; }
+}
