@@ -990,6 +990,8 @@
   function setFieldError(errorEl, wrap, error) {
     errorEl.hidden = !error;
     errorEl.textContent = error ? errMsg(error) : '';
+    const more = error && errorEl.closest('details.sa-more');
+    if (more) more.open = true;
     wrap?.classList.toggle('is-bad', !!error);
     wrap?.querySelector('input,select,textarea')?.setAttribute('aria-invalid', String(!!error));
   }
@@ -1437,6 +1439,11 @@
       extras.push(h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:'sa-set-perm', text:tx('agents.field.permissions')}), permWrap, permErr, permNote));
     }
 
+    // Screen 02 shows only sigla, colour, name, role and profile above the footer: the other settings stay one click away.
+    const more = create ? h('div', {class:'sa-form'}, ...extras)
+      : h('details', {class:'sa-more', id:'sa-set-more', open:!!S.settingsMore, ontoggle:event => {S.settingsMore = event.currentTarget.open;}},
+        h('summary', {}, ic('right'), h('span', {text:tx('agents.settings.more')})),
+        h('div', {class:'sa-form'}, ...extras));
     side.replaceChildren(
       h('h3', {}, title, saved, closeBtn),
       h('div', {class:'sa-form'},
@@ -1448,7 +1455,7 @@
         field(tx('agents.field.name'), 'sa-set-name', nameWrap, nameErr),
         field(tx('agents.field.role'), 'sa-set-role', roleWrap, roleErr),
         profileBox),
-      h('div', {class:'sa-form'}, ...extras),
+      more,
       footer);
     paintRelations();
     side._sync = sync;

@@ -210,6 +210,13 @@
 .sa-danger-zone__row { display:flex; gap:8px; align-items:center; }
 .sa-danger-zone__row .sa-grow { flex:1; min-width:0; font-size:13.5px; font-weight:600; }
 .sa-danger-zone p { margin:0; font-size:12px; line-height:1.5; color:var(--c-quiet); }
+.sa-more { display:grid; gap:14px; }
+.sa-more > summary { display:flex; align-items:center; gap:4px; min-height:28px; margin:-4px -8px; padding:0 8px; border-radius:var(--radius-md,8px); font-size:12.5px; line-height:1.6; color:var(--c-quiet); cursor:pointer; list-style:none; user-select:none; }
+.sa-more > summary::-webkit-details-marker { display:none; }
+.sa-more > summary:hover { background:rgba(255,255,255,.04); color:var(--c-text); }
+.sa-more > summary:focus-visible { outline:2px solid var(--c-glow); outline-offset:2px; }
+.sa-more > summary .sa-i { width:14px; height:14px; transition:transform .15s ease; }
+.sa-more[open] > summary .sa-i { transform:rotate(90deg); }
 .sa-saved { font-size:12px; color:var(--c-quiet); }
 
 /* Org chart */
@@ -304,7 +311,7 @@ button.sa-onode:hover { background:#272633 !important; }
 
 @media (prefers-reduced-motion:reduce) {
   .sa-color-pop, .sa-loading i { animation:none; }
-  .sa-agent, .sa-member, .sa-onode, .sa-chip, .sa-btn, .sa-thread, .sa-thread > .sa-i, .sa-swatches button, .sa-input { transition:none; }
+  .sa-agent, .sa-member, .sa-onode, .sa-chip, .sa-btn, .sa-thread, .sa-thread > .sa-i, .sa-swatches button, .sa-input, .sa-more > summary .sa-i { transition:none; }
   :root.sa-vt::view-transition-group(*), :root.sa-vt::view-transition-old(*), :root.sa-vt::view-transition-new(*) { animation:none; }
 }
 :root { --sa-panel:#1c1c25; }

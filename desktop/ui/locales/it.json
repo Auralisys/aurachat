@@ -1301,6 +1301,7 @@
   "agents.settings.cancel": "Annulla",
   "agents.settings.close": "Chiudi le impostazioni",
   "agents.settings.create": "Crea",
+  "agents.settings.more": "Altre impostazioni",
   "agents.settings.create_title": "Nuovo super agent",
   "agents.settings.of": "Impostazioni di {name}",
   "agents.settings.pause": "Metti in pausa",

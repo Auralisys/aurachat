@@ -24,6 +24,10 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   assert.equal(await page.inputValue('#sa-set-name'), 'Greta');
   assert.equal(await page.inputValue('#sa-set-hex'), '#2FA79A');
   assert.equal(await page.inputValue('#sa-set-boss'), 'rodrigo');
+  // At rest the panel matches screen 02: the other settings wait in a closed group and the footer stays in view.
+  assert.equal(await page.getAttribute('#sa-set-more', 'open'), null);
+  assert.equal(await page.locator('#sa-set-tokens').isVisible(), false);
+  assert.equal(await side.evaluate(el => el.querySelector('.sa-danger-zone').getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom), true);
 
   // Monogram: at most 2 graphemes, emoji with modifiers count as one.
   await page.fill('#sa-set-mono', 'ABC');
@@ -89,6 +93,8 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   await page.press('#sa-set-name', 'Tab');
   await page.waitForFunction(() => document.querySelector('[data-sa-key="row-greta"] .sa-agent__name')?.textContent === 'Greta B');
   assert.equal(await page.locator('#sa-set-name-err').isHidden(), true);
+  await page.click('#sa-set-more > summary');
+  assert.equal(await page.locator('#sa-set-tokens').isVisible(), true);
   await page.selectOption('#sa-set-cadence', 'on_decision');
   await waitCall(page, 'agent_update', '"report_cadence":"on_decision"');
   await page.fill('#sa-set-tokens', '50000');
