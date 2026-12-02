@@ -736,6 +736,8 @@ async function setupGrillPanel() {
     renderActivity();
   });
   await listen('grill-changed', () => {grillPanelInvalidate(key => key.startsWith('nodes:'));renderActivity();});
+  // A registry scan changed external sessions: a PM's context lists them among the followed chats.
+  await listen('ext-sessions-changed', () => {grillPanelInvalidate(key => key === 'agents' || key.startsWith('agent:'));renderActivity();});
   await listen('super-agent-activity', ({payload}) => {
     if (!payload?.id) return;
     const agent = grillPanelAgent(payload.id);

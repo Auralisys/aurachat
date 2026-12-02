@@ -72,15 +72,23 @@
   }
 
   // ===== dossier: an external session (Codex / Claude / Copilot) the PM can continue =====
+  // The shown state stays until the new read lands; a failed refresh keeps the last live state.
+  function loadLive(node, card) {
+    const st = node._sa;
+    const seq = st.liveSeq = (st.liveSeq || 0) + 1;
+    call('ext_sessions', {query:card.title || '', source:card.source, limit:20})
+      .then(list => {if (seq === st.liveSeq) st.live = (Array.isArray(list) ? list : []).find(item => item.id === card.session_id) || null;},
+        () => {if (seq === st.liveSeq && st.live === undefined) st.live = null;})
+      .finally(() => {if (seq === st.liveSeq) {node._saSig = '';rerender(node);}});
+  }
+
   function dossier(event, existing) {
     const node = shell(existing, 'dossier');
     const card = event.card || {};
     const st = node._sa;
     if (!('live' in st) && card.session_id) {
       st.live = undefined;
-      call('ext_sessions', {query:card.title || '', source:card.source, limit:20})
-        .then(list => {st.live = (Array.isArray(list) ? list : []).find(item => item.id === card.session_id) || null;}, () => {st.live = null;})
-        .finally(() => {node._saSig = '';rerender(node);});
+      loadLive(node, card);
     }
     const s = {...card, ...(st.live || {})};
     const quota = card.quota || null;
@@ -327,6 +335,18 @@
       ];
     });
   }
+
+  // A registry scan changed these external sessions: the dossier cards on screen reread them.
+  try {
+    const win = window.__TAURI__?.window?.getCurrentWindow?.();
+    Promise.resolve(win?.listen?.('ext-sessions-changed', ({payload}) => {
+      const ids = Array.isArray(payload?.ids) ? payload.ids : null;
+      document.querySelectorAll('.sa-card[data-sa-card="dossier"]').forEach(node => {
+        const card = node._cardEvent?.card;
+        if (node.isConnected && card?.session_id && node._sa && 'live' in node._sa && (!ids || ids.includes(card.session_id))) loadLive(node, card);
+      });
+    })).catch(() => {});
+  } catch {}
 
   agentCards.register('dossier', dossier);
   agentCards.register('report', report);

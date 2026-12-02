@@ -127,6 +127,18 @@ const messages = {
     {id:'codex:spalletta', target:'aurachat'}, {id:'codex:spalletta', target:'wait'}, {id:'codex:spalletta', target:'claude'}, {id:'codex:gone', target:'aurachat'}]);
   assert.ok((await calls(page, 'ext_sessions')).every(args => args.query === 'Spalletta e ganci' && args.source === 'codex' && args.limit === 20));
 
+  // Live: a registry scan rereads only the cards showing a changed session, keeping them on screen meanwhile.
+  const reads = (await calls(page, 'ext_sessions')).length;
+  await page.evaluate(() => window.__emit('ext-sessions-changed', {ids:['claude:other']}));
+  await page.waitForTimeout(100);
+  assert.equal((await calls(page, 'ext_sessions')).length, reads, 'an unrelated session rereads nothing');
+  await page.evaluate(() => {window.__agentsFixture.sessions[0].status = 'in_corso';window.__emit('ext-sessions-changed', {ids:['codex:spalletta']});});
+  await page.waitForFunction(label => [...document.querySelectorAll('#messages .sa-card[data-sa-card="dossier"]')].slice(0, 3)
+    .every(node => node.querySelector('.sa-pc-head .sa-pill')?.textContent === label), locales['agents.card.dossier.status.in_corso']);
+  assert.equal((await calls(page, 'ext_sessions')).length, reads + 3);
+  assert.equal(await here.locator('.sa-decided').textContent(), locales['agents.card.dossier.done_here'], 'the decision stays');
+  assert.equal(await gone.locator('.sa-facts dt').count(), 1);
+
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('PASS: Super agents cards render live dossier, report, thread, package and mandate cards and run their backend actions.');

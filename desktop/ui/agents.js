@@ -161,6 +161,8 @@
       queueRender();
     });
     on('agent-message', ({payload}) => {invalidate(payload?.id ? [payload.id] : null);scheduleReload();});
+    // External sessions count among a PM's followed chats.
+    on('ext-sessions-changed', scheduleReload);
   }
 
   // ===== Status line (sidebar row, «Tutti» member, org node) =====

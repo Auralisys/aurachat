@@ -79,6 +79,13 @@ const assert = require('node:assert/strict');
     assert.equal(await ctx.locator('.box strong').last().textContent(), 'Accesso completo');
     assert.equal(await ctx.locator('.pane-note').textContent(), locales['panel.ctx.note'].replace('{name}', 'Rodrigo'));
 
+    // A registry scan that changes an external session refreshes the followed chats in place.
+    await page.evaluate(() => {window.__agentsFixture.grill.follows.rodrigo[0].state = 'running';window.__emit('ext-sessions-changed', {ids:['codex:spalletta']});});
+    await page.waitForFunction(() => document.querySelector('[data-pane="ctx:rodrigo"] .rows .row > :last-child')?.className === 'spin');
+    assert.deepEqual(await ctx.locator('.tool-tag').allTextContents(), ['Codex', 'AuraChat', 'Claude', 'Copilot']);
+    await page.evaluate(() => {window.__agentsFixture.grill.follows.rodrigo[0].state = 'failed';window.__emit('ext-sessions-changed', {ids:['codex:spalletta']});});
+    await page.waitForFunction(() => document.querySelector('[data-pane="ctx:rodrigo"] .rows .row > :last-child')?.className === 'sdot err');
+
     // Agent tabs belong to the agent: they stay through a normal chat and never duplicate.
     await open('c1');
     assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
