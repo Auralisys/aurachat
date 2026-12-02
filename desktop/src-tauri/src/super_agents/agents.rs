@@ -37,7 +37,8 @@ pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Va
     budget["used_today_tokens"] = json!(super::runtime::spend(c, id)?.0);
     agent["budget"] = budget;
     agent["last_message"] = last_message(c, agent["direct_chat_id"].as_str())?;
-    agent["follows"] = json!(c.query_row("SELECT count(*) FROM agent_follows WHERE agent_id=?1 AND state IN ('following','active')", [id], |r| r.get::<_, i64>(0))?);
+    agent["follows"] = json!(c.query_row("SELECT count(*) FROM agent_follows WHERE agent_id=?1 AND state IN ('following','active') AND conversation_id<>?2",
+        [id, crate::pm::FOLLOW], |r| r.get::<_, i64>(0))? + external_follows(c, id, FOLLOWED_EXTERNAL)?.len() as i64);
     agent["rules"] = json!(c.query_row("SELECT coalesce(json_array_length(v.rules),0) FROM agents a LEFT JOIN agent_profile_versions v ON v.id=a.active_profile_version_id
         WHERE a.id=?1", [id], |r| r.get::<_, i64>(0))?);
     agent["profile_version"] = json!(super::runtime::active_version(c, id)?);
@@ -73,13 +74,47 @@ pub(crate) fn detail(c: &Connection, id: &str) -> Result<Value, String> {
         "agent_id":r.get::<_, String>(1)?,"from_agent":r.get::<_, Option<String>>(2)?,"title":r.get::<_, String>(3)?,"state":r.get::<_, String>(4)?,
         "project_id":r.get::<_, Option<String>>(5)?,"conversation_id":r.get::<_, Option<String>>(6)?,"note":r.get::<_, Option<String>>(7)?,
         "created_at":r.get::<_, i64>(8)?,"updated_at":r.get::<_, i64>(9)?})))?.collect()))?;
-    let follows: Vec<Value> = sql(c.prepare("SELECT f.conversation_id, coalesce(c.title,''), f.state FROM agent_follows f
-        LEFT JOIN conversations c ON c.id=f.conversation_id WHERE f.agent_id=?1 ORDER BY f.updated_at DESC").and_then(|mut s| s.query_map([id],
-        |r| Ok(json!({"conversation_id":r.get::<_, String>(0)?,"title":r.get::<_, String>(1)?,"state":r.get::<_, String>(2)?})))?.collect()))?;
+    let mut follows: Vec<Value> = sql(c.prepare("SELECT f.conversation_id, coalesce(c.title,''), f.state FROM agent_follows f
+        LEFT JOIN conversations c ON c.id=f.conversation_id WHERE f.agent_id=?1 AND f.conversation_id<>?2 ORDER BY f.updated_at DESC").and_then(|mut s| s.query_map(
+        [id, crate::pm::FOLLOW], |r| Ok(json!({"conversation_id":r.get::<_, String>(0)?,"title":r.get::<_, String>(1)?,"state":r.get::<_, String>(2)?})))?.collect()))?;
+    follows.extend(sql(external_follows(c, id, FOLLOWED_EXTERNAL))?);
     let mandates = sql(super::mandates::list(c, Some(id)))?;
     let report_ids: Vec<String> = sql(Org::load(c))?.reports(id).iter().map(|n| n.id.clone()).collect();
     let reports = report_ids.iter().map(|r| get(c, r)).collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"agent": agent, "profile": profile, "tasks": tasks, "follows": follows, "mandates": mandates, "reports": reports}))
+}
+
+/// Most external sessions listed for an agent that follows the registry.
+const FOLLOWED_EXTERNAL: usize = 5;
+
+/// The registry sessions an agent following `pm::FOLLOW` shows as followed chats. A registry that
+/// cannot be read (disabled, first draft of its table) shows none rather than failing the agent.
+fn external_follows(c: &Connection, id: &str, limit: usize) -> rusqlite::Result<Vec<Value>> {
+    let follows = c.query_row("SELECT 1 FROM agent_follows WHERE agent_id=?1 AND conversation_id=?2 AND state IN ('following','active')",
+        [id, crate::pm::FOLLOW], |_| Ok(())).optional()?.is_some();
+    Ok(if follows { crate::registry::followed(c, now(), limit).unwrap_or_default() } else { vec![] })
+}
+
+/// Starts or stops following a chat; `pm::FOLLOW` follows the external sessions registry (and gives
+/// the agent the PM tools). Only the `follow_chat` tool calls it, for a turn the user asked for.
+pub(crate) fn set_follow(tx: &Connection, actor: &Actor, agent: &str, conversation: &str, on: bool, request_ref: Option<&Value>) -> Result<Value, String> {
+    if sql(tx.query_row("SELECT 1 FROM agents WHERE id=?1 AND deleted_at IS NULL", [agent], |_| Ok(())).optional())?.is_none() { return Err("agent_not_found".into()); }
+    let conversation = conversation.trim();
+    if conversation.is_empty() { return Err("conversation_required".into()); }
+    if on && conversation != crate::pm::FOLLOW
+        && sql(tx.query_row("SELECT 1 FROM conversations WHERE id=?1 AND deleted_at IS NULL", [conversation], |_| Ok(())).optional())?.is_none() {
+        return Err("conversation_not_found".into());
+    }
+    let changed = if on {
+        sql(tx.execute("INSERT INTO agent_follows(agent_id, conversation_id, state, updated_at) VALUES(?1, ?2, 'following', ?3)
+            ON CONFLICT(agent_id, conversation_id) DO UPDATE SET state='following', updated_at=excluded.updated_at", rusqlite::params![agent, conversation, now()]))?
+    } else {
+        sql(tx.execute("DELETE FROM agent_follows WHERE agent_id=?1 AND conversation_id=?2", [agent, conversation]))?
+    };
+    let status = if on { "following" } else if changed > 0 { "unfollowed" } else { "not_following" };
+    journal(tx, Entry { agent, actor: actor.label(), action: if on { "follow" } else { "unfollow" }, request_ref, grant: None, before: None, after: None,
+        outcome: "ok", detail: json!({"conversation_id": conversation, "status": status}) })?;
+    Ok(json!({"status": status, "conversation_id": conversation}))
 }
 
 /// Editable identity fields of an agent as stored.

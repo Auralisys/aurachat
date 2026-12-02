@@ -1,5 +1,6 @@
 //! Model tools of Super agents (contracts §4.3): `manage_agents`, `train_agent`, `message_agent`,
-//! `ask_agent` and `delegate`. They call the same services as the UI commands. A model never decides
+//! `ask_agent`, `delegate` and `follow_chat`, plus the PM tools of `pm` for the agents that follow the
+//! external sessions registry. They call the same services as the UI commands. A model never decides
 //! by itself: without a covering mandate its writes become proposals (cards) the user applies.
 //! Not to be confused with subagents (`create_subagent`, `agent-activity`), which live in `llm.rs`.
 use super::agents::direct_id;
@@ -17,9 +18,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-pub const NAMES: [&str; 5] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate"];
+pub const NAMES: [&str; 6] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate", "follow_chat"];
 
-pub fn handles(name: &str) -> bool { NAMES.contains(&name) }
+pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
 
 /// The message each running turn answers, cited as `request_ref` by the writes of its tools.
 static REQUESTS: Mutex<BTreeMap<(String, String), Value>> = Mutex::new(BTreeMap::new());
@@ -93,7 +94,19 @@ fn agent_definitions() -> Vec<Value> {
         function("delegate", "Give a task to one of your reports. Its result comes back to you as a report.",
             json!({"type": "object", "properties": {"to": {"type": "string", "description": "Report id or name."}, "task": {"type": "string"}},
                 "required": ["to", "task"], "additionalProperties": false})),
+        function("follow_chat", "Follow a chat, or stop following it, when the user asks you to. \"ext:registry\" follows the coding sessions of Codex, \
+            Claude Code and Copilot CLI on this computer (read-only): you are told when one stops on a usage limit and get tools to search them and resume them.",
+            json!({"type": "object", "properties": {"conversation_id": {"type": "string", "description": "AuraChat chat id, or \"ext:registry\"."},
+                "follow": {"type": "boolean", "default": true, "description": "false stops following."}}, "required": ["conversation_id"], "additionalProperties": false})),
     ]
+}
+
+/// An agent gets the PM tools while it follows the external sessions registry.
+pub(crate) fn pm_tools(db: &LocalDb, seat: Option<&Seat>) -> Vec<Value> {
+    match seat {
+        Some(Seat::Agent(agent)) if crate::registry::enabled() && crate::pm::pm_agents(db).is_ok_and(|ids| ids.contains(agent)) => crate::pm::tool_defs(),
+        _ => vec![],
+    }
 }
 
 /// Tools of a chat: the team chat proposes team changes and training; a training chat trains its
@@ -114,7 +127,10 @@ fn seat_of(runtime: &Runtime) -> Result<(Arc<LocalDb>, Option<Seat>), String> {
 }
 
 pub fn definitions(runtime: &Runtime) -> Vec<Value> {
-    match seat_of(runtime) { Ok((_, seat)) => tools_for(seat.as_ref()), Err(_) => vec![] }
+    match seat_of(runtime) {
+        Ok((db, seat)) => { let mut tools = tools_for(seat.as_ref()); tools.extend(pm_tools(&db, seat.as_ref())); tools }
+        Err(_) => vec![],
+    }
 }
 
 /// Activity event that shows a card inline in the chat.
@@ -134,6 +150,11 @@ pub async fn dispatch(runtime: &Runtime, name: &str, args: &Value, links: &mut u
 async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> Result<(Value, Vec<Value>), String> {
     let (db, seat) = seat_of(runtime)?;
     let seat = seat.ok_or("tool_unavailable")?;
+    if crate::pm::handles(name) {
+        let (Seat::Agent(me), false) = (&seat, pm_tools(&db, Some(&seat)).is_empty()) else { return Err("tool_unavailable".into()) };
+        let text = crate::pm::dispatch(&runtime.app, &runtime.owner, me, name, args).await.ok_or("tool_unavailable")??;
+        return Ok((serde_json::from_str(&text).unwrap_or(Value::String(text)), vec![]));
+    }
     if !tools_for(Some(&seat)).iter().any(|tool| tool["function"]["name"] == name) { return Err("tool_unavailable".into()); }
     let state = runtime.app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, &runtime.owner).with_models(state.user.lock().unwrap().as_ref().map(|u| u.models.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
@@ -174,8 +195,24 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
                 _ => ask(runtime, &cx, &db, &me, &to, args["question"].as_str().unwrap_or_default(), &current).await,
             }
         }
+        "follow_chat" => {
+            let me = me.ok_or("tool_unavailable")?;
+            let result = follow(&db, &actor, &me, args, request)?;
+            touched(&[me.as_str()]);
+            Ok((result, vec![]))
+        }
         _ => Err("tool_unavailable".into()),
     }
+}
+
+/// `follow_chat`: only for a turn that answers the user, never a message from another agent, so an
+/// agent cannot be made to follow chats (or get the PM tools) by other agents.
+pub(crate) fn follow(db: &LocalDb, actor: &Actor, me: &str, args: &Value, request: Option<&Value>) -> Result<Value, String> {
+    let request = request.filter(|r| r["from_agent"].is_null()).ok_or("user_request_required")?;
+    let conversation = args["conversation_id"].as_str().unwrap_or_default();
+    let on = args["follow"].as_bool().unwrap_or(true);
+    if on && conversation.trim() == crate::pm::FOLLOW && !crate::registry::enabled() { return Err("registry_disabled".into()); }
+    db.write(|tx| super::agents::set_follow(tx, actor, me, conversation, on, Some(request)))
 }
 
 /// Agent id from an id or an exact (case-insensitive) name.

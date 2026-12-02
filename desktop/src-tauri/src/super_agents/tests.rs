@@ -631,3 +631,70 @@ fn agent_notices_carry_the_identity_until_the_agent_is_deleted() {
     agents::delete(&cx, &Actor::User, &Grant::User, &id, None).unwrap();
     assert!(runtime::agent_notice(&db, &id, &direct_id(&id), "Fatto".into(), "message").unwrap().is_none());
 }
+
+#[test]
+fn following_the_registry_needs_the_user_and_gives_the_pm_tools() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let pm = create(&cx, "PM", None);
+    let db = cx.db().unwrap();
+    let names = |seat: &Seat| -> Vec<String> { tools::pm_tools(&db, Some(seat)).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect() };
+    assert!(names(&Seat::Agent(pm.clone())).is_empty(), "no PM tools before following the registry");
+    let actor = model(&pm);
+    let follow = json!({"conversation_id": crate::pm::FOLLOW});
+    let from_agent = json!({"conversation_id": direct_id(&pm), "message_index": 0, "from_agent": "other"});
+    assert_eq!(tools::follow(&db, &actor, &pm, &follow, Some(&from_agent)).unwrap_err(), "user_request_required");
+    assert_eq!(tools::follow(&db, &actor, &pm, &follow, None).unwrap_err(), "user_request_required");
+    let asked = json!({"conversation_id": direct_id(&pm), "message_index": 0});
+    assert_eq!(tools::follow(&db, &actor, &pm, &json!({"conversation_id": "nope"}), Some(&asked)).unwrap_err(), "conversation_not_found");
+    assert_eq!(tools::follow(&db, &actor, &pm, &follow, Some(&asked)).unwrap()["status"], "following");
+    assert_eq!(names(&Seat::Agent(pm.clone())), ["find_sessions", "session_dossier", "set_timer"]);
+    assert!(names(&Seat::Training(pm.clone())).is_empty() && names(&Seat::Team).is_empty(), "only the agent's own chats");
+
+    // The registry is listed as the external sessions that need attention, with their tool.
+    let t = super::now();
+    db.write(|tx| crate::localdb::sql(tx.execute_batch(&format!("INSERT INTO ext_sessions(id, source, native_id, title, status, updated_at) VALUES
+        ('codex:1', 'codex', '1', 'Checkout', 'bloccata_limite', {t}), ('claude:2', 'claude', '2', 'Docs', 'in_corso', {}),
+        ('copilot:3', 'copilot', '3', 'Vecchia', 'interrotta', {}), ('codex:4', 'codex', '4', 'Fatta', 'conclusa', {t});", t - 1, t - 8 * 86_400_000)))).unwrap();
+    let detail = db.read(|c| Ok(agents::detail(c, &pm))).unwrap().unwrap();
+    assert_eq!(detail["follows"], json!([
+        {"conversation_id": "codex:1", "title": "Checkout", "tool": "Codex", "state": "blocked", "external": true},
+        {"conversation_id": "claude:2", "title": "Docs", "tool": "Claude Code", "state": "running", "external": true},
+    ]));
+    assert_eq!(agent(&cx, &pm)["follows"], 2);
+
+    let journal = db.read(|c| c.query_row("SELECT actor, action, request_ref FROM agent_journal WHERE agent_id=?1 AND action='follow'", [&pm],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(2)?)))).unwrap();
+    assert_eq!(journal, (format!("agent:{pm}"), asked.to_string()));
+    assert_eq!(tools::follow(&db, &actor, &pm, &json!({"conversation_id": crate::pm::FOLLOW, "follow": false}), Some(&asked)).unwrap()["status"], "unfollowed");
+    assert!(names(&Seat::Agent(pm.clone())).is_empty());
+    assert_eq!(db.read(|c| Ok(agents::detail(c, &pm))).unwrap().unwrap()["follows"], json!([]));
+}
+
+#[test]
+fn pm_timers_wait_for_a_paused_agent_and_die_with_a_deleted_one() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let pm = create(&cx, "PM", None);
+    let db = cx.db().unwrap();
+    let timer = |id: &str, agent: Option<&str>| crate::pm::PmTimer { id: id.into(), agent_id: agent.map(str::to_string), kind: crate::pm::WAIT.into(),
+        session_id: "codex:1".into(), due_at: 10, payload: json!({"target": "wait"}) };
+    for t in [timer("a", Some(&pm)), timer("user", None)] { crate::pm::store_timer(&db, &t, 1).unwrap(); }
+    let due = |id: &str| db.read(|c| super::timers::due(c, 20)).unwrap().into_iter().find(|t| t.id == id);
+    let count = || db.read(|c| c.query_row("SELECT count(*) FROM agent_timers", [], |r| r.get::<_, i64>(0))).unwrap();
+
+    agents::set_state(&cx, &Actor::User, &Grant::User, &pm, "paused", None).unwrap();
+    assert_eq!(super::timers::take_pm_timer(&db, &due("a").unwrap()).unwrap(), None);
+    assert_eq!(count(), 2, "a paused agent keeps its timer for later");
+    agents::set_state(&cx, &Actor::User, &Grant::User, &pm, "active", None).unwrap();
+    assert_eq!(super::timers::take_pm_timer(&db, &due("a").unwrap()).unwrap(), Some(timer("a", Some(&pm))));
+    assert_eq!(super::timers::take_pm_timer(&db, &due("user").unwrap()).unwrap(), Some(timer("user", None)));
+    assert_eq!(count(), 0, "fired timers are removed before running, so they run once");
+
+    crate::pm::store_timer(&db, &timer("b", Some(&pm)), 1).unwrap();
+    agents::delete(&cx, &Actor::User, &Grant::User, &pm, None).unwrap();
+    assert_eq!(count(), 0, "deleting the agent deletes its timers");
+    crate::pm::store_timer(&db, &timer("c", Some("gone")), 1).unwrap();
+    assert_eq!(super::timers::take_pm_timer(&db, &due("c").unwrap()).unwrap(), None);
+    assert_eq!(count(), 0, "the timer of an unknown agent is dropped");
+}

@@ -1,5 +1,5 @@
-//! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, plus timers owned
-//! by other modules (PM retry/wait, wired at merge). One tick every 30 s for the signed-in account.
+//! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, plus the PM's
+//! `pm_retry` / `pm_wait` timers (fired by `pm::fire_timer`). One tick every 30 s for the signed-in account.
 use super::org::Org;
 use super::{messages, now, parse_json, runtime, validate, Ctx};
 use crate::localdb::{sql, LocalDb};
@@ -119,11 +119,35 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
                 }
             }
         }
-        // v3:merge pm timers — `pm_retry` / `pm_wait` belong to the registry worker: pm::fire_timer(app, owner, timer),
-        // which deletes or moves the row. Until then the row stays due and this arm is a no-op each tick.
-        "pm_retry" | "pm_wait" => Ok(()),
-        _ => db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&timer.id])).map(|_| ())),
+        crate::pm::RETRY | crate::pm::WAIT => {
+            let Some(pm) = take_pm_timer(db, timer)? else { return Ok(()) };
+            let (app, owner) = (app.clone(), owner.to_string());
+            // `fire_timer` waits on the history lock: it must not run on the async scheduler.
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = crate::pm::fire_timer(&app, &owner, &pm) { eprintln!("PM timer {}: {error}", pm.id); }
+            });
+            Ok(())
+        }
+        _ => delete(db, &timer.id),
     }
+}
+
+fn delete(db: &LocalDb, id: &str) -> Result<(), String> {
+    db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [id])).map(|_| ()))
+}
+
+/// A due PM timer, removed so it fires at most once. The timer of a deleted agent is dropped; a paused
+/// or stopped agent keeps it, and it fires once the agent is active again.
+pub(crate) fn take_pm_timer(db: &LocalDb, timer: &AgentTimer) -> Result<Option<crate::pm::PmTimer>, String> {
+    if !timer.agent_id.is_empty() {
+        match super::running_state(db, &timer.agent_id) {
+            Ok(()) => {}
+            Err(error) if error == "agent_not_found" => { delete(db, &timer.id)?; return Ok(None); }
+            Err(_) => return Ok(None),
+        }
+    }
+    delete(db, &timer.id)?;
+    Ok(Some(crate::pm::timer_from_row(&timer.id, &timer.agent_id, &timer.kind, timer.next_run_at, &timer.payload)))
 }
 
 /// Starts the scheduler (once, at app setup).
