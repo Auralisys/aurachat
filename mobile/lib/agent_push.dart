@@ -7,6 +7,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:agent_shortcuts/agent_shortcuts.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -211,8 +212,9 @@ List<Message> replyConversation(
 
 NotificationDetails agentNotificationDetails(
   AgentPush push,
-  List<Message> messages,
-) {
+  List<Message> messages, {
+  String? shortcutId,
+}) {
   final agents = {
     for (final message in messages)
       if (message.person != null) message.person!.key,
@@ -228,6 +230,7 @@ NotificationDetails agentNotificationDetails(
       tag: push.tag,
       groupKey: push.group,
       subText: push.subtitle,
+      shortcutId: shortcutId,
       styleInformation: MessagingStyleInformation(
         _me,
         conversationTitle: agents.length > 1 ? push.title : null,
@@ -291,6 +294,22 @@ Future<List<Message>> _shownMessages(
   }
 }
 
+/// Publishes the chat's conversation shortcut, so Android draws the
+/// notification as a conversation (the agent's avatar and name in the
+/// header, like a contact) and the user can make the chat a priority
+/// conversation. The notification names it only when it exists.
+Future<String?> publishAgentShortcut(AgentPush push) async =>
+    await pushConversationShortcut(
+      id: push.tag,
+      name: push.title,
+      personKey: push.personKey,
+      icon: agentAvatarPng(push.look),
+      payload: push.payload,
+      notificationId: push.notificationId,
+    )
+    ? push.tag
+    : null;
+
 Future<void> showAgentPush(
   FlutterLocalNotificationsPlugin local,
   AgentPush push,
@@ -300,7 +319,11 @@ Future<void> showAgentPush(
     id: push.notificationId,
     title: push.title,
     body: push.text,
-    notificationDetails: agentNotificationDetails(push, messages),
+    notificationDetails: agentNotificationDetails(
+      push,
+      messages,
+      shortcutId: await publishAgentShortcut(push),
+    ),
     payload: push.payload,
   );
 }
@@ -317,7 +340,11 @@ Future<void> showAgentReply(
     id: push.notificationId,
     title: push.title,
     body: reply,
-    notificationDetails: agentNotificationDetails(push, messages),
+    notificationDetails: agentNotificationDetails(
+      push,
+      messages,
+      shortcutId: await publishAgentShortcut(push),
+    ),
     payload: push.payload,
   );
 }

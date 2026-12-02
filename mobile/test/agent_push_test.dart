@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:aurachat_mobile/agent_avatar.dart';
 import 'package:aurachat_mobile/agent_push.dart';
 import 'package:aurachat_mobile/companion.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -157,6 +157,55 @@ void main() {
             as MessagingStyleInformation;
     expect(style.groupConversation, isTrue);
     expect(style.conversationTitle, 'Rod');
+  });
+
+  test('the chat gets a conversation shortcut when Android has one', () async {
+    final push = AgentPush.fromData(data)!;
+    final messages = agentConversation(const [], push, icon: fakeIcon);
+    expect(
+      agentNotificationDetails(push, messages).android!.shortcutId,
+      isNull,
+    );
+    expect(
+      agentNotificationDetails(
+        push,
+        messages,
+        shortcutId: push.tag,
+      ).android!.shortcutId,
+      'agent:lia-direct',
+    );
+
+    TestWidgetsFlutterBinding.ensureInitialized();
+    expect(
+      await publishAgentShortcut(push),
+      isNull,
+      reason: 'no plugin (iOS, background without registrant): no shortcut',
+    );
+    const channel = MethodChannel('dev.aurachat/agent_shortcuts');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(await publishAgentShortcut(push), 'agent:lia-direct');
+    final args = calls.single.arguments as Map;
+    expect(calls.single.method, 'push');
+    expect(args['id'], push.tag);
+    expect(args['name'], 'Lia');
+    expect(args['personKey'], push.personKey);
+    expect(args['payload'], push.payload);
+    expect(args['notificationId'], push.notificationId);
+    expect(
+      (args['icon'] as Uint8List).sublist(1, 4),
+      utf8.encode('PNG'),
+      reason: 'the agent avatar',
+    );
+
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    expect(await publishAgentShortcut(push), isNull);
   });
 
   test('a reply carries what is needed to send it and redraw', () {

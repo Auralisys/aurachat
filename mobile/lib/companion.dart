@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show DartPluginRegistrant;
+import 'package:agent_shortcuts/agent_shortcuts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -904,6 +905,7 @@ class PushNotifications {
     }
     await FirebaseMessaging.instance.unregister();
     await local.cancelAll();
+    await removeConversationShortcuts();
     _uid = null;
     _fid = null;
     visibleConversation = null;
