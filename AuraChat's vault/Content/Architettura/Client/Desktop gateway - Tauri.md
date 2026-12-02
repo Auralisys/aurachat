@@ -1745,7 +1745,10 @@ eseguita e regole non pubblicate** (vedi [[Firebase - trasporto e push]]).
   Un account senza cronologia riceve il marcatore al primo avvio; uno con indice v2
   restituisce `history_migration_required` e la schermata iniziale offre
   «Migra la cronologia». Se un altro PC ripristina la v2, il task si ferma
-  (`history-migration-required`) invece di scrivere documenti v3.
+  (`history-migration-required`) invece di scrivere documenti v3: il marcatore si
+  rilegge all'avvio del task e poi, al massimo una volta ogni 20 s, solo quando ci
+  sono modifiche da inviare. Un PC inattivo non legge nulla; uno che continua a
+  scrivere si ferma entro un intervallo.
 - **Migrazione** (`migration_v3.rs`, comandi `history_migration_status`,
   `migrate_history_v3`, `rollback_history_v3`). Rifiutata se una chat è in corso
   (`account_busy`). Passi: backup JSON verificato di tutto `users/{uid}` in

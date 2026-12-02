@@ -119,9 +119,9 @@ fn start(app: &tauri::AppHandle, uid: &str) {
     let (app, uid) = (app.clone(), uid.to_string());
     tauri::async_runtime::spawn(async move {
         let mut last_pull = 0u64;
-        let mut checked_marker = false;
+        let mut marker_checked_at = None;
         while !flag.load(Ordering::SeqCst) {
-            match tick(&app, &uid, &mut last_pull, &mut checked_marker).await {
+            match tick(&app, &uid, &mut last_pull, &mut marker_checked_at).await {
                 Ok(Some(status)) => { let _ = app.emit("sync-status", status); }
                 Ok(None) => {}
                 Err(error) if error == "session_changed" => break,
@@ -133,21 +133,19 @@ fn start(app: &tauri::AppHandle, uid: &str) {
     });
 }
 
-async fn tick(app: &tauri::AppHandle, uid: &str, last_pull: &mut u64, checked_marker: &mut bool) -> Result<Option<Value>, String> {
+async fn tick(app: &tauri::AppHandle, uid: &str, last_pull: &mut u64, marker_checked_at: &mut Option<u64>) -> Result<Option<Value>, String> {
     let state = app.state::<crate::AppState>();
     if state.firestore.uid().as_deref() != Some(uid) { return Err("session_changed".into()); }
     let auth = crate::firebase_auth(&state)?;
     let db = state.store.db(uid)?;
-    if !*checked_marker {
-        // A rollback to v2 made elsewhere must stop this computer from writing v3 documents.
-        if marker(&state.firestore, &auth, uid).await? != Marker::V3 {
+    let pass = Pass::of(app, &state.firestore, &auth, uid, &db);
+    if let Err(error) = still_v3(&pass, marker_checked_at, crate::data::now_millis()).await {
+        if error == "history_migration_required" {
             stop(uid);
             let _ = app.emit("history-migration-required", json!({"owner":uid}));
-            return Err("history_migration_required".into());
         }
-        *checked_marker = true;
+        return Err(error);
     }
-    let pass = Pass::of(app, &state.firestore, &auth, uid, &db);
     let pushed = push(&pass).await?;
     let now = crate::data::now_millis();
     let mut changed = false;
@@ -159,6 +157,20 @@ async fn tick(app: &tauri::AppHandle, uid: &str, last_pull: &mut u64, checked_ma
     if changed { refresh_ui(app, uid).await?; }
     let pending: i64 = db.read(|c| c.query_row("SELECT count(*) FROM outbox", [], |r| r.get(0)))?;
     Ok((pushed > 0 || changed).then(|| json!({"owner":uid,"pending":pending,"pushed":pushed,"pulled":changed})))
+}
+
+/// A rollback to v2 made on another computer must stop this one from writing v3 documents. The marker is read when
+/// the loop starts and then, at most once per loop interval, only while local edits wait to be sent: an idle computer
+/// reads nothing, and one that keeps writing stops within an interval.
+async fn still_v3(pass: &Pass<'_>, checked_at: &mut Option<u64>, now: u64) -> Result<(), String> {
+    if let Some(at) = *checked_at {
+        if now.saturating_sub(at) < LOOP_SECS * 1000 - 500 { return Ok(()); }
+        let pending: bool = pass.db.read(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM outbox)", [], |r| r.get(0)))?;
+        if !pending { return Ok(()); }
+    }
+    if marker(pass.fs, pass.auth, pass.uid).await? != Marker::V3 { return Err("history_migration_required".into()); }
+    *checked_at = Some(now);
+    Ok(())
 }
 
 /// Updates the cached sidebar after a pull, keeping loaded histories whose revision did not move.
@@ -1418,5 +1430,22 @@ mod tests {
         assert_eq!(a.history(), expected);
         assert_eq!(remote(&fake).1, expected);
         assert_eq!(b.deferred(), 0);
+    }
+
+    #[test]
+    fn a_rollback_made_elsewhere_stops_the_next_push() {
+        let fake = Arc::new(Fake::default());
+        let a = Device::new(&fake, "A");
+        run(write_marker(&a.fs, &a.auth, "u", json!({"exists":false}))).unwrap();
+        let mut checked = None;
+        run(still_v3(&a.pass(), &mut checked, 1_000)).unwrap();
+        assert_eq!(checked, Some(1_000));
+        // Another computer rolls the account back to the v2 index while this one keeps running.
+        let mut rollback = firestore::update_write(&a.auth, "users/u", &json!({"tree":{"schema_version":2}}), None).unwrap();
+        rollback["updateMask"] = json!({"fieldPaths":["tree"]});
+        run(a.fs.commit(&a.auth, vec![rollback])).unwrap();
+        run(still_v3(&a.pass(), &mut checked, 60_000)).expect("nothing to send: the marker is not read");
+        a.write(texts("o", 1));
+        assert_eq!(run(still_v3(&a.pass(), &mut checked, 60_000)), Err("history_migration_required".into()));
     }
 }
