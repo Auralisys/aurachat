@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import 'agent_avatar.dart';
 import 'message_images.dart';
 import 'ui.dart';
 
@@ -15,11 +16,15 @@ class TurnHistory extends StatelessWidget {
     this.live = false,
     this.onStopAgent,
     this.onStopShell,
+    this.onOpenAgentChat,
   });
 
   final Map<String, dynamic> message;
   final bool live;
   final ValueChanged<String>? onStopAgent, onStopShell;
+
+  /// Opens a mentioned agent's direct chat from its `agent_reply` card.
+  final ValueChanged<String>? onOpenAgentChat;
 
   @override
   Widget build(BuildContext context) {
@@ -114,8 +119,15 @@ class TurnHistory extends StatelessWidget {
       if (event['kind'] == 'card') {
         if (event['id'] is! String) continue;
         flush();
+        final card = event['card'];
         parts.add(
-          InlineCard(key: ValueKey('card-${event['id']}'), event: event),
+          card is Map && card['type'] == 'agent_reply'
+              ? AgentReplyCard(
+                  key: ValueKey('card-${event['id']}'),
+                  card: card,
+                  onOpenChat: onOpenAgentChat,
+                )
+              : InlineCard(key: ValueKey('card-${event['id']}'), event: event),
         );
         continue;
       }
@@ -437,6 +449,166 @@ class InlineCard extends StatelessWidget {
               text,
               style: const TextStyle(color: muted, fontSize: 14, height: 1.5),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A mentioned Super agent's answer in the same chat (`agent_reply`, plan
+/// §12; `.agm` in the prototype): avatar and role, the text or the outcome,
+/// then a link to the agent's direct chat.
+class AgentReplyCard extends StatelessWidget {
+  const AgentReplyCard({super.key, required this.card, this.onOpenChat});
+  final Map card;
+  final ValueChanged<String>? onOpenChat;
+
+  @override
+  Widget build(BuildContext context) {
+    String field(String key) =>
+        card[key] is String ? (card[key] as String).trim() : '';
+    final name = field('name').isEmpty ? 'Agente' : field('name');
+    final role = field('role');
+    final text = field('text');
+    final status = field('status');
+    final chat = field('conversation_id');
+    final note = switch (status) {
+      'handed_off' => 'Continua nella sua chat.',
+      'paused' => '$name è in pausa: il messaggio è nella sua chat.',
+      'deleted' => '$name è stato eliminato.',
+      'blocked' => '$name ha esaurito il budget e non può rispondere ora.',
+      'failed' =>
+        field('error').isEmpty
+            ? '$name non è riuscito a rispondere.'
+            : '$name non è riuscito a rispondere: ${field('error')}',
+      _ => null,
+    };
+    const prose = TextStyle(fontSize: 16, height: 1.6, color: textColor);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              AgentAvatar(
+                AgentLook.of(
+                  Map<String, dynamic>.from(card),
+                  fallbackName: name,
+                ),
+                size: 36,
+                paused: status == 'paused' || status == 'deleted',
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: textColor,
+                      ),
+                    ),
+                    if (role.isNotEmpty)
+                      Text(
+                        role,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.3,
+                          color: muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (text.isNotEmpty && status != 'deleted')
+            MarkdownBody(
+              data: text,
+              selectable: true,
+              styleSheet: MarkdownStyleSheet(
+                p: prose,
+                code: const TextStyle(color: orchid, fontSize: 14),
+                codeblockDecoration: BoxDecoration(
+                  color: sidebar,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          if (status == 'running')
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '$name sta scrivendo…',
+                      style: const TextStyle(color: muted, fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (note != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                note,
+                key: const ValueKey('agent-reply-note'),
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: status == 'failed' || status == 'blocked'
+                      ? const Color(0xfff08a82)
+                      : muted,
+                ),
+              ),
+            ),
+          if (chat.isNotEmpty && status != 'deleted' && onOpenChat != null)
+            TextButton(
+              key: const ValueKey('agent-reply-open'),
+              onPressed: () => onOpenChat!(chat),
+              style: TextButton.styleFrom(
+                foregroundColor: orchid,
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 48),
+                textStyle: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: Text('Apri chat con $name')),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_right_rounded, size: 16),
+                ],
+              ),
+            )
+          else
+            const SizedBox(height: 10),
         ],
       ),
     );

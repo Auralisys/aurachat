@@ -2,10 +2,19 @@ import 'composer_attachments.dart';
 
 /// Session-only outbox. Never infer completion from a missing/stale heartbeat.
 class QueuedDraft {
-  QueuedDraft(this.id, this.text, [this.attachments = const []]);
+  QueuedDraft(
+    this.id,
+    this.text, [
+    this.attachments = const [],
+    this.agentIds = const [],
+    this.paths = const [],
+  ]);
   final String id;
   String text;
   final List<ComposerAttachment> attachments;
+
+  /// Mentioned agents and file paths (plan §12), sent with the chat request.
+  final List<String> agentIds, paths;
 }
 
 class ConversationQueue {

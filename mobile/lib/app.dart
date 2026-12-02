@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
@@ -18,7 +17,9 @@ import 'attachment_views.dart';
 import 'agent_avatar.dart';
 import 'companion.dart';
 import 'composer_attachments.dart';
+import 'consent_card.dart';
 import 'history_v3.dart';
+import 'mentions.dart';
 import 'ui.dart';
 import 'turn_history.dart';
 import 'skill_picker.dart';
@@ -292,6 +293,28 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   );
   final picker = ImagePicker();
   bool picking = false;
+  // `@` mentions picked in the composer; the chips follow the `@Name` still in
+  // the text, as in the prototype.
+  final mentionPool = <ComposerMention>[];
+  // Agents mentioned by the message being sent, for its pending bubble.
+  List<String> pendingMentions = const [];
+  // `project_paths` needs a conversation id even before a new chat exists.
+  final mentionDraftId = const Uuid().v4();
+  late final pathSearch = ProjectPathSearch((query, project) async {
+    final device = deviceId;
+    if (device == null) return const [];
+    final result = await api.control(
+      device,
+      conversationId ?? mentionDraftId,
+      'project_paths',
+      {'query': query, 'project_id': project},
+    );
+    return [
+      for (final file
+          in ((result['files'] as List?) ?? const []).whereType<Map>())
+        Map<String, dynamic>.from(file),
+    ];
+  });
   // Payloads of the message being sent, shown with the pending bubble.
   List<Map<String, dynamic>> pendingAttachments = const [];
   final scaffoldKey = GlobalKey<ScaffoldState>();
@@ -449,6 +472,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    composer.addListener(searchMentionPaths);
     push.foreground =
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     composerFocus.addListener(() {
@@ -587,6 +611,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     composerFocus.dispose();
     composer.dispose();
+    pathSearch.dispose();
     attachments.dispose();
     scroll.dispose();
     super.dispose();
@@ -1022,7 +1047,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           guideEdit == (deviceId, target) && liveTurnRunning(liveTurns[target]);
       guideEdit = null;
       late final ConversationQueue lane;
-      final draft = QueuedDraft(const Uuid().v4(), text, attachments.take());
+      final mention = buildMentionDraft(text, mentionPool);
+      final draft = QueuedDraft(
+        const Uuid().v4(),
+        mention.content,
+        attachments.take(),
+        mention.agentIds,
+        mention.paths,
+      );
       setState(() {
         lane = outbox.putIfAbsent((
           deviceId!,
@@ -1041,6 +1073,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         }
         lane.drafts.add(draft);
         composer.clear();
+        mentionPool.clear();
       });
       scrollToBottom();
       flushQueues();
@@ -1049,12 +1082,55 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       return;
     }
     guideEdit = null;
-    await submitChat(text);
+    final mention = buildMentionDraft(text, mentionPool);
+    await submitChat(
+      mention.content,
+      typed: text,
+      mentions: mention.agentIds,
+      mentionExtra: mentionPayload(
+        mention.content,
+        agentIds: mention.agentIds,
+        paths: mention.paths,
+      ),
+    );
+  }
+
+  /// Updates the `project_paths` lookup for the `@` being typed.
+  void searchMentionPaths() {
+    final query = online && deviceId != null
+        ? atQuery(composer.text, composer.selection.baseOffset)
+        : null;
+    pathSearch.update(query, projectId);
+  }
+
+  /// Picks a row of the `@` list: the `@query` becomes `@Name `.
+  void pickMention(ComposerMention mention) {
+    final active = activeMentions(composer.text, mentionPool);
+    if (mention.agent &&
+        !active.contains(mention) &&
+        active.where((m) => m.agent).length >= maxAgentMentions) {
+      setState(() => error = 'Puoi menzionare al massimo 6 Super agents.');
+      return;
+    }
+    mentionPool
+      ..remove(mention)
+      ..add(mention);
+    insertMention(composer, mention);
+    composerFocus.requestFocus();
+  }
+
+  /// Opens a Super agent's direct chat from its `agent_reply` card.
+  void openAgentChat(String id) {
+    final known = chats.where((c) => c['id'] == id).firstOrNull;
+    selectChat(known ?? {'id': id, 'project_id': null});
   }
 
   Future<void> submitChat(
     String text, {
     ({SavedPromptEdit prompt, bool Function() current})? edit,
+    String? typed,
+    List<String> mentions = const [],
+    Map<String, dynamic> mentionExtra = const {},
   }) async {
     final isNew = conversationId == null;
     final id = conversationId ?? const Uuid().v4();
@@ -1070,6 +1146,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (edit != null) activeRequestId = null;
       error = null;
       pendingText = text;
+      pendingMentions = mentions;
       pendingEditIndex = edit?.prompt.index;
       pendingAttachments = payloads;
       requestConversation = id;
@@ -1083,7 +1160,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         text,
         newConversation: isNew,
         project: targetProject,
-        extra: {if (isNew && chosenModel != null) 'model': chosenModel},
+        extra: {
+          if (isNew && chosenModel != null) 'model': chosenModel,
+          if (edit == null) ...mentionExtra,
+        },
         attachments: payloads,
         edit: edit,
       );
@@ -1091,7 +1171,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (!mounted) {
         return;
       }
-      if (edit == null && composer.text.trim() == text) composer.clear();
+      if (edit == null && composer.text.trim() == (typed ?? text)) {
+        composer.clear();
+        mentionPool.clear();
+      }
       for (final lane in outbox.values.where(
         (q) =>
             q.device == targetDevice &&
@@ -1163,12 +1246,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         project: lane.project,
         action: guide ? 'steer' : 'chat',
         attachments: payloads,
+        extra: mentionPayload(
+          draft.text,
+          agentIds: draft.agentIds,
+          paths: draft.paths,
+          withMentions: !guide,
+        ),
       );
       if (!mounted) return;
       if (!guide) {
         lane.waitingRequest = request;
         requestConversation = lane.conversation;
         pendingText = draft.text;
+        pendingMentions = draft.agentIds;
         pendingAttachments = payloads;
         requestStatus = 'pending';
         activeRequestId = request;
@@ -1263,6 +1353,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final base = composer.text.trimRight();
     final merged = base.isEmpty ? draft.text : '$base\n${draft.text}';
     attachments.restore(draft.attachments);
+    for (final id in draft.agentIds) {
+      final name = agents[id]?['name'];
+      if (name is String && name.isNotEmpty) {
+        final mention = ComposerMention.agent(id, name);
+        mentionPool
+          ..remove(mention)
+          ..add(mention);
+      }
+    }
     setState(() {
       composer.value = TextEditingValue(
         text: merged,
@@ -2115,8 +2214,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       final pick = await showAttachmentSheet(
         context,
         imageRoom: attachments.imageRoom,
+        mention: true,
       );
       if (pick == null || !mounted) return;
+      if (pick == AttachmentPick.mention) {
+        startMention(composer);
+        composerFocus.requestFocus();
+        return;
+      }
       final List<AttachmentSource> sources;
       if (pick == AttachmentPick.files) {
         final files = await FilePicker.pickFiles();
@@ -2510,6 +2615,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                     in visibleMessages.indexed)
                                   MessageView(
                                     message: message,
+                                    agents: agents,
+                                    onOpenAgentChat: openAgentChat,
                                     byline: AgentByline.of(
                                       message,
                                       chat: currentChat,
@@ -2536,10 +2643,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                               m == messages.last,
                                         )))
                                   MessageView(
+                                    agents: agents,
                                     message: {
                                       'role': 'user',
                                       'content': pendingText,
                                       'attachments': pendingAttachments,
+                                      'mentions': [
+                                        for (final id in pendingMentions)
+                                          {'kind': 'agent', 'agent_id': id},
+                                      ],
                                     },
                                   ),
                                 if (liveUserBubble(
@@ -2549,7 +2661,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                       pending: pendingText,
                                     )
                                     case final bubble?)
-                                  MessageView(message: bubble),
+                                  MessageView(message: bubble, agents: agents),
                                 if (activeLiveTurn != null)
                                   ...((activeLiveTurn['segments'] as List?) ??
                                           const [])
@@ -2560,6 +2672,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                             segment,
                                           ),
                                           live: true,
+                                          agents: agents,
+                                          onOpenAgentChat: openAgentChat,
                                         ),
                                       ),
                                 if (activeLiveTurn != null &&
@@ -2578,6 +2692,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                             .isNotEmpty))
                                   MessageView(
                                     live: true,
+                                    agents: agents,
+                                    onOpenAgentChat: openAgentChat,
                                     byline: AgentByline.of(
                                       const {'role': 'assistant'},
                                       chat: currentChat,
@@ -2709,108 +2825,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               )
                               .map(
                                 (approval) => Padding(
+                                  key: ValueKey('approval-${approval['id']}'),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 20,
                                     vertical: 8,
                                   ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Text(
-                                        switch (approval['action']?['kind']) {
-                                          'reference_access' =>
-                                            'Consentire la lettura del riferimento esterno?',
-                                          'computer' =>
-                                            'Consentire al modello di usare il computer?',
-                                          _ => 'È richiesta la tua approvazione',
-                                        },
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      if (approval['action']?['kind'] ==
-                                          'computer')
-                                        const Text(
-                                          'Il modello potrà vedere le finestre aperte e lo schermo del computer '
-                                          'e usare mouse e tastiera nelle altre app, mai nelle finestre di AuraChat. '
-                                          'Solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
-                                          'Il modello può cercare e aprire app. Screenshot e testo dei controlli richiesti '
-                                          'vengono inviati al modello configurato. Se usi mouse o tastiera, il modello aspetta '
-                                          '5 secondi di inattività. Ferma, nella fascia sul computer, annulla il turno.',
-                                        ),
-                                      if (approval['action']?['kind'] ==
-                                          'reference_access') ...[
-                                        SelectableText(
-                                          '${approval['action']['path']}',
-                                        ),
-                                        const Text(
-                                          'Sola lettura del percorso indicato e dei file al suo interno, '
-                                          'solo per questa chat, fino al logout o all’uscita da AuraChat sul computer. '
-                                          'Nascondere la finestra non basta. Non viene aggiunto al progetto '
-                                          'e non autorizza scritture o comandi. I contenuti letti vengono '
-                                          'inviati al modello configurato.',
-                                        ),
-                                      ],
-                                      ExpansionTile(
-                                        tilePadding: EdgeInsets.zero,
-                                        title: const Text(
-                                          'Dettagli operazione',
-                                        ),
-                                        children: [
-                                          SelectableText(
-                                            const JsonEncoder.withIndent(
-                                              '  ',
-                                            ).convert(approval['action']),
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      Wrap(
-                                        alignment: WrapAlignment.end,
-                                        spacing: 8,
-                                        children: [
-                                          TextButton(
-                                            onPressed: () => action(
-                                              'approve',
-                                              extra: {
-                                                'approval_id': approval['id'],
-                                                'allow': false,
-                                              },
-                                            ),
-                                            child: const Text('Rifiuta'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () => action(
-                                              'approve',
-                                              extra: {
-                                                'approval_id': approval['id'],
-                                                'allow': true,
-                                                if (const [
-                                                  'reference_access',
-                                                  'computer',
-                                                ].contains(
-                                                  approval['action']?['kind'],
-                                                ))
-                                                  'scope': 'chat_session',
-                                              },
-                                            ),
-                                            child: Text(
-                                              const [
-                                                    'reference_access',
-                                                    'computer',
-                                                  ].contains(
-                                                    approval['action']?['kind'],
-                                                  )
-                                                  ? 'Consenti per questa chat'
-                                                  : 'Consenti una volta',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                  child: ConsentCard(
+                                    approval: approval,
+                                    onDecide: (allow, scope) => action(
+                                      'approve',
+                                      extra: {
+                                        'approval_id': approval['id'],
+                                        'allow': allow,
+                                        'scope': ?scope,
+                                      },
+                                    ),
                                   ),
                                 ),
                               )
@@ -2856,6 +2885,42 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                           hasProject: projectId != null,
                           skills: availableSkills,
                         ),
+                        MentionPicker(
+                          controller: composer,
+                          focus: composerFocus,
+                          agents: agents,
+                          search: pathSearch,
+                          enabled: online,
+                          projectName: projectId == null
+                              ? null
+                              : projectName ?? 'progetto',
+                          onPick: pickMention,
+                        ),
+                        ComposerTopChips(
+                          isNew: conversationId == null,
+                          projectLabel: projectName ?? 'Chat libera',
+                          deviceOnline: online,
+                          onProject: chooseContext,
+                          permissionMode: permissionMode,
+                          permissionLabel: permissionLabel,
+                          permissions: permissionChoices,
+                          onPermissionSelected: applyPermission,
+                          locked: turnBusy,
+                          onLocked: () => ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Non puoi cambiare i permessi mentre l’agente lavora.',
+                                ),
+                              ),
+                            ),
+                          modelName: modelName,
+                          models: modelChoices,
+                          selectedModel: selectedModelId,
+                          onModelSelected: selectModel,
+                          modelEnabled: online && !turnBusy,
+                        ),
                         ListenableBuilder(
                           listenable: attachments,
                           builder: (context, _) => AuraComposer(
@@ -2863,16 +2928,34 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                             focusNode: composerFocus,
                             online: online,
                             busy: turnBusy,
+                            showControls: false,
                             allowQueue:
                                 conversationId != null &&
                                 pendingEditIndex == null,
                             onSend: send,
                             onStop: () => action('stop'),
                             onAttach: attachFiles,
-                            attachments: ComposerAttachmentStrip(
-                              files: attachments.items,
-                              preparing: attachments.preparing,
-                              onRemove: attachments.remove,
+                            attachments: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ListenableBuilder(
+                                  listenable: composer,
+                                  builder: (context, _) => MentionChips(
+                                    mentions: activeMentions(
+                                      composer.text,
+                                      mentionPool,
+                                    ),
+                                    agents: agents,
+                                    onRemove: (m) => removeMention(composer, m),
+                                  ),
+                                ),
+                                ComposerAttachmentStrip(
+                                  files: attachments.items,
+                                  preparing: attachments.preparing,
+                                  onRemove: attachments.remove,
+                                ),
+                              ],
                             ),
                             hasAttachments: attachments.isNotEmpty,
                             preparing: attachments.preparing > 0,
@@ -3019,11 +3102,19 @@ class MessageView extends StatelessWidget {
     this.onStopShell,
     this.onEdit,
     this.byline,
+    this.agents = const {},
+    this.onOpenAgentChat,
   });
   final Map<String, dynamic> message;
   final bool live;
   final ValueChanged<String>? onStopAgent, onStopShell;
   final VoidCallback? onEdit;
+
+  /// Live Super agents, to mark the `@Name` a user message mentioned.
+  final Map<String, Map<String, dynamic>> agents;
+
+  /// Opens a Super agent's direct chat from an `agent_reply` card.
+  final ValueChanged<String>? onOpenAgentChat;
 
   /// The Super agent that wrote an assistant message; null for AuraChat.
   final AgentByline? byline;
@@ -3036,6 +3127,7 @@ class MessageView extends StatelessWidget {
         live: live,
         onStopAgent: onStopAgent,
         onStopShell: onStopShell,
+        onOpenAgentChat: onOpenAgentChat,
       );
       final author = byline;
       return Padding(
@@ -3099,6 +3191,10 @@ class MessageView extends StatelessWidget {
     final images = messageImages(message['attachments']);
     final files = messageFiles(message['attachments']);
     final hasText = content.trim().isNotEmpty;
+    final mentioned = [
+      for (final name in mentionedNames(message['mentions'], agents))
+        if (content.contains('@$name')) name,
+    ];
     // Same order as the desktop: images, text, then file chips.
     return Padding(
       padding: const EdgeInsets.only(bottom: 28),
@@ -3136,26 +3232,41 @@ class MessageView extends StatelessWidget {
                             borderRadius: BorderRadius.circular(24),
                           )
                         : null,
-                    child: MarkdownBody(
-                      data: content,
-                      selectable: true,
-                      styleSheet: MarkdownStyleSheet(
-                        p: const TextStyle(
-                          fontSize: 16,
-                          height: 1.6,
-                          color: textColor,
-                        ),
-                        code: const TextStyle(color: orchid, fontSize: 14),
-                        blockquoteDecoration: BoxDecoration(
-                          color: panel,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        codeblockDecoration: BoxDecoration(
-                          color: sidebar,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
+                    child: mentioned.isNotEmpty
+                        ? Text.rich(
+                            key: const ValueKey('mention-bubble'),
+                            TextSpan(
+                              style: const TextStyle(
+                                fontSize: 16,
+                                height: 1.6,
+                                color: textColor,
+                              ),
+                              children: mentionSpans(content, mentioned),
+                            ),
+                          )
+                        : MarkdownBody(
+                            data: content,
+                            selectable: true,
+                            styleSheet: MarkdownStyleSheet(
+                              p: const TextStyle(
+                                fontSize: 16,
+                                height: 1.6,
+                                color: textColor,
+                              ),
+                              code: const TextStyle(
+                                color: orchid,
+                                fontSize: 14,
+                              ),
+                              blockquoteDecoration: BoxDecoration(
+                                color: panel,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              codeblockDecoration: BoxDecoration(
+                                color: sidebar,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               ),

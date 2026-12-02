@@ -544,22 +544,30 @@ class _TextFileSheetState extends State<_TextFileSheet> {
   }
 }
 
-enum AttachmentPick { camera, photos, files }
+enum AttachmentPick { mention, camera, photos, files }
 
-/// Sheet of the composer "+": camera, photo library or files.
+/// Sheet of the composer "+": a mention, camera, photo library or files.
 Future<AttachmentPick?> showAttachmentSheet(
   BuildContext context, {
   required int imageRoom,
+  bool mention = false,
 }) => showModalBottomSheet<AttachmentPick>(
   context: context,
   showDragHandle: true,
   useSafeArea: true,
-  builder: (_) => AttachmentSheet(imageRoom: imageRoom),
+  builder: (_) => AttachmentSheet(imageRoom: imageRoom, mention: mention),
 );
 
 class AttachmentSheet extends StatelessWidget {
-  const AttachmentSheet({super.key, required this.imageRoom});
+  const AttachmentSheet({
+    super.key,
+    required this.imageRoom,
+    this.mention = false,
+  });
   final int imageRoom;
+
+  /// Shows «Menziona» first, which starts an `@` in the composer.
+  final bool mention;
 
   @override
   Widget build(BuildContext context) {
@@ -574,10 +582,71 @@ class AttachmentSheet extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
             child: Text(
-              'Allega',
+              mention ? 'Aggiungi' : 'Allega',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
+          if (mention)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Material(
+                key: const ValueKey('attach-mention'),
+                color: input,
+                borderRadius: BorderRadius.circular(20),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => pick(AttachmentPick.mention),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: violet.withValues(alpha: .18),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.alternate_email_rounded,
+                            size: 20,
+                            color: orchid,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Menziona',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 1.3,
+                                  fontWeight: FontWeight.w600,
+                                  color: textColor,
+                                ),
+                              ),
+                              Text(
+                                'Un Super agent o un file del progetto',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  height: 1.3,
+                                  color: muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Row(
             spacing: 10,
             children: [

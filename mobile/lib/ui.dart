@@ -208,6 +208,8 @@ class ComposerDropdown extends StatefulWidget {
     required this.onSelected,
     this.selected,
     this.enabled = true,
+    this.chip,
+    this.onDisabledTap,
   });
   final IconData icon;
   final String label;
@@ -215,6 +217,13 @@ class ComposerDropdown extends StatefulWidget {
   final ValueChanged<String> onSelected;
   final String? selected;
   final bool enabled;
+
+  /// Text of the chip variant (the composer's top chips); null keeps the
+  /// icon button.
+  final String? chip;
+
+  /// Chip only: tap while disabled, e.g. to explain why it is locked.
+  final VoidCallback? onDisabledTap;
   @override
   State<ComposerDropdown> createState() => _ComposerDropdownState();
 }
@@ -328,24 +337,194 @@ class _ComposerDropdownState extends State<ComposerDropdown> {
             ),
           ),
       ],
-      builder: (context, controller, child) => IconButton(
-        key: anchorKey,
-        tooltip: widget.label,
-        onPressed: widget.enabled && widget.choices.isNotEmpty
-            ? () => toggleMenu(width)
-            : null,
-        color: muted,
-        disabledColor: muted.withValues(alpha: .4),
-        style: IconButton.styleFrom(
-          minimumSize: const Size(40, 40),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: const CircleBorder(),
-        ),
-        icon: Icon(widget.icon, size: 20),
-      ),
+      builder: (context, controller, child) => widget.chip != null
+          ? ComposerChip(
+              key: anchorKey,
+              icon: widget.icon,
+              label: widget.chip!,
+              semanticsLabel: widget.label,
+              enabled: widget.enabled && widget.choices.isNotEmpty,
+              onTap: widget.enabled && widget.choices.isNotEmpty
+                  ? () => toggleMenu(width)
+                  : widget.onDisabledTap,
+            )
+          : IconButton(
+              key: anchorKey,
+              tooltip: widget.label,
+              onPressed: widget.enabled && widget.choices.isNotEmpty
+                  ? () => toggleMenu(width)
+                  : null,
+              color: muted,
+              disabledColor: muted.withValues(alpha: .4),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(40, 40),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: const CircleBorder(),
+              ),
+              icon: Icon(widget.icon, size: 20),
+            ),
     );
   }
+}
+
+/// A pill of the composer's top row (`.cmp-top .chip`): 40 px tall inside a
+/// 48 px target.
+class ComposerChip extends StatelessWidget {
+  const ComposerChip({
+    super.key,
+    required this.label,
+    this.icon,
+    this.leading,
+    this.semanticsLabel,
+    this.enabled = true,
+    this.onTap,
+  });
+  final String label;
+  final IconData? icon;
+  final Widget? leading;
+  final String? semanticsLabel;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: enabled,
+    label: semanticsLabel ?? label,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: InkWell(
+      onTap: onTap,
+      customBorder: const StadiumBorder(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Opacity(
+            opacity: enabled ? 1 : .6,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (leading != null)
+                  leading!
+                else if (icon != null)
+                  Icon(icon, size: 18, color: muted),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: textColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Project (new chats only), permissions and model above the composer, so a
+/// new chat starts from the chosen ones. Permissions lock during a turn.
+class ComposerTopChips extends StatelessWidget {
+  const ComposerTopChips({
+    super.key,
+    required this.isNew,
+    required this.projectLabel,
+    required this.deviceOnline,
+    required this.onProject,
+    required this.permissionMode,
+    required this.permissionLabel,
+    required this.permissions,
+    required this.onPermissionSelected,
+    required this.locked,
+    required this.onLocked,
+    required this.modelName,
+    required this.models,
+    required this.selectedModel,
+    required this.onModelSelected,
+    required this.modelEnabled,
+  });
+  final bool isNew, deviceOnline, locked, modelEnabled;
+  final String projectLabel, permissionLabel, modelName;
+  final String? permissionMode, selectedModel;
+  final List<ComposerChoice> permissions, models;
+  final VoidCallback onProject, onLocked;
+  final ValueChanged<String> onPermissionSelected, onModelSelected;
+
+  static String permissionShort(String? mode) => switch (mode) {
+    'ask' => 'Richiedi',
+    'auto' => 'Per me',
+    'full' => 'Completo',
+    _ => 'Permessi',
+  };
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Wrap(
+      key: const ValueKey('composer-top'),
+      spacing: 8,
+      children: [
+        if (isNew)
+          ComposerChip(
+            key: const ValueKey('composer-project'),
+            label: projectLabel,
+            semanticsLabel:
+                'Progetto $projectLabel${deviceOnline ? '' : ', PC non raggiungibile'}',
+            leading: Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: deviceOnline ? const Color(0xff38c49b) : muted,
+              ),
+            ),
+            onTap: onProject,
+          ),
+        ComposerDropdown(
+          key: const ValueKey('composer-permissions'),
+          icon: locked
+              ? Icons.lock_outline_rounded
+              : permissionMode == 'full'
+              ? Icons.warning_amber_rounded
+              : Icons.shield_outlined,
+          label: locked
+              ? 'Permessi: $permissionLabel, non modificabili mentre l’agente lavora'
+              : 'Permessi: $permissionLabel',
+          chip: permissionShort(permissionMode),
+          choices: permissions,
+          selected: permissionMode,
+          enabled: !locked,
+          onDisabledTap: locked ? onLocked : null,
+          onSelected: onPermissionSelected,
+        ),
+        ComposerDropdown(
+          key: const ValueKey('composer-model'),
+          icon: Icons.auto_awesome_rounded,
+          label: 'Modello: $modelName',
+          chip: modelName,
+          choices: models,
+          selected: selectedModel,
+          enabled: modelEnabled,
+          onSelected: onModelSelected,
+        ),
+      ],
+    ),
+  );
 }
 
 class AuraComposer extends StatelessWidget {
@@ -374,10 +553,14 @@ class AuraComposer extends StatelessWidget {
     this.micBusy = false,
     this.onMic,
     this.allowQueue = false,
+    this.showControls = true,
   });
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool online, busy, allowQueue, showMic, micActive, micBusy;
+
+  /// False when [ComposerTopChips] shows permissions and model instead.
+  final bool showControls;
 
   /// Draft attachments, shown above the text; [preparing] while images are
   /// still being resized, which holds sending back.
@@ -500,26 +683,28 @@ class AuraComposer extends StatelessWidget {
                   style: toolStyle,
                   icon: const Icon(Icons.add_rounded, size: 20),
                 ),
-                ComposerDropdown(
-                  key: const ValueKey('composer-permissions'),
-                  icon: Icons.shield_outlined,
-                  label: permissionLabel,
-                  choices: permissions,
-                  selected: selectedPermission,
-                  enabled: !busy,
-                  onSelected: (value) => onPermissionSelected?.call(value),
-                ),
+                if (showControls)
+                  ComposerDropdown(
+                    key: const ValueKey('composer-permissions'),
+                    icon: Icons.shield_outlined,
+                    label: permissionLabel,
+                    choices: permissions,
+                    selected: selectedPermission,
+                    enabled: !busy,
+                    onSelected: (value) => onPermissionSelected?.call(value),
+                  ),
                 const Spacer(),
                 // Right, as on desktop: model, dictation, stop, send.
-                ComposerDropdown(
-                  key: const ValueKey('composer-model'),
-                  icon: Icons.auto_awesome_rounded,
-                  label: 'Modello: $modelName',
-                  choices: models,
-                  selected: selectedModel,
-                  enabled: online && !busy,
-                  onSelected: (value) => onModelSelected?.call(value),
-                ),
+                if (showControls)
+                  ComposerDropdown(
+                    key: const ValueKey('composer-model'),
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'Modello: $modelName',
+                    choices: models,
+                    selected: selectedModel,
+                    enabled: online && !busy,
+                    onSelected: (value) => onModelSelected?.call(value),
+                  ),
                 if (showMic)
                   if (micBusy)
                     const SizedBox(
