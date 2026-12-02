@@ -90,6 +90,63 @@ possono impedire la visualizzazione. Il logout rimuove la registrazione push.
 
 ## Interfaccia mobile — 18 ottobre 2026
 
+### Controlli glass — 2 dicembre 2026
+
+`GlassSurface` e `RoundButton` in `lib/ui.dart` condividono sfocatura del solo
+sfondo (12 dp), tinta scura traslucida, riflesso diagonale e bordo leggero.
+Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
+chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
+Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi;
+invio usa un disco pieno viola e stop un disco pieno neutro. Anche l'icona
+Skill gia presente nella sidebar, i medaglioni degli allegati e i badge dei
+commenti usano il glass. Pannelli e bolle restano opachi. PC/progetto sono testo
+nell'intestazione, non chip; non vengono introdotti nuovi controlli o funzioni.
+
+La distinzione tra superficie e strumenti segue il confronto diretto con le
+[immagini ufficiali ChatGPT per iPhone](https://apps.apple.com/us/app/chatgpt/id6448311069),
+in particolare "Create new worlds" e "Get quick answers": campo a capsula
+traslucido con icone interne semplici, menu rotondo e azioni dell'intestazione
+raggruppate. Non si aggiungono azioni o si cambia la navigazione per copiarle;
+le immagini statiche non permettono di verificare rifrazione o animazioni.
+
+I dischi compatti sono da 40 dp con target da 48 dp; le icone semplici mantengono
+gli stessi target invisibili senza aggiungere spazio decorativo. Su telefoni stretti stop
+e invio in coda mandano la barra su due righe senza nascondere azioni. Restano
+tooltip, focus da tastiera, stati disabilitati e annullamento della pressione.
+Contrasto elevato e navigazione assistita rendono il materiale opaco senza blur.
+Non ci sono nuove animazioni; quelle esistenti rispettano Reduce Motion.
+Flutter non espone Reduce Transparency in `MediaQuery` su questo SDK: non si
+promette il collegamento automatico a quell'impostazione iOS.
+
+Toolchain mantenuto: **Flutter 3.44.4 / Dart 3.12.2**, vincolo Dart `^3.12.2`,
+`cupertino_icons` risolto a **1.0.9**. Nessuna nuova dipendenza.
+Alla verifica del 2 dicembre lo stable disponibile e **Flutter 3.50.1 /
+Dart 3.14.0**. [`cupertino_ui` 1.1.7](https://pub.dev/packages/cupertino_ui)
+richiede Flutter `>=3.47.0` e Dart `^3.13.0`: e la libreria Cupertino estratta
+dal framework, non un motivo per migrare i controlli Material esistenti.
+[`cupertino_native` 0.1.1](https://pub.dev/packages/cupertino_native) ospita
+controlli UIKit/AppKit e richiede Xcode 26 per Liquid Glass; su Android usa
+fallback. [`liquid_glass_renderer` 1.0.0-dev.3](https://pub.dev/packages/liquid_glass_renderer)
+richiede Flutter `>=3.47.0`, Dart `>=3.13.0 <4.0.0` e, per la rifrazione completa,
+Impeller/Flutter GPU in anteprima. Qui si usa il `BackdropFilter` stabile del
+framework: vetro satinato multipiattaforma, non rifrazione nativa Apple.
+La build Android attuale riesce, ma segnala che `firebase_auth`/`firebase_core`
+usano ancora Kotlin Gradle Plugin: un futuro upgrade Flutter richiedera anche
+di verificare la migrazione di questi plugin al Kotlin integrato.
+
+Anteprime e interazioni Android senza Firebase, gateway o chiamate al modello:
+
+```powershell
+$env:AURACHAT_TEST_SHOTS = 'C:\temp\aurachat-glass'
+flutter drive --driver=test_driver\skills_ui.dart --target=integration_test\glass_controls_test.dart -d emulator-5554
+```
+
+Il driver salva cinque PNG nativi: controlli della chat, cerchi degli allegati,
+azioni della sidebar e varianti di chat/sidebar con contrasto elevato e testo 200%.
+Le prove widget coprono anche 320 dp, testo al 200%, tastiera, coda/stop,
+accessibilita e contrasto su sfondi bianchi/neri. L'emulatore non certifica
+fluidita o consumo GPU su telefono reale; build e resa iOS richiedono macOS/device.
+
 Le chat avviate da Android usano gli stessi tool MCP del PC: discovery delle
 configurazioni globali di altri client, importazione della singola integrazione
 e connessione previa approvazione. Configurazioni e login CLI restano sul PC;

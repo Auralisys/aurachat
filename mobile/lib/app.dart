@@ -2477,7 +2477,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 ),
                 Expanded(child: library(inDrawer: true)),
                 ListTile(
-                  leading: const Icon(Icons.description_outlined),
+                  leading: const SizedBox.square(
+                    dimension: 40,
+                    child: GlassSurface(
+                      child: Icon(Icons.description_outlined, color: textColor),
+                    ),
+                  ),
                   title: const Text('Skill'),
                   subtitle: const Text('Globali e di progetto sul PC'),
                   onTap: () {
@@ -2492,17 +2497,27 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     children: [
                       Row(
                         children: [
-                          FilledButton.icon(
-                            onPressed: busy
-                                ? null
-                                : () {
-                                    Navigator.pop(context);
-                                    newChat();
-                                  },
-                            icon: const AuraGlyph('new_chat', size: 20),
-                            label: const Text('Nuova chat'),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              heightFactor: 1,
+                              child: GlassSurface(
+                                emphasized: !busy,
+                                child: TextButton.icon(
+                                  style: glassButtonStyle(),
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          Navigator.pop(context);
+                                          newChat();
+                                        },
+                                  icon: const AuraGlyph('new_chat', size: 20),
+                                  label: const Text('Nuova chat'),
+                                ),
+                              ),
+                            ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 12),
                           RoundButton(
                             icon: Icons.logout_rounded,
                             label: 'Esci dall’account',

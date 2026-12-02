@@ -255,11 +255,8 @@ class _CommentCount extends StatelessWidget {
   final int count;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: Colors.black87,
-      borderRadius: BorderRadius.circular(10),
-    ),
+  Widget build(BuildContext context) => GlassSurface(
+    borderRadius: BorderRadius.circular(10),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       child: Row(

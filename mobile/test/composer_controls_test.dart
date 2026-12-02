@@ -14,10 +14,10 @@ Widget host(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('composer shows model, permissions and microphone as icons', (
+  testWidgets('composer shares one glass surface with plain secondary tools', (
     tester,
   ) async {
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: 'Un messaggio');
     final focus = FocusNode();
     addTearDown(controller.dispose);
     addTearDown(focus.dispose);
@@ -49,10 +49,49 @@ void main() {
     expect(find.byIcon(Icons.auto_awesome_rounded), findsOneWidget);
     expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
+    final composer = find.byType(AuraComposer);
+    final toolbar = find.byKey(const ValueKey('composer-toolbar'));
+    expect(
+      find.descendant(of: composer, matching: find.byType(GlassSurface)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: toolbar, matching: find.byType(GlassSurface)),
+      findsNothing,
+    );
+    for (final icon in [
+      Icons.add_rounded,
+      Icons.shield_outlined,
+      Icons.auto_awesome_rounded,
+      Icons.mic_none_rounded,
+    ]) {
+      final button = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, icon),
+      );
+      for (final states in [
+        <WidgetState>{},
+        {WidgetState.disabled},
+      ]) {
+        expect(
+          button.style!.backgroundColor!.resolve(states),
+          Colors.transparent,
+        );
+      }
+    }
+    final send = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
+    );
+    expect(send.style!.backgroundColor!.resolve({}), violet);
     // Controls are icons: the selected model name stays out of the card.
     expect(find.text('Alpha'), findsNothing);
     await tester.tap(find.byTooltip('Dettatura'));
     expect(micTaps, 1);
+    final micBounds = tester.getRect(
+      find.widgetWithIcon(IconButton, Icons.mic_none_rounded),
+    );
+    expect(micBounds.size, const Size(48, 48));
+    await tester.tapAt(micBounds.centerLeft + const Offset(1, 0));
+    expect(micTaps, 2);
     expect(tester.takeException(), isNull);
   });
 
@@ -186,7 +225,7 @@ void main() {
     await tester.tap(find.byTooltip('Permessi progetto'));
     await tester.pumpAndSettle();
     final menu = tester.getRect(find.byType(MenuItemButton).first);
-   
+
     expect(menu.left, greaterThanOrEqualTo(20));
     expect(menu.right, lessThanOrEqualTo(300));
     expect(tester.takeException(), isNull);
@@ -270,23 +309,96 @@ void main() {
     await render(false);
     expect(find.byTooltip('Interrompi risposta'), findsNothing);
     expect(find.byTooltip('Invia messaggio'), findsOneWidget);
-    // Every toolbar control shares the same 40 px footprint.
+    // Plain tools and the filled send share generous invisible touch targets.
     expect(
-      tester.getSize(find.byTooltip('Invia messaggio')),
-      const Size(40, 40),
+      tester.getSize(
+        find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
+      ),
+      const Size(48, 48),
     );
     expect(
-      tester.getSize(find.byTooltip('Dettatura')),
-      tester.getSize(find.byTooltip('Invia messaggio')),
+      tester.getSize(find.widgetWithIcon(IconButton, Icons.mic_none_rounded)),
+      tester.getSize(
+        find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
+      ),
     );
     expect(
-      tester.getSize(find.byTooltip('Modello: Modello')),
-      tester.getSize(find.byTooltip('Invia messaggio')),
+      tester.getSize(
+        find.widgetWithIcon(IconButton, Icons.auto_awesome_rounded),
+      ),
+      tester.getSize(
+        find.widgetWithIcon(IconButton, Icons.arrow_upward_rounded),
+      ),
     );
     expect(sent, 0);
     expect(stopped, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'plain toolbar wraps with stop and queued send on narrow phones',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = TextEditingController(text: 'Un messaggio in coda');
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      var stopped = 0, queued = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: auraTheme(),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 700),
+              textScaler: TextScaler.linear(2),
+              viewInsets: EdgeInsets.only(bottom: 280),
+              disableAnimations: true,
+            ),
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: AuraComposer(
+                    controller: controller,
+                    focusNode: focus,
+                    online: true,
+                    busy: true,
+                    allowQueue: true,
+                    onSend: () => queued++,
+                    onStop: () => stopped++,
+                    onAttach: () {},
+                    onMic: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final toolbar = find.byKey(const ValueKey('composer-toolbar'));
+      expect(tester.getSize(toolbar).height, greaterThan(48));
+      for (final button
+          in find
+              .descendant(of: toolbar, matching: find.byType(IconButton))
+              .evaluate()) {
+        final rect = tester.getRect(find.byWidget(button.widget));
+        expect(rect.size, const Size(48, 48));
+        expect(rect.left, greaterThanOrEqualTo(16));
+        expect(rect.right, lessThanOrEqualTo(304));
+        expect(rect.bottom, lessThanOrEqualTo(420));
+      }
+      await tester.tap(find.byTooltip('Interrompi risposta'));
+      await tester.tap(find.byTooltip('Invia in coda'));
+      expect(stopped, 1);
+      expect(queued, 1);
+      expect(controller.text, 'Un messaggio in coda');
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('attachments alone can be sent once images are ready', (
     tester,
@@ -341,8 +453,10 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () async =>
-                    picked = await showAttachmentSheet(context, imageRoom: room),
+                onPressed: () async => picked = await showAttachmentSheet(
+                  context,
+                  imageRoom: room,
+                ),
                 child: const Text('Apri'),
               ),
             ),
