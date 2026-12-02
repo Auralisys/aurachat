@@ -286,5 +286,8 @@ chat, con risposta dell'agente in una card e seguito nella sua chat, consenso
 «per 10 minuti» accanto a «una volta» e «per questa chat», chip e card anche
 sul telefono (dettagli in [[Desktop gateway - Tauri]] e
 [[Companion mobile - Flutter]]).
+Suite complete a fine integrazione: Rust 332 riusciti (18 ignorati), UI desktop
+58 su 59 (fallisce solo `skills`, già rotto sulla base), Flutter 137, Functions
+6, regole Firestore 7 su emulatore.
 Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
 Functions, prova su telefoni reali e iOS.
