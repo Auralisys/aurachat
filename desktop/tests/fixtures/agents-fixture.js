@@ -72,7 +72,9 @@
       moved.forEach(x => {x.reports_to = a.reports_to;});agents.splice(agents.indexOf(a), 1);changed([id, ...moved.map(x => x.id)]);return {reassigned:moved.map(x => x.id)};},
     agent_open_chat:({id, kind}) => kind === 'training' ? find(id).training_chat_id : find(id).direct_chat_id,
     team_chat_open:() => 'team-chat',
-    agents_org:() => ({nodes:agents.map(a => ({id:a.id, reports_to:a.reports_to, depth:depth(a.id)})), max_depth:4}),
+    agents_org:() => ({nodes:agents.map(a => ({id:a.id, reports_to:a.reports_to, depth:depth(a.id),
+      open_tasks:(tasks[a.id] || []).filter(t => t.from_agent === a.reports_to && ['running','queued'].includes(t.state)).length,
+      last_report_at:Math.max(0, ...window.__agentsFixture.messages.filter(m => m.kind === 'report' && m.from_agent === a.id && m.to_agent === a.reports_to).map(m => m.created_at)) || null})), max_depth:4}),
     agent_boss_options:({id}) => [{id:null, name:'Tu', disabled:null}, ...agents.filter(a => a.id !== id).map(a => ({id:a.id, name:a.name,
       disabled:branch(id).has(a.id) ? 'own_branch' : depth(a.id) + 1 + height(id) > 4 ? 'too_deep' : null}))],
     agent_route:({from, to}) => ({from, to, via:[]}),
@@ -278,8 +280,10 @@
     pm_continue:({id, target}) => {const s = sessions.find(item => item.id === id);if (!s) throw 'session_not_found';
       if (!['aurachat', 'claude', 'wait'].includes(target)) throw 'invalid_target';
       return target === 'wait' ? {timer_id:'timer-1'} : target === 'aurachat' ? {conversation_id:'chat-rodrigo'} : {};},
+    agent_package_get:({package_id}) => {if (!packages[package_id]) throw 'package_not_found';return clone(packages[package_id]);},
     agent_package_apply:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';
-      if (package_id === 'pkg-partial' && !p.retried) {p.retried = true;p.state = 'partial';p.errors = [{index:1, op:'update', error:'agent_depth'}];}
+      if (p.state !== 'proposed') return clone(p);
+      if (package_id === 'pkg-partial') {p.state = 'partial';p.errors = [{index:1, op:'update', error:'agent_depth'}];}
       else {p.state = 'applied';p.errors = [];}
       return clone(p);},
     agent_package_reject:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';p.state = 'rejected';return clone(p);},

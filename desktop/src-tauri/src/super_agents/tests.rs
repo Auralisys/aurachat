@@ -97,6 +97,36 @@ fn create_is_idempotent_and_owns_fixed_chats() {
 }
 
 #[test]
+fn org_chart_counts_open_delegations_and_the_last_actual_report() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Boss", None);
+    let member = create(&cx, "Member", Some(&boss));
+    let db = cx.db().unwrap();
+    db.write(|tx| {
+        for i in 0..55 {
+            tx.execute("INSERT INTO agent_tasks(id,agent_id,from_agent,title,state,kind,created_at,updated_at)
+                VALUES(?1,?2,?3,'Work','queued','delegate',1,1)", rusqlite::params![i, member, boss]).unwrap();
+        }
+        tx.execute("UPDATE agent_tasks SET state='done' WHERE id='0'", []).unwrap();
+        tx.execute("UPDATE agent_tasks SET from_agent=NULL WHERE id='1'", []).unwrap();
+        tx.execute("UPDATE agent_tasks SET kind='message' WHERE id='2'", []).unwrap();
+        tx.execute("INSERT INTO agent_messages(id,from_agent,to_agent,kind,body,created_at) VALUES
+            ('r',?1,?2,'report','',12),('other',?1,NULL,'report','',20),('note',?1,?2,'message','',24)",
+            rusqlite::params![member, boss]).unwrap();
+        Ok(())
+    }).unwrap();
+    let posted = runtime::agent_message(&boss, "Daily".into(), vec![json!({"type":"report","agent_id":boss,"to_agent":null})]);
+    let at = posted.activity[0]["at"].clone();
+    runtime::append_to_chat(&s, UID, &direct_id(&boss), vec![posted]).unwrap();
+    let tree = db.read(Org::tree).unwrap();
+    let node = |id: &str| tree["nodes"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap();
+    assert_eq!((node(&member)["open_tasks"].as_i64(), node(&member)["last_report_at"].as_i64()), (Some(52), Some(12)));
+    assert_eq!(node(&boss)["last_report_at"], at);
+    assert_eq!(node(&boss)["open_tasks"], 0);
+}
+
+#[test]
 fn org_chart_rejects_cycles_and_depth_and_routes_through_bosses() {
     let s = store();
     let cx = Ctx::new(&s, UID);
@@ -120,7 +150,7 @@ fn org_chart_rejects_cycles_and_depth_and_routes_through_bosses() {
     assert!(options.contains(&(json!(x), json!("too_deep"))));
     let new_agent = reasons("new");
     assert!(new_agent.contains(&(json!(d), json!("too_deep"))) && new_agent.contains(&(json!(c), Value::Null)));
-    assert_eq!(o.tree()["max_depth"], 4);
+    assert_eq!(cx.db().unwrap().read(Org::tree).unwrap()["max_depth"], 4);
 
     assert!(o.direct(&a, &x) && o.direct(&b, &a) && !o.direct(&c, &a));
     assert_eq!(o.route(&d, &x).unwrap(), vec![c.clone(), b.clone(), a.clone()]);

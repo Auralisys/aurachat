@@ -15,7 +15,7 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   }});
   const updates = async () => (await calls(page, 'agent_update')).map(({patch}) => patch);
 
-  await page.click('#sa-all');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
   await page.click('[data-sa-key="gear-greta"]');
   const side = page.locator('#sa-side.is-settings');
   await side.waitFor();
@@ -153,7 +153,7 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
       return result;
     };
   });
-  await page.click('#sa-hire');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-hire');
   await page.waitForFunction(() => document.activeElement?.id === 'sa-set-name');
   assert.equal(await page.locator('#sa-set-title').textContent(), locales['agents.settings.create_title']);
   await page.click('#sa-set-create');

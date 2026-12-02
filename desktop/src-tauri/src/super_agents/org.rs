@@ -80,8 +80,26 @@ impl Org {
         out
     }
 
-    pub fn tree(&self) -> Value {
-        json!({"nodes":self.nodes.iter().map(|n| json!({"id":n.id,"reports_to":n.boss,"depth":self.depth(&n.id)})).collect::<Vec<_>>(),"max_depth":MAX_DEPTH})
+    pub fn tree(c: &rusqlite::Connection) -> rusqlite::Result<Value> {
+        let org = Self::load(c)?;
+        // Reports to another agent are messages; a daily report to the user is a card in the direct chat.
+        let mut query = c.prepare("SELECT a.id, a.reports_to,
+            (SELECT count(*) FROM agent_tasks t WHERE t.agent_id=a.id AND t.from_agent IS a.reports_to
+                AND t.kind='delegate' AND t.state IN ('queued','running')),
+            (SELECT max(stamp) FROM (
+                SELECT max(m.created_at) AS stamp FROM agent_messages m
+                    WHERE m.from_agent=a.id AND m.to_agent IS a.reports_to AND m.kind='report'
+                UNION ALL
+                SELECT max(json_extract(e.value,'$.at')) FROM messages m, json_each(m.body,'$.activity') e
+                    WHERE a.reports_to IS NULL AND m.conversation_id=a.direct_chat_id AND e.type='object' AND e.value->>'$.kind'='card'
+                    AND e.value->>'$.card.type'='report' AND e.value->>'$.card.agent_id'=a.id AND e.value->>'$.card.to_agent' IS NULL))
+            FROM agents a WHERE a.deleted_at IS NULL ORDER BY a.position, a.created_at")?;
+        let nodes = query.query_map([], |r| {
+            let id: String = r.get(0)?;
+            Ok(json!({"id":id, "reports_to":r.get::<_,Option<String>>(1)?, "depth":org.depth(&id),
+                "open_tasks":r.get::<_,i64>(2)?, "last_report_at":r.get::<_,Option<i64>>(3)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"nodes":nodes, "max_depth":MAX_DEPTH}))
     }
 
     /// Boss, reports and siblings (same boss, the user included) can write to each other directly.

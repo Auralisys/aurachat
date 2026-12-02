@@ -52,6 +52,7 @@ const assert = require('node:assert/strict');
   assert.deepEqual(await opened(page),[],'A last chat outside any project leaves every project closed');
   const actions = page.locator('#recents-section .section-actions');
   assert.equal(await page.evaluate(()=>matchMedia('(hover:none)').matches),true);
+  assert.equal(await page.locator('#sa-sidebar .section-actions').evaluate(el=>getComputedStyle(el).opacity),'1','Super agent actions stay visible on touch');
   assert.equal(await actions.evaluate(el=>getComputedStyle(el).opacity),'1','The new-chat action stays visible without hover');
   await actions.getByRole('button',{name:'Nuova chat',exact:true}).tap();
   assert.equal(await page.locator('#conversation-title').innerText(),'Nuova chat');

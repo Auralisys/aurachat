@@ -1978,26 +1978,34 @@ Verifiche sul ramo di integrazione dopo l'unione: suite Rust 269 passati,
 Interfaccia dei Super agents (piano, sezioni 3, 5 e 11), costruita sui comandi
 `agent_*` e sull'evento `super-agent-activity`.
 
-- **Barra laterale** (`agents.js`, `agents.css`): gli ultimi 3 agenti usati
-  sopra «Progetti», con ultimo messaggio, stato, ora e non letti; «Tutti» e «+»
-  nell'intestazione. «Recenti» parte chiusa: come in «Progetti», il «+» compare
-  al passaggio del mouse o con il focus da tastiera; su touch resta visibile.
-  Apre una bozza senza espandere la sezione.
+- **Barra laterale**: «Super agents» parte aperta e si può richiudere. Gli
+  aggiornamenti degli agenti non la riaprono. Le tre righe sono trasparenti a
+  riposo, con un fondo leggero al passaggio del mouse; la chat selezionata
+  resta distinta. «Tutti» e «+» compaiono al passaggio sull'intestazione o
+  con il focus da tastiera; su touch restano visibili. Come il «+» di
+  «Recenti», che parte chiusa, queste azioni non espandono la sezione.
 - **Pagina Tutti**: ricerca per nome o ruolo, filtri Tutti / Attivi / Ti
   aspettano / In pausa, vista elenco e organigramma, pulsante «Gestione
   squadra» per la chat `team_management`.
 - **Gestione squadra**: la card mostra le modifiche proposte, con nomi, ruoli,
   responsabili e frequenza dei resoconti. «Applica» e «Rifiuta» agiscono sul
-  pacchetto; il testo successivo del modello si può leggere aprendo «Commento
-  del modello», senza prendere una decisione.
+  pacchetto solo se risulta ancora proposto nel database. Dopo la decisione,
+  anche riaprendo la chat, la card mostra «Proposta accettata» o «Proposta
+  rifiutata» senza i due pulsanti. Se l'applicazione è parziale restano visibili
+  gli errori delle singole modifiche. Il testo successivo del modello si può
+  leggere aprendo «Commento del modello», senza prendere una decisione.
 - **Impostazioni** (pannello a destra): sigla di al massimo 2 grafemi, campo
   hex con selettore colore dell'app e colori più usati, nome, ruolo e profilo;
   modello, capo, resoconti, budget e permessi stanno nel gruppo chiuso «Altre
   impostazioni» (in creazione restano tutti visibili). Pausa, stop, ripresa ed
   eliminazione con anteprima di chi passa a quale capo.
-- **Organigramma**: livelli, frecce di resoconto e deleghe aperte, pannello
-  «Posizione in squadra» con capo (i rami che creerebbero un giro sono
-  disattivati), cadenza dei resoconti, collaboratori e chi può scrivere a chi.
+- **Organigramma**: in alto compaiono l'ultimo resoconto inviato a un
+  responsabile attuale (incluso l'utente) e il totale delle deleghe in coda o
+  in corso. Senza attività i valori sono «Nessuno» e `0`. Le frecce sui singoli
+  collegamenti usano gli stessi dati. Nel tab laterale i rami collegano ogni
+  responsabile ai suoi riporti e terminano all'ultimo; un filtro non crea
+  collegamenti a un responsabile diverso. Il pannello «Posizione in squadra»
+  mantiene capo, cadenza dei resoconti, collaboratori e contatti diretti.
 - **Chat dell'agente**: la vista chat comune con pillole dei giorni, spunte,
   riga di lavoro «passo N di M» con timer, coda delle attività e riga di stato
   condivisa con la barra laterale e la scheda «Super agents» del pannello.

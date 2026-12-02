@@ -221,6 +221,26 @@ Installazione solo su questo PC: nessuna pubblicazione sull’updater e nessuna
 migrazione dei dati eseguita come parte dell’installazione. Il client Flutter e
 le Functions per iPhone si distribuiscono separatamente; vedi [[Companion mobile - Flutter]].
 
+### Correzioni Super agents: Windows 0.1.8 — 2 dicembre 2026
+
+Aggiornata su questo PC la **0.1.7 alla 0.1.8**. La sezione Super agents è
+richiudibile, l’organigramma laterale mostra i rami della squadra e gli
+indicatori usano resoconti e deleghe reali. Le proposte accettate o rifiutate
+non mostrano più i pulsanti di decisione, anche riaprendo la chat. Dettagli
+in [[Desktop gateway - Tauri]].
+
+Installer x64 e firma updater sono sul Desktop. L’aggiornamento NSIS è
+terminato con codice `0`: eseguibile e registro indicano `0.1.8`, `DirectML.dll`
+è presente e la finestra riaperta risponde.
+
+- SHA-256 di `AuraChat_0.1.8_x64-setup.exe`:
+  `6e218d75cc32c0ef89985c4d6a88de87c6bf8d01c46cbc00184824f9e84c49fc`.
+- SHA-256 di `%LOCALAPPDATA%\AuraChat\aurachat.exe` installato:
+  `ed4f53e05e1dae058bf61c183360be76ca2adad6c2dfef718112a99a85e8f6ed`.
+
+Solo installazione locale: nessuna release pubblicata sull’updater e nessuna
+distribuzione mobile.
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows

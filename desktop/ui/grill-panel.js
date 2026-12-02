@@ -257,15 +257,6 @@ const GRILL_TEAM_FILTERS = {
   paused:agent => agent.state === 'paused',
 };
 
-function grillTeamOrder(agents) {
-  const ids = new Set(agents.map(agent => agent.id));
-  const children = parent => agents.filter(agent => (agent.reports_to && ids.has(agent.reports_to) ? agent.reports_to : null) === parent);
-  const order = new Map();
-  const walk = (parent, level) => {for (const agent of children(parent)) {order.set(agent.id, {oo:order.size + 1, lvl:level});walk(agent.id, level + 1);}};
-  walk(null, 1);
-  return order;
-}
-
 // The same second line as the sidebar and «Tutti» (agents.js `line(agent, 'member')`), drawn with the panel classes.
 function grillSharedStatus(status) {
   const line = grillPanelEl('span', 'cm__st');
@@ -345,21 +336,23 @@ function grillTeamPane(pane) {
     empty.append(grillPanelEl('p', '', t('panel.team.empty')));
     pane.append(empty);
   } else {
-    const org = team.view === 'org', order = grillTeamOrder(agents);
-    const list = grillPanelEl('div', `clist${org ? ' is-org' : ''}`);
-    const me = grillPanelEl('div', 'cm me');me.style.cssText = '--oo:0;--lvl:0';
+    const org = team.view === 'org';
+    const list = grillPanelEl(org ? 'ul' : 'div', `clist${org ? ' is-org' : ''}`);
+    const me = grillPanelEl('div', 'cm me');
     const meOpen = grillPanelEl('span', 'cm__open');
     const meAvatar = grillPanelEl('span', 'agent-avatar md is-me');meAvatar.setAttribute('aria-hidden', 'true');meAvatar.append(grillIcon('user'));
     const roots = agents.filter(agent => !agent.reports_to).map(agent => agent.name);
     const meBody = grillPanelEl('span', 'cm__body'), meName = grillPanelEl('span', 'cm__name');
     meName.append(grillPanelEl('b', '', t('panel.team.me')), grillPanelEl('span', '', roots.length ? planText('panel.team.me_reports', {names:roots.join(', ')}) : t('panel.team.me_none')));
-    meBody.append(meName);meOpen.append(meAvatar, meBody);me.append(meOpen);list.append(me);
+    meBody.append(meName);meOpen.append(meAvatar, meBody);me.append(meOpen);
     const shown = agents.filter(GRILL_TEAM_FILTERS[team.filter] || GRILL_TEAM_FILTERS.all);
-    agents.forEach((agent, index) => {
-      if (!shown.includes(agent)) return;
-      const place = order.get(agent.id) || {oo:index + 1, lvl:1};
+    const branches = new Map();
+    if (org) {
+      const root = grillPanelEl('li', 'cm-branch');root.append(me);list.append(root);branches.set(null, root);
+    }
+    for (const agent of shown) {
       const row = grillPanelEl('div', `cm${agent.state === 'paused' ? ' is-paused' : ''}${grillPanel.lastCtx === agent.id ? ' is-sel' : ''}`);
-      row.dataset.id = agent.id;row.style.cssText = `--o:${index};--oo:${place.oo};--lvl:${place.lvl}`;
+      row.dataset.id = agent.id;
       const open = grillPanelButton('cm__open', null, () => openPanelSection(`ctx:${agent.id}`), `grill:ctx:${agent.id}`);
       open.title = planText('panel.ctx.title', {name:agent.name});
       const body = grillPanelEl('span', 'cm__body'), name = grillPanelEl('span', 'cm__name');
@@ -374,9 +367,20 @@ function grillTeamPane(pane) {
           team.settings = agent.id;grillPanel.notice = null;renderActivity();
           document.querySelector('#activity-panel-content [data-activity-focus="grill:back"]')?.focus();
         }, `grill:set:${agent.id}`));
-      row.append(open, actions);list.append(row);
-    });
-    if (!shown.length) {const empty = grillPanelEl('div', 'empty');empty.append(grillPanelEl('p', '', t('panel.team.empty_filter')));list.append(empty);}
+      row.append(open, actions);
+      if (org) {
+        const branch = grillPanelEl('li', 'cm-branch');branch.append(row);branches.set(agent.id, branch);
+      } else list.append(row);
+    }
+    if (org) for (const agent of shown) {
+      const branch = branches.get(agent.id), boss = branches.get(agent.reports_to ?? null);
+      // When a filter hides the manager, keep the match without drawing a false reporting line.
+      if (!boss) {list.append(branch);continue;}
+      let group = boss.querySelector(':scope > ul');
+      if (!group) {group = grillPanelEl('ul', 'cm-children');boss.append(group);}
+      group.append(branch);
+    }
+    if (!shown.length) {const empty = grillPanelEl(org ? 'li' : 'div', 'empty');empty.append(grillPanelEl('p', '', t('panel.team.empty_filter')));list.append(empty);}
     pane.append(list);
   }
   const foot = grillPanelEl('div', 'team-foot');

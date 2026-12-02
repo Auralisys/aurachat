@@ -11,7 +11,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
   const kids = id => page.locator(`.sa-org li[data-id="${id}"] > ul > li`).evaluateAll(items => items.map(li => li.dataset.id));
   const side = page.locator('#sa-side');
 
-  await page.click('#sa-all');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
   await page.click('[data-sa-key="view-org"]');
   await page.locator('.sa-org').waitFor();
   assert.equal(await page.getAttribute('[data-sa-key="view-org"]', 'aria-selected'), 'true');
@@ -51,6 +51,23 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
   assert.equal(await side.locator('.sa-peer').first().getAttribute('title'), locales['agents.peer.boss']);
   assert.equal(await side.locator('.sa-peers + .sa-note-s').textContent(), locales['agents.org.direct_all']);
   assert.match(await side.locator('.sa-box').textContent(), /«Rodrigo, via Olga»/);
+
+  const metrics = page.locator('.sa-org-legend .sa-flow');
+  assert.deepEqual(await metrics.allTextContents(), ['11:52', '2']);
+  await page.evaluate(() => {
+    const fx = window.__agentsFixture;
+    fx.messages.push({kind:'report', from_agent:'bruno', to_agent:'rodrigo', created_at:Date.UTC(2026, 11, 1, 13, 17)});
+    fx.tasks.bruno.push({...fx.tasks.bruno[0], id:'t3', state:'running'});
+    window.__emit('agent-message', {id:'bruno'});
+  });
+  await page.waitForFunction(() => document.querySelector('.sa-org-legend .up')?.textContent === '13:17');
+  assert.deepEqual(await metrics.allTextContents(), ['13:17', '3'], 'a report counts even if the same link is showing open tasks');
+  await page.evaluate(() => {
+    const fx = window.__agentsFixture;fx.messages.length = 0;fx.tasks.bruno.forEach(t => {t.state = 'done';});
+    window.__emit('agents-changed', {ids:['bruno']});
+  });
+  await page.waitForFunction(() => document.querySelector('.sa-org-legend .down')?.textContent === '0');
+  assert.deepEqual(await metrics.allTextContents(), [locales['agents.legend.none'], '0']);
 
   // The backend rejects a cycle even if a disabled option is forced: the select reverts and shows errors.agent_cycle.
   await page.evaluate(() => {document.querySelector('#sa-org-boss option[value="greta"]').disabled = false;});
@@ -92,7 +109,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
   await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Lia');
 
   // «Gestisci squadra» opens the team management chat (no agent header, not in Recenti).
-  await page.click('#sa-all');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
   await page.click('#sa-team');
   await page.waitForFunction(() => document.querySelector('#view-agents')?.hidden);
   assert.equal((await calls(page, 'team_chat_open')).length, 1);

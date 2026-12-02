@@ -42,13 +42,9 @@
 .sa-btn.is-busy { cursor:progress; }
 
 /* Sidebar: «Super agents» above Progetti and Recenti */
-.sa-section { margin-bottom:6px; }
-.sa-sec-head { display:flex; align-items:center; justify-content:space-between; min-height:28px; margin:8px 0 4px; padding-left:8px; border-radius:var(--radius-md,8px); }
-.sa-sec-label { display:flex; align-items:center; gap:4px; color:var(--c-quiet); font-size:14px; }
-.sa-sec-actions { display:flex; gap:2px; align-items:center; }
-.sa-agents { display:grid; gap:2px; margin-bottom:8px; }
-.sa-agent { width:100%; display:flex; align-items:center; gap:10px; min-height:60px; padding:9px 10px 9px 8px !important; border-radius:12px; background:rgba(255,255,255,.028) !important; text-align:left; transition:background-color 140ms ease-out; }
-.sa-agent:hover { background:rgba(255,255,255,.055) !important; }
+.sa-agents { display:grid; gap:2px; }
+.sa-agent { width:100%; display:flex; align-items:center; gap:10px; min-height:60px; padding:9px 10px 9px 8px !important; border-radius:12px; background:transparent; text-align:left; transition:background-color 140ms ease-out; }
+.sa-agent:is(:hover,:focus-visible) { background:rgba(255,255,255,.028); }
 .sa-agent.is-active { background:var(--sa-active) !important; }
 .sa-agent__body { flex:1; min-width:0; display:grid; gap:1px; }
 .sa-agent__row { display:flex; align-items:baseline; gap:6px; min-width:0; line-height:1.6; }
@@ -335,10 +331,6 @@ button.sa-onode:hover { background:#272633 !important; }
   :root.sa-vt::view-transition-group(*), :root.sa-vt::view-transition-old(*), :root.sa-vt::view-transition-new(*) { animation:none; }
 }
 :root { --sa-panel:#1c1c25; }
-
-/* Sidebar block above Progetti */
-#sa-sidebar { padding-bottom:8px; }
-#sa-sidebar .sa-agents { margin-bottom:0; }
 
 /* Page / settings extras */
 .sa-onode.is-dim { opacity:.4; }

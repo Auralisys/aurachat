@@ -229,6 +229,7 @@
   }
 
   // ===== team_package: several manage_agents changes, applied together =====
+  const decidingPackages = new Set();
   function describeChange(change, refs) {
     if (!change || typeof change !== 'object') return {title:String(change || '')};
     const op = change.op || change.action || change.kind;
@@ -271,13 +272,16 @@
     const node = shell(existing, 'team_package');
     const card = event.card || {};
     const st = node._sa;
-    const live = st.live || {};
-    const state = live.state || card.state || 'proposed';
-    const changes = Array.isArray(live.changes) ? live.changes : Array.isArray(card.changes) ? card.changes : [];
-    const errors = Array.isArray(live.errors) ? live.errors : Array.isArray(card.errors) ? card.errors : [];
+    const id = card.package_id;
+    const live = st.decided && st.decided.id === id ? st.decided : id ? ui.packageById(id) : null;
+    if (live && ['applied','rejected','partial'].includes(live.state)) st.decided = live;
+    const state = live?.state ?? (['applied','rejected','partial'].includes(card.state) ? card.state : null);
+    const changes = live?.changes ?? card.changes ?? [];
+    const errors = live?.errors ?? card.errors ?? [];
+    const deciding = decidingPackages.has(id);
     const refs = new Map(changes.filter(c => c?.ref).map(c => [`ref:${c.ref}`, c.draft?.name || c.name]));
     const rows = changes.map(change => describeChange(change, refs));
-    const sig = JSON.stringify([card.package_id, state, rows, errors, st.busy, st.error, loc()]);
+    const sig = JSON.stringify([id, state, live === null, deciding, rows, errors, st.busy, st.error, loc()]);
     return paint(node, sig, () => {
       const byIndex = new Map();
       const general = [];
@@ -288,19 +292,18 @@
       });
       const tone = {proposed:['acc', null], applied:['ok', 'check'], rejected:['', 'ban'], partial:['wait', 'alert']}[state] || ['acc', null];
       const run = cmd => act(node, cmd, async () => {
-        const result = await call(cmd, {package_id:card.package_id});
-        if (result && typeof result === 'object') st.live = result;
-        else st.live = {state:cmd === 'agent_package_apply' ? 'applied' : 'rejected', errors:[]};
+        if (decidingPackages.has(id) || ui.packageById(id)?.state !== 'proposed') return;
+        decidingPackages.add(id);
+        try {await call(cmd, {package_id:id});}
+        finally {decidingPackages.delete(id);ui.refreshPackage(id);}
       });
-      const actions = state === 'proposed'
+      const actions = state === 'proposed' && !deciding
         ? h('div', {class:'sa-actions'}, button(node, 'agent_package_apply', 'primary', tx('agents.card.package.apply'), () => run('agent_package_apply')),
           button(node, 'agent_package_reject', 'ghost', tx('agents.card.package.reject'), () => run('agent_package_reject')))
-        : state === 'partial'
-          ? h('div', {class:'sa-actions'}, button(node, 'agent_package_apply', 'secondary', tx('agents.card.package.retry'), () => run('agent_package_apply')))
-          : null;
+        : null;
       return [
         h('div', {class:'sa-pc-head'}, h('span', {class:'sa-pc-title', text:count('agents.card.package.title', changes.length)}),
-          pill(tone[0], tone[1], tx(`agents.card.package.state.${state}`))),
+          h('span', {role:'status'}, pill(tone[0], tone[1], tx(state ? `agents.card.package.state.${state}` : live === null ? 'agents.card.package.unavailable' : 'agents.card.package.checking')))),
         h('ul', {class:'sa-changes'}, ...rows.map(({title, role, detail}, index) => {
           const error = byIndex.get(index);
           const dot = error ? 'err' : state === 'applied' || state === 'partial' ? 'ok' : '';
@@ -309,8 +312,9 @@
               detail ? h('span', {class:'sa-change-detail', text:detail}) : null, error ? h('small', {class:'sa-change-err', text:error}) : null));
         })),
         ...general.map(errorLine),
-        state === 'proposed' ? h('p', {class:'sa-pc-note', text:tx('agents.card.package.note')}) : null,
+        actions ? h('p', {class:'sa-pc-note', text:tx('agents.card.package.note')}) : null,
         actions,
+        !state && live === null && id ? button(node, 'package-refresh', 'ghost', tx('agents.retry'), () => ui.refreshPackage(id)) : null,
         errorLine(st.error),
       ];
     });

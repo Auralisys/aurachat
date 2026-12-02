@@ -10,7 +10,7 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
     'recent-1':[{role:'user', content:'Chiedi a Greta', created_at:now - 300_000},
       {role:'assistant', content:'La PR #214 è a posto.', created_at:now - 240_000, author:{agent_id:'greta', via:['rodrigo']}}],
   };
-  const {browser, page, errors, locales} = await openAgentsApp({messages});
+  const {browser, page, errors, locales} = await openAgentsApp({messages, reducedMotion:'reduce'});
   const rows = page.locator('#sa-agent-list .sa-agent');
   const names = () => rows.locator('.sa-agent__name').allTextContents();
   const row = id => page.locator(`[data-sa-key="row-${id}"]`);
@@ -24,9 +24,22 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
   assert.equal(await row('rodrigo').locator('.agent-avatar .agent-presence').count(), 1, 'avatar with status dot');
   assert.equal(await row('lia').locator('.agent-avatar .agent-presence.wait').count(), 1);
 
-  // «Tutti» and «+» are always visible; «Nuova chat» moved to the + of Recenti.
-  assert.equal(await page.locator('#sa-all').isVisible(), true);
-  assert.equal(await page.locator('#sa-hire').isVisible(), true);
+  const section = page.locator('#sa-sidebar'), header = section.locator('summary');
+  const actions = header.locator('.section-actions');
+  const opacity = () => actions.evaluate(el => getComputedStyle(el).opacity);
+  const fill = id => row(id).evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.locator('#composer-input').hover();
+  assert.equal(await opacity(), '0');
+  assert.equal(await fill('greta'), 'rgba(0, 0, 0, 0)');
+  await row('greta').hover();
+  assert.equal(await fill('greta'), 'rgba(255, 255, 255, 0.027)');
+  assert.equal(await fill('lia'), 'rgba(0, 0, 0, 0)');
+  await header.hover();assert.equal(await opacity(), '1');
+  assert.equal(await fill('greta'), 'rgba(0, 0, 0, 0)');
+  await page.locator('#composer-input').hover();
+  await header.focus();await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sa-all');
+  assert.equal(await opacity(), '1');
   assert.equal(await page.locator('.sidebar__actions').count(), 0);
   assert.equal(await page.locator('#recents-section .section-actions #btn-new-chat').count(), 1);
 
@@ -41,6 +54,8 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
   await page.evaluate(() => window.__emit('super-agent-activity', {id:'rodrigo', activity:{kind:'working', step:2, steps:5}}));
   await page.waitForFunction(() => /passo 2 di 5/.test(document.querySelector('[data-sa-key="row-rodrigo"] .sa-agent__sub').textContent));
   assert.equal(await row('rodrigo').locator('.agent-spin').count(), 1);
+  await header.locator('.section-label').click();
+  assert.equal(await row('greta').isVisible(), false);
   await page.evaluate(() => {
     const bruno = window.__agentsFixture.agents.find(agent => agent.id === 'bruno');
     Object.assign(bruno, {last_used_at:window.__agentsFixture.now + 60_000, unread:3});
@@ -50,6 +65,13 @@ const {openAgentsApp} = require('./fixtures/agents-app.cjs');
   assert.deepEqual(await names(), ['Bruno', 'Rodrigo', 'Greta']);
   assert.equal(await row('bruno').locator('.sa-badge').textContent(), '3');
   assert.equal(await row('bruno').locator('.sa-agent__time').textContent(), '11:53');
+  assert.equal(await section.evaluate(el => el.open), false, 'a roster refresh leaves the section closed');
+  await header.hover();await page.click('#sa-all');await page.locator('#view-agents').waitFor();
+  assert.equal(await section.evaluate(el => el.open), false);
+  await header.hover();await page.click('#sa-hire');await page.locator('#sa-set-name').waitFor();
+  assert.equal(await section.evaluate(el => el.open), false);
+  await header.focus();await page.keyboard.press('Enter');
+  assert.equal(await row('rodrigo').isVisible(), true);
 
   // Direct chat: header with role and follows, «Addestramento» switches to the training chat and back.
   await row('rodrigo').click();

@@ -143,13 +143,19 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await team.locator('[data-view]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-selected'))), ['false', 'true']);
     const visible = () => team.locator('.cm[data-id]').evaluateAll(rows => rows.filter(row => row.checkVisibility()).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(row => row.dataset.id));
     assert.deepEqual(await visible(), ['olga', 'rodrigo', 'greta', 'bruno', 'lia', 'ettore']);
-    assert.deepEqual(await team.locator('.cm[data-id]').evaluateAll(rows => rows.map(row => getComputedStyle(row).marginLeft)), ['22px', '44px', '66px', '66px', '66px', '44px']);
+    const branch = id => team.locator(`.cm-branch:has(> .cm[data-id="${id}"])`);
+    assert.deepEqual(await branch('olga').locator(':scope > ul > li > .cm').evaluateAll(rows => rows.map(row => row.dataset.id)), ['rodrigo','ettore']);
+    assert.deepEqual(await branch('rodrigo').locator(':scope > ul > li > .cm').evaluateAll(rows => rows.map(row => row.dataset.id)), ['greta','bruno','lia']);
+    const rail = item => item.evaluate(el => [getComputedStyle(el, '::before').borderLeftWidth, getComputedStyle(el.firstElementChild, '::before').borderBottomWidth]);
+    assert.deepEqual(await rail(branch('rodrigo')), ['1px','1px'], 'the trunk to the next sibling continues past a nested team');
+    assert.deepEqual(await rail(branch('lia')), ['0px','1px'], 'the last child ends with an elbow rather than a dangling trunk');
     await page.screenshot({path:resolve(shots, 'team-org.png')});
 
     // Filters and the list view; the list hides «Tu» and follows the agents' order.
     assert.deepEqual(await team.locator('.chip').allTextContents(), ['Tutti 6', 'Attivi 5', 'Ti aspettano 1', 'In pausa 1']);
     await team.locator('[data-f="wait"]').click();
     assert.deepEqual(await visible(), ['lia']);
+    assert.equal(await branch('lia').locator('..').evaluate(el => el.classList.contains('clist')), true, 'do not connect Lia to Tu when Rodrigo is filtered out');
     assert.equal(await team.locator('[data-f="wait"]').getAttribute('aria-selected'), 'true');
     await page.keyboard.press('ArrowRight');
     assert.equal(await team.locator('[data-f="paused"]').getAttribute('aria-selected'), 'true');

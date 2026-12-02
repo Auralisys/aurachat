@@ -19,7 +19,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
     const note = page.locator('#sa-agent-list .sa-sidebar-note.is-error');
     await note.waitFor();
     assert.match(await note.textContent(), new RegExp(locales['agents.error.load']));
-    await page.click('#sa-all');
+    await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
     const pageError = page.locator('#sa-body .sa-empty.is-error');
     await pageError.waitFor();
     assert.equal(await pageError.locator('b').textContent(), locales['agents.error.load']);
@@ -37,7 +37,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
     const {browser, page, errors, locales} = await openAgentsApp({ready:false, setup:() => {window.__agentsFixture.agents.length = 0;}});
     await page.locator('#sa-agent-list [data-sa-key="hire-first"]').waitFor();
     assert.match(await page.locator('#sa-agent-list .sa-sidebar-note').textContent(), new RegExp(locales['agents.sidebar.empty']));
-    await page.click('#sa-all');
+    await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
     await page.locator('#sa-body [data-sa-key="empty-create"]').waitFor();
     assert.equal(await page.locator('#sa-body .sa-empty b').textContent(), locales['agents.empty.title']);
     await page.click('[data-sa-key="empty-create"]');
@@ -51,7 +51,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
   const members = () => page.locator('#sa-body .sa-member .sa-member__name b').allTextContents();
   const tab = key => page.locator(`[data-sa-key="filter-${key}"]`);
 
-  await page.click('#sa-all');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
   await page.locator('#view-agents').waitFor();
   assert.equal(await page.locator('#view-chat').isHidden(), true);
   assert.equal(await page.getAttribute('#sa-all', 'aria-pressed'), 'true');
@@ -102,7 +102,7 @@ const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.
   await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Greta');
   assert.equal(await page.locator('#view-agents').isHidden(), true);
   assert.equal(await page.getAttribute('#sa-all', 'aria-pressed'), 'false');
-  await page.click('#sa-all');
+  await page.hover('#sa-sidebar > summary');await page.click('#sa-all');
   await page.click('[data-sa-key="train-lia"]');
   await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Addestramento · Lia');
   assert.deepEqual((await calls(page, 'agent_open_chat')).slice(-2), [{id:'greta', kind:'direct'}, {id:'lia', kind:'training'}]);

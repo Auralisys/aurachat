@@ -1,5 +1,5 @@
 // Super agents cards in the chat flow: dossier (pm_continue), report (opens the agent), agent_thread (opens
-// agent_messages), team_package (apply / reject / partial with per-change errors / retry) and mandate (revoke).
+// agent_messages), team_package (persisted decisions and per-change errors) and mandate (revoke).
 // Snapshots are the last known state: live data comes from the backend and names repaint on agents-changed.
 const assert = require('node:assert/strict');
 const {openAgentsApp} = require('./fixtures/agents-app.cjs');
@@ -47,7 +47,7 @@ function reply(agent_id, status, extra = {}) {
 (async () => {
   const {browser, page, errors, locales} = await openAgentsApp({messages});
   const cardBy = (type, n = 0) => page.locator(`#messages .sa-card[data-sa-card="${type}"]`).nth(n);
-
+  await page.evaluate(card => {window.__agentsFixture.packages.org = {...card, id:'org'};}, messages['team-chat'][0].activity[0].card);
   await page.evaluate(() => window.saAgents.ui.openConversationById('team-chat'));
   const proposal = cardBy('team_package');
   await proposal.waitFor();
@@ -77,6 +77,9 @@ function reply(agent_id, status, extra = {}) {
   }, messages['team-chat'][0]);
   assert.ok(preserved, 'a new tool keeps earlier commentary open and starts an ordinary reply');
   assert.deepEqual(await calls(page,'agent_package_apply'), []);
+  await proposal.locator('[data-sa-key="agent_package_apply"]').click();
+  await proposal.getByText('Proposta accettata', {exact:true}).waitFor();
+  assert.equal(await proposal.locator('button').count(), 0);
 
   await page.evaluate(() => window.saAgents.ui.openAgentChat('olga', 'direct'));
   await cardBy('mandate').waitFor();
@@ -104,13 +107,13 @@ function reply(agent_id, status, extra = {}) {
   await thread.locator('[data-sa-key="thread"]').click();
   assert.equal(await thread.locator('.sa-tmsg').count(), 0);
 
-  // Packages: reject one; the other applies in part, shows the per-change error, then the retry applies it.
+  // Rejection and partial application are both final decisions in the backend.
   const pk1 = cardBy('team_package', 0);
   assert.match(await pk1.locator('.sa-changes li').first().innerText(), /Crea Nadia · Copy[\s\S]+Riporta a Rodrigo/);
   assert.match(await pk1.locator('.sa-changes li').last().innerText(), /Aggiorna Bruno[\s\S]+Riporta a Greta/);
   assert.equal(await pk1.locator('.sa-pill').textContent(), 'Proposta');
   await pk1.locator('[data-sa-key="agent_package_reject"]').click();
-  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[0].querySelector('.sa-pill').textContent === 'Rifiutata');
+  await pk1.getByText('Proposta rifiutata', {exact:true}).waitFor();
   assert.equal(await pk1.locator('button').count(), 0);
   const pk2 = cardBy('team_package', 1);
   await pk2.locator('[data-sa-key="agent_package_apply"]').click();
@@ -118,12 +121,9 @@ function reply(agent_id, status, extra = {}) {
   assert.equal(await pk2.locator('.sa-changes li').nth(1).locator('.sa-change-err').textContent(), locales['errors.agent_depth']);
   assert.equal(await pk2.locator('.sa-changes li').nth(0).locator('.sa-sdot.ok').count(), 1);
   assert.equal(await pk2.locator('.sa-changes li').nth(1).locator('.sa-sdot.err').count(), 1);
-  assert.equal(await pk2.locator('[data-sa-key="agent_package_apply"]').textContent(), locales['agents.card.package.retry']);
-  await pk2.locator('[data-sa-key="agent_package_apply"]').click();
-  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[1].querySelector('.sa-pill').textContent === 'Applicata');
-  assert.equal(await pk2.locator('.sa-change-err').count(), 0);
+  assert.equal(await pk2.locator('button').count(), 0);
   assert.deepEqual([...await calls(page, 'agent_package_reject'), ...await calls(page, 'agent_package_apply')],
-    [{package_id:'pkg-1'}, {package_id:'pkg-partial'}, {package_id:'pkg-partial'}]);
+    [{package_id:'pkg-1'}, {package_id:'org'}, {package_id:'pkg-partial'}]);
 
   // Mandate: live state from agent_get(grantee).mandates, then revoke.
   const mandate = cardBy('mandate');
@@ -135,6 +135,13 @@ function reply(agent_id, status, extra = {}) {
   await page.waitForFunction(() => document.querySelector('#messages .sa-card[data-sa-card="mandate"] .sa-pill').textContent === 'Revocato');
   assert.equal(await mandate.locator('[data-sa-key="mandate-revoke"]').count(), 0);
   assert.deepEqual(await calls(page, 'agent_mandate_revoke'), [{id:'md-1'}]);
+
+  await page.evaluate(() => window.saAgents.ui.openConversationById('team-chat'));
+  await proposal.getByText('Proposta accettata', {exact:true}).waitFor();
+  assert.equal(await proposal.locator('button').count(), 0, 'remounting the historical proposal must not offer a second decision');
+  await page.evaluate(() => window.saAgents.ui.openAgentChat('olga', 'direct'));
+  await pk1.getByText('Proposta rifiutata', {exact:true}).waitFor();
+  assert.equal(await pk1.locator('button').count(), 0);
 
   // Snapshots repaint with live names when agents change.
   await page.evaluate(() => {
@@ -228,5 +235,25 @@ function reply(agent_id, status, extra = {}) {
 
   assert.deepEqual(errors, []);
   await browser.close();
+  // Cold start with an already accepted proposal and a failed first read: never act on the old snapshot.
+  const cold = await openAgentsApp({messages, setup:() => {
+    const fx = window.__agentsFixture, handle = fx.handle;
+    fx.packages.org = {id:'org', state:'applied'};
+    let fail = true;
+    fx.handle = (cmd, args) => {
+      if (cmd === 'agent_package_get' && args.package_id === 'org' && fail) {fail = false;throw new Error('test read failed');}
+      return handle(cmd, args);
+    };
+  }});
+  await cold.page.evaluate(() => window.saAgents.ui.openConversationById('team-chat'));
+  const restored = cold.page.locator('#messages [data-sa-card="team_package"]');
+  await restored.getByText(locales['agents.card.package.unavailable']).waitFor();
+  assert.equal(await restored.locator('[data-sa-key^="agent_package_"]').count(), 0);
+  await restored.getByRole('button', {name:locales['agents.retry']}).click();
+  await restored.getByText('Proposta accettata', {exact:true}).waitFor();
+  assert.equal(await restored.locator('button').count(), 0);
+  assert.deepEqual(await calls(cold.page, 'agent_package_apply'), []);
+  assert.deepEqual(cold.errors, []);
+  await cold.browser.close();
   console.log('PASS: Super agents cards render live dossier, report, thread, package and mandate cards and run their backend actions.');
 })().catch(error => {console.error(error);process.exit(1);});

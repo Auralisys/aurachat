@@ -124,7 +124,7 @@ pub async fn team_chat_open(app: AppHandle, state: State<'_, AppState>) -> Res<S
 #[tauri::command(rename_all = "snake_case")]
 pub fn agents_org(state: State<'_, AppState>) -> Res<Value> {
     let owner = owner(&state)?;
-    state.store.db(&owner)?.read(|c| Org::load(c).map(|org| org.tree()))
+    state.store.db(&owner)?.read(Org::tree)
 }
 
 /// `id` may be unknown (a new agent): every agent is then a possible boss within the depth limit.

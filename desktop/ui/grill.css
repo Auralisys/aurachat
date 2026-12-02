@@ -238,7 +238,7 @@
 .gpane .chip.is-on { background:var(--c-user); color:var(--c-text); }
 .gpane .chip.is-on .num { color:var(--c-glow); }
 .gpane .clist { display:flex; flex-direction:column; gap:2px; margin:-6px -8px 0; }
-.gpane .cm { position:relative; display:flex; align-items:center; border-radius:var(--radius-lg); order:var(--o,0); transition:background-color 120ms ease-out; }
+.gpane .cm { position:relative; display:flex; align-items:center; border-radius:var(--radius-lg); transition:background-color 120ms ease-out; }
 .gpane .cm:hover,.gpane .cm:focus-within { background:#262530; }
 .gpane .cm.is-sel { background:#2d2c3a; }
 .gpane .cm__open { flex:1; min-width:0; display:flex; align-items:center; gap:10px; min-height:0; padding:7px 8px 7px 4px; border-radius:inherit; text-align:left; font:inherit; color:inherit; }
@@ -265,9 +265,15 @@
 .gpane .cm.me { display:none; }
 .gpane .cm.me .cm__open { cursor:default; }
 .gpane .agent-avatar.md.is-me .gi { width:15px; height:15px; }
-.gpane .clist.is-org .cm { order:var(--oo,0); margin-left:calc(var(--lvl,0) * 22px); }
+.gpane .clist.is-org { --indent:26px; --axis:19px; --branch-line:1px solid var(--sa-line); padding:0; list-style:none; }
 .gpane .clist.is-org .cm.me { display:flex; }
-.gpane .clist.is-org .cm::before { content:""; position:absolute; right:100%; top:-2px; bottom:0; width:calc(var(--lvl,0) * 22px); background:repeating-linear-gradient(to right,transparent 0 18.25px,var(--c-soft-border) 18.25px 19.75px,transparent 19.75px 22px); }
+.gpane .cm-children { list-style:none; margin:0; padding:0 0 0 var(--indent); }
+.gpane .cm-children > .cm-branch { position:relative; padding-top:2px; }
+.gpane .cm:has(+ .cm-children)::after { content:""; position:absolute; left:var(--axis); top:calc(50% + 15px); bottom:0; border-left:var(--branch-line); pointer-events:none; }
+.gpane .cm-children > .cm-branch:not(:last-child)::before,
+.gpane .cm-children > .cm-branch > .cm::before { content:""; position:absolute; left:calc(var(--axis) - var(--indent)); border-left:var(--branch-line); pointer-events:none; }
+.gpane .cm-children > .cm-branch:not(:last-child)::before { top:0; bottom:0; }
+.gpane .cm-children > .cm-branch > .cm::before { top:-2px; bottom:50%; width:calc(var(--indent) - var(--axis) + 2px); border-bottom:var(--branch-line); border-bottom-left-radius:5px; }
 .gpane .clist .empty { order:999; margin:0 8px; }
 .gpane .team-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .gpane .rows { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }

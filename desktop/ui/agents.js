@@ -88,7 +88,7 @@
   const S = {
     agents:[], loaded:false, loading:false, error:'', owner:undefined, seq:0, listening:false, reloadTimer:0, frame:0,
     page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined,
-    details:new Map(), reports:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(),
+    details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(),
   };
   const byId = id => S.agents.find(agent => agent.id === id) || null;
   const lastAt = agent => Math.max(agent.last_used_at || 0, agent.last_message?.at || 0);
@@ -101,7 +101,7 @@
 
   function invalidate(ids) {
     if (!ids?.length) S.details.clear(); else ids.forEach(id => S.details.delete(id));
-    S.reports.clear();S.routes.clear();S.bossOpts.clear();S.misc.clear();
+    S.routes.clear();S.bossOpts.clear();S.misc.clear();
   }
 
   // Cached backend reads: undefined while loading, null on failure; the page re-renders when they land.
@@ -157,7 +157,7 @@
       const before = agent.activity?.kind;
       agent.activity = payload.activity || {kind:'idle'};
       // A turn that starts or ends moves tasks between queued/running/done: reread them.
-      if ((before === 'working') !== (agent.activity.kind === 'working')) S.details.delete(agent.id);
+      if ((before === 'working') !== (agent.activity.kind === 'working')) {S.details.delete(agent.id);S.misc.delete('org');}
       queueRender();
     });
     on('agent-message', ({payload}) => {invalidate(payload?.id ? [payload.id] : null);scheduleReload();});
@@ -232,10 +232,10 @@
     if (plus) plus.id = 'btn-new-chat';
     const scroll = document.querySelector('.sidebar__scroll');
     if (scroll && !$id('sa-sidebar')) {
-      scroll.prepend(h('section', {id:'sa-sidebar', class:'sa-section', 'aria-labelledby':'sa-sidebar-label'},
-        h('div', {class:'sa-sec-head'},
-          h('span', {id:'sa-sidebar-label', class:'sa-sec-label', 'data-i18n':'agents.title'}),
-          h('span', {class:'sa-sec-actions'},
+      scroll.prepend(h('details', {id:'sa-sidebar', class:'sidebar-section sa-section', open:true},
+        h('summary', {class:'sidebar__section-head', 'aria-labelledby':'sa-sidebar-label'},
+          h('span', {class:'section-label'}, h('span', {id:'sa-sidebar-label', 'data-i18n':'agents.title'}), ic('down')),
+          h('span', {class:'section-actions'},
             h('button', {type:'button', class:'sa-link-btn', id:'sa-all', 'aria-pressed':'false', 'data-i18n':'agents.all', onclick:() => openPage(S.page || 'list')}),
             h('button', {type:'button', class:'sa-icon-btn', id:'sa-hire', 'data-i18n-aria-label':'agents.hire', 'data-i18n-title':'agents.hire', onclick:() => openCreate()}, ic('plus')))),
         h('div', {class:'sa-agents', id:'sa-agent-list', 'aria-busy':'true'})));
@@ -690,10 +690,11 @@
     return [...S.agents].sort(byPosition).filter(agent => keep(agent) && matches(agent));
   }
 
+  const orgSnapshot = () => need(S.misc, 'org', () => call('agents_org'));
   function orgLevels() {
-    const org = need(S.misc, 'org', () => call('agents_org'));
+    const org = orgSnapshot();
     const depth = new Map((org?.nodes || []).map(node => [node.id, node.depth]));
-    return {depth, max:org?.max_depth || 4, levels:Math.max(0, ...depth.values())};
+    return {depth, max:org?.max_depth || 4, levels:org ? Math.max(0, ...depth.values()) : null};
   }
 
   function renderPage() {
@@ -703,7 +704,7 @@
     const search = $id('sa-search');
     if (S.page === 'org') {
       const {levels} = orgLevels();
-      $id('sa-page-count').textContent = S.loaded ? `${count('agents.count.agents', c.all)} · ${count('agents.count.levels', levels)}` : '';
+      $id('sa-page-count').textContent = S.loaded ? [count('agents.count.agents', c.all), levels != null && count('agents.count.levels', levels)].filter(Boolean).join(' · ') : '';
       search.setAttribute('aria-label', tx('agents.search.org_label'));
     } else {
       $id('sa-page-count').textContent = S.loaded ? `${count('agents.count.agents', c.all)} · ${count('agents.count.active', c.active)}` : '';
@@ -733,9 +734,19 @@
     const bar = $id('sa-bar');
     const kids = [];
     if (S.page === 'org') {
-      kids.push(h('div', {class:'sa-org-legend'},
-        h('span', {}, h('span', {class:'sa-flow up static', 'aria-hidden':'true'}, ic('up'), tx('agents.legend.up_sample')), tx('agents.legend.up')),
-        h('span', {}, h('span', {class:'sa-flow down static', 'aria-hidden':'true'}, ic('arrowDown'), tx('agents.legend.down_sample')), tx('agents.legend.down'))));
+      const org = orgSnapshot();
+      const legend = h('div', {class:'sa-org-legend'});
+      if (org) {
+        const latest = org.nodes.reduce((at, node) => Math.max(at, node.last_report_at || 0), 0);
+        const open = org.nodes.reduce((sum, node) => sum + node.open_tasks, 0);
+        legend.append(
+          h('span', {}, h('span', {class:'sa-flow up static', title:latest ? atTime(latest) : null}, ic('up'), latest ? shortTime(latest) : tx('agents.legend.none')), tx('agents.legend.up')),
+          h('span', {}, h('span', {class:'sa-flow down static'}, ic('arrowDown'), String(open)), tx('agents.legend.down')));
+      } else if (org === null) {
+        legend.append(h('span', {role:'alert', text:tx('agents.legend.unavailable')}),
+          h('button', {type:'button', class:'sa-link', text:tx('agents.retry'), onclick:() => {S.misc.delete('org');renderPage();}}));
+      }
+      kids.push(legend);
     } else {
       const filters = h('div', {class:'sa-filters', role:'tablist', 'aria-label':tx('agents.filter.label'), onkeydown:event => rove(event, filters, tab => setFilter(tab.dataset.filter))});
       for (const key of ['all', 'active', 'waiting', 'paused']) {
@@ -864,9 +875,10 @@
     const box = stateBox();
     if (box) return box;
     const selected = orgSelected();
+    const flows = new Map((orgSnapshot()?.nodes || []).map(node => [node.id, node]));
     const item = agent => {
       const li = h('li', {dataset:{id:agent.id}});
-      const flow = flowFor(agent);
+      const flow = flowFor(agent, flows.get(agent.id));
       if (flow) li.append(flow);
       const node = h('button', {type:'button', class:['sa-onode', isPaused(agent) && 'is-paused', !matches(agent) && 'is-dim'].filter(Boolean).join(' '),
         'aria-pressed':String(selected?.id === agent.id), dataset:{saKey:`node-${agent.id}`},
@@ -891,22 +903,18 @@
   }
 
   // ↓ open tasks handed down by the boss take precedence over ↑ the last report sent to the boss.
-  function flowFor(agent) {
+  function flowFor(agent, node) {
+    if (!node) return null;
     const boss = agent.reports_to ? byId(agent.reports_to) : null;
-    const info = detail(agent.id);
-    const open = (info?.tasks || []).filter(task => (task.from_agent ?? null) === (boss?.id ?? null) && (task.state === 'queued' || task.state === 'running')).length;
+    const open = node.open_tasks;
     if (open) {
       const title = count('agents.flow.down_title', open, {boss:boss ? boss.name : tx('agents.you_lower')});
       return h('span', {class:'sa-flow down', role:'img', title, 'aria-label':title}, ic('arrowDown'), String(open));
     }
-    const bossKey = agent.reports_to || '';
-    const messages = need(S.reports, `${agent.id}>${bossKey}`, () => call('agent_messages', {id:agent.id, ...(agent.reports_to ? {with:agent.reports_to} : {}), limit:50}));
-    const last = (Array.isArray(messages) ? messages : [])
-      .filter(m => m.kind === 'report' && m.from_agent === agent.id && (m.to_agent ?? null) === (agent.reports_to ?? null))
-      .sort((a, b) => b.created_at - a.created_at)[0];
+    const last = node.last_report_at;
     if (!last) return null;
-    const title = boss ? tx('agents.flow.up_title', {boss:boss.name, when:atTime(last.created_at)}) : tx('agents.flow.up_title_you', {when:atTime(last.created_at)});
-    return h('span', {class:'sa-flow up', role:'img', title, 'aria-label':title}, ic('up'), shortTime(last.created_at));
+    const title = boss ? tx('agents.flow.up_title', {boss:boss.name, when:atTime(last)}) : tx('agents.flow.up_title_you', {when:atTime(last)});
+    return h('span', {class:'sa-flow up', role:'img', title, 'aria-label':title}, ic('up'), shortTime(last));
   }
 
   function renderSide() {
@@ -1509,6 +1517,8 @@
     // Shared helpers for agent-cards.js.
     ui:{
       h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
+      packageById:id => need(S.misc, `package:${id}`, () => call('agent_package_get', {package_id:id})),
+      refreshPackage:id => {S.misc.delete(`package:${id}`);queueRender();},
       // `@` mentions (mentions.js): the roster the sidebar already shows, deleted agents excluded by agents_list.
       list:() => S.agents.slice().sort(byPosition),
       activeConversationId:() => app()?.activeConversationId ?? null,
