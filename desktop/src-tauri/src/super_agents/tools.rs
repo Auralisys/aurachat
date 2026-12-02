@@ -63,7 +63,8 @@ fn manage_definition(can_apply: bool) -> Value {
         "idempotency_key": {"type": "string"}
     });
     if can_apply { properties["apply"] = json!({"type": "boolean", "default": false, "description": "Apply now inside a mandate the user granted you; otherwise the user decides."}); }
-    function("manage_agents", "Propose changes to the Super agents team (create, update, move, pause, resume). The user applies or rejects the package from its card.",
+    function("manage_agents", "Propose changes to the Super agents team (create, update, move, pause, resume). The user applies or rejects the package from its card. \
+        The card lists the changes: after proposing them, do not repeat the roster in your reply unless asked.",
         json!({"type": "object", "properties": properties, "required": ["changes"], "additionalProperties": false}))
 }
 

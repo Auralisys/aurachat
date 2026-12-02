@@ -316,9 +316,14 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-reply:not(:has(.sa-reply-open)) { padding-bottom:14px; }
 .sa-tmsg b { margin-right:6px; }
 .sa-changes { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
-.sa-changes li { display:flex; align-items:center; gap:8px; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
-.sa-changes li .sa-grow { flex:1; min-width:0; }
+.sa-changes li { display:flex; align-items:baseline; gap:8px; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
+.sa-changes li .sa-grow { flex:1; min-width:0; overflow-wrap:anywhere; }
 .sa-changes li b { color:var(--c-text); font-weight:600; }
+.sa-change-detail { display:block; font-size:13px; }
+.team-comment { margin-top:12px; }
+.team-comment > summary { width:fit-content; padding:4px 0; cursor:pointer; font-size:13px; color:var(--c-text-muted); }
+.team-comment > summary:hover, .team-comment > summary:focus-visible { color:var(--c-text); }
+.team-comment[open] > summary { margin-bottom:8px; }
 .sa-changes .sdot, .sa-sdot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--c-muted); opacity:.5; }
 .sa-sdot.err { background:var(--c-error); opacity:1; }
 .sa-sdot.ok { background:var(--c-done); opacity:1; }

@@ -233,11 +233,18 @@ function renderTurnBody(body, message, live = false) {
   const agentTools = new Set((message.activity || []).filter(item => item.kind === 'agent' && item.tool_event_id).map(item => item.tool_event_id));
   let offset = 0, group = [], groupOffset = 0, groupStart = 0;
   const nodes = [];
+  let afterPackage = false;
   const appendText = text => {
-    if (!text) return;
-    const key = `text-${offset}`;
-    const part = existing.get(key) || document.createElement('div');part.className = 'turn-text';part.dataset.partKey = key;
-    renderMarkdown(part,text);
+    const commentary = afterPackage;
+    if (!text || (commentary && !text.trim())) return;
+    const key = `${commentary ? 'team-comment' : 'text'}-${offset}`;
+    const part = existing.get(key) || document.createElement(commentary ? 'details' : 'div');
+    part.className = commentary ? 'team-comment' : 'turn-text';part.dataset.partKey = key;
+    if (commentary) {
+      if (!part.firstChild) part.append(document.createElement('summary'),document.createElement('div'));
+      part.firstElementChild.textContent = t('agents.card.package.comment');
+    }
+    renderMarkdown(commentary ? part.lastElementChild : part,text);
     nodes.push(part);
   };
   const flush = () => {
@@ -252,6 +259,7 @@ function renderTurnBody(body, message, live = false) {
     if (item.kind === 'tool' && item.action === 'create_subagent' && agentTools.has(item.id)) continue;
     const position = Math.max(offset,Math.min(message.content.length,item.offset || 0));
     if (position > offset) {flush();appendText(message.content.slice(offset,position));offset = position;}
+    if (item.kind !== 'reasoning' && !(item.kind === 'tool' && item.action === 'manage_agents')) afterPackage = false;
     if (item.kind === 'agent') {
       if (typeof item.id !== 'string') continue;
       flush();
@@ -264,6 +272,7 @@ function renderTurnBody(body, message, live = false) {
       flush();
       const key = `card-${item.id}`;
       const card = agentCards.render(item, existing.get(key));card.dataset.partKey = key;
+      afterPackage = card.dataset.saCard === 'team_package';
       nodes.push(card);continue;
     }
     if (createdChatId(item)) {

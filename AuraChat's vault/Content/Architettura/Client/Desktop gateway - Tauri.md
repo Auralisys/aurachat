@@ -1986,6 +1986,10 @@ Interfaccia dei Super agents (piano, sezioni 3, 5 e 11), costruita sui comandi
 - **Pagina Tutti**: ricerca per nome o ruolo, filtri Tutti / Attivi / Ti
   aspettano / In pausa, vista elenco e organigramma, pulsante «Gestione
   squadra» per la chat `team_management`.
+- **Gestione squadra**: la card mostra le modifiche proposte, con nomi, ruoli,
+  responsabili e frequenza dei resoconti. «Applica» e «Rifiuta» agiscono sul
+  pacchetto; il testo successivo del modello si può leggere aprendo «Commento
+  del modello», senza prendere una decisione.
 - **Impostazioni** (pannello a destra): sigla di al massimo 2 grafemi, campo
   hex con selettore colore dell'app e colori più usati, nome, ruolo e profilo;
   modello, capo, resoconti, budget e permessi stanno nel gruppo chiuso «Altre

@@ -279,7 +279,7 @@
       if (!['aurachat', 'claude', 'wait'].includes(target)) throw 'invalid_target';
       return target === 'wait' ? {timer_id:'timer-1'} : target === 'aurachat' ? {conversation_id:'chat-rodrigo'} : {};},
     agent_package_apply:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';
-      if (package_id === 'pkg-partial' && !p.retried) {p.retried = true;p.state = 'partial';p.errors = [{index:1, code:'agent_depth'}];}
+      if (package_id === 'pkg-partial' && !p.retried) {p.retried = true;p.state = 'partial';p.errors = [{index:1, op:'update', error:'agent_depth'}];}
       else {p.state = 'applied';p.errors = [];}
       return clone(p);},
     agent_package_reject:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';p.state = 'rejected';return clone(p);},

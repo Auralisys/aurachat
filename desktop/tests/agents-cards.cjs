@@ -11,6 +11,14 @@ const dossier = (id, session_id) => card(id, {type:'dossier', session_id, source
   quota:{source:'codex', window:'7d', used_percent:99, resets_at:Date.UTC(2026, 11, 2, 17, 47)}, text:'Spalletta e ganci è ferma'});
 
 const messages = {
+  'team-chat':[{role:'assistant', content:'Prima della proposta. Dopo la proposta: **nota aggiuntiva**.', activity:[
+    {...card('org', {type:'team_package', package_id:'org', state:'proposed', changes:[
+      {op:'create', ref:'lead', draft:{name:'Ada', role:'Coordinamento', report_cadence:'on_decision'}},
+      {op:'create', ref:'tech', draft:{name:'Leo', role:'Tecnologia', reports_to:'ref:lead', report_cadence:'daily@09:30'}},
+      {op:'update', agent_id:'bruno', patch:{role:'Prodotto', reports_to:'ref:tech'}},
+      {op:'pause', agent_id:'lia'}, {op:'resume', agent_id:'ettore'},
+    ]}), offset:'Prima della proposta. '.length},
+  ]}, {role:'assistant', content:'Una risposta normale.', activity:[]}],
   'chat-rodrigo':[{role:'assistant', created_at:at(11, 48), content:'Ho preparato il passaggio:',
     activity:[dossier('d-here', 'codex:spalletta'), dossier('d-wait', 'codex:spalletta'), dossier('d-claude', 'codex:spalletta'), dossier('d-gone', 'codex:gone')]}],
   'chat-olga':[{role:'assistant', created_at:at(11, 52), content:'', activity:[
@@ -40,6 +48,36 @@ function reply(agent_id, status, extra = {}) {
   const {browser, page, errors, locales} = await openAgentsApp({messages});
   const cardBy = (type, n = 0) => page.locator(`#messages .sa-card[data-sa-card="${type}"]`).nth(n);
 
+  await page.evaluate(() => window.saAgents.ui.openConversationById('team-chat'));
+  const proposal = cardBy('team_package');
+  await proposal.waitFor();
+  assert.deepEqual(await proposal.locator('.sa-changes li b').allTextContents(),
+    ['Crea Ada','Crea Leo','Aggiorna Bruno','Metti in pausa Lia','Riattiva Ettore']);
+  const teamRows = await proposal.locator('.sa-changes li').allInnerTexts();
+  assert.match(teamRows[0], /Coordinamento[\s\S]+Riporta a te · Resoconti: Solo quando serve una decisione/);
+  assert.match(teamRows[1], /Tecnologia[\s\S]+Riporta a Ada · Resoconti: Ogni giorno alle 09:30/);
+  assert.match(teamRows[2], /Prodotto[\s\S]+Riporta a Leo/);
+  const comment = page.locator('#messages details.team-comment');
+  assert.equal(await comment.count(), 1);
+  assert.equal(await comment.locator('strong').isVisible(), false);
+  assert.equal(await page.getByText('Prima della proposta.', {exact:true}).isVisible(), true);
+  assert.equal(await page.getByText('Una risposta normale.', {exact:true}).isVisible(), true);
+  await comment.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await comment.locator('strong').innerText(), 'nota aggiuntiva');
+  assert.equal(await comment.locator('strong').isVisible(), true);
+  const preserved = await comment.evaluate((node, source) => {
+    const body = node.parentElement;
+    const end = source.content.length;
+    renderTurnBody(body, {...source, content:source.content + ' Risposta al nuovo strumento.', activity:[
+      ...source.activity, {kind:'tool', id:'other', action:'list_agents', offset:end, status:'completed'},
+    ]});
+    return node.isConnected && node.open && body.lastElementChild.classList.contains('turn-text')
+      && body.lastElementChild.textContent.trim() === 'Risposta al nuovo strumento.';
+  }, messages['team-chat'][0]);
+  assert.ok(preserved, 'a new tool keeps earlier commentary open and starts an ordinary reply');
+  assert.deepEqual(await calls(page,'agent_package_apply'), []);
+
   await page.evaluate(() => window.saAgents.ui.openAgentChat('olga', 'direct'));
   await cardBy('mandate').waitFor();
 
@@ -68,7 +106,8 @@ function reply(agent_id, status, extra = {}) {
 
   // Packages: reject one; the other applies in part, shows the per-change error, then the retry applies it.
   const pk1 = cardBy('team_package', 0);
-  assert.deepEqual(await pk1.locator('.sa-changes li').allTextContents(), ['Crea Nadia · Copy · Riporta a Rodrigo', 'Bruno riporta a Greta']);
+  assert.match(await pk1.locator('.sa-changes li').first().innerText(), /Crea Nadia · Copy[\s\S]+Riporta a Rodrigo/);
+  assert.match(await pk1.locator('.sa-changes li').last().innerText(), /Aggiorna Bruno[\s\S]+Riporta a Greta/);
   assert.equal(await pk1.locator('.sa-pill').textContent(), 'Proposta');
   await pk1.locator('[data-sa-key="agent_package_reject"]').click();
   await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="team_package"]')[0].querySelector('.sa-pill').textContent === 'Rifiutata');

@@ -229,19 +229,42 @@
   }
 
   // ===== team_package: several manage_agents changes, applied together =====
-  function describeChange(change) {
-    if (typeof change === 'string') return change;
-    if (!change || typeof change !== 'object') return '';
-    if (change.text || change.summary || change.title) return change.text || change.summary || change.title;
-    const agent = byId(change.agent_id || change.id);
-    const name = change.name || agent?.name || change.agent_id || '';
-    const boss = 'reports_to' in change ? change.reports_to ? nameOf(change.reports_to) || change.reports_to : tx('agents.you_lower') : null;
-    switch (change.op || change.action || change.kind) {
-    case 'create': return [tx('agents.card.package.create', {name}), change.role, boss != null ? tx('agents.meta.reports_to', {name:boss}) : ''].filter(Boolean).join(' · ');
-    case 'train': return tx('agents.card.package.train', {name});
-    case 'delete': return tx('agents.card.package.delete', {name});
-    default: return boss != null ? tx('agents.card.package.move', {name, boss}) : tx('agents.card.package.update', {name});
+  function describeChange(change, refs) {
+    if (!change || typeof change !== 'object') return {title:String(change || '')};
+    const op = change.op || change.action || change.kind;
+    const summary = change.text || change.summary || change.title;
+    if (!op || (summary && !change.draft && !change.patch)) return {title:summary || ''};
+    const create = op === 'create';
+    const fields = (create ? change.draft : change.patch) || change;
+    const id = change.agent_id || change.id;
+    const name = (create ? fields.name : nameOf(id) || id || change.name) || '';
+    const to = fields.reports_to;
+    const boss = to ? refs.get(to) || nameOf(to) || to : tx('agents.you_lower');
+    const action = ['create','move','pause','resume','train','delete'].includes(op) ? op : 'update';
+    const title = tx(`agents.card.package.${action}`, {name, boss});
+    const details = [];
+    const field = (key, value) => details.push(`${tx(`agents.field.${key}`)}: ${value ?? '—'}`);
+    if (!create && change.patch?.name) field('name', fields.name);
+    if ('role' in fields && !fields.role && !create) field('role', null);
+    if (action !== 'move' && (create || 'reports_to' in fields)) details.push(tx('agents.meta.reports_to', {name:boss}));
+    const cadence = fields.report_cadence ?? (create ? 'on_task' : '');
+    if (cadence) {
+      const daily = /^daily@(\d{2}:\d{2})$/.exec(cadence);
+      field('reports', daily ? tx('agents.cadence.daily', {time:daily[1]})
+        : ['on_task','on_decision'].includes(cadence) ? tx(`agents.cadence.${cadence}`) : cadence);
     }
+    if ('intro' in fields && (fields.intro || !create)) field('intro', fields.intro || null);
+    if (fields.avatar_text) field('monogram', fields.avatar_text);
+    if (fields.avatar_color) field('color', fields.avatar_color);
+    if (fields.position != null) field('position', fields.position);
+    if ('model' in fields) field('model', fields.model || tx('agents.field.model_default'));
+    if ('budget' in fields) {
+      const budget = fields.budget || {};
+      if (budget.daily_tokens != null) field('daily_tokens', budget.daily_tokens.toLocaleString(loc()));
+      if (budget.monthly_cost != null) field('monthly_cost', budget.monthly_cost.toLocaleString(loc(), {maximumFractionDigits:20}));
+      if (budget.daily_tokens == null && budget.monthly_cost == null) field('budget', tx('agents.field.no_limit'));
+    }
+    return {title, role:fields.role, detail:details.join(' · ')};
   }
 
   function teamPackage(event, existing) {
@@ -252,14 +275,15 @@
     const state = live.state || card.state || 'proposed';
     const changes = Array.isArray(live.changes) ? live.changes : Array.isArray(card.changes) ? card.changes : [];
     const errors = Array.isArray(live.errors) ? live.errors : Array.isArray(card.errors) ? card.errors : [];
-    const names = S => S.map(a => a && [a.id, a.name]);
-    const sig = JSON.stringify([card.package_id, state, changes, errors, st.busy, st.error, names(changes.map(c => byId(c?.agent_id))), loc()]);
+    const refs = new Map(changes.filter(c => c?.ref).map(c => [`ref:${c.ref}`, c.draft?.name || c.name]));
+    const rows = changes.map(change => describeChange(change, refs));
+    const sig = JSON.stringify([card.package_id, state, rows, errors, st.busy, st.error, loc()]);
     return paint(node, sig, () => {
       const byIndex = new Map();
       const general = [];
       errors.forEach(error => {
         const index = Number.isInteger(error?.index) ? error.index : Number.isInteger(error?.change) ? error.change : null;
-        const text = errMsg(error?.code ?? error?.message ?? error);
+        const text = errMsg(error?.error ?? error?.code ?? error?.message ?? error);
         if (index != null) byIndex.set(index, text); else general.push(text);
       });
       const tone = {proposed:['acc', null], applied:['ok', 'check'], rejected:['', 'ban'], partial:['wait', 'alert']}[state] || ['acc', null];
@@ -277,11 +301,12 @@
       return [
         h('div', {class:'sa-pc-head'}, h('span', {class:'sa-pc-title', text:count('agents.card.package.title', changes.length)}),
           pill(tone[0], tone[1], tx(`agents.card.package.state.${state}`))),
-        h('ul', {class:'sa-changes'}, ...changes.map((change, index) => {
+        h('ul', {class:'sa-changes'}, ...rows.map(({title, role, detail}, index) => {
           const error = byIndex.get(index);
           const dot = error ? 'err' : state === 'applied' || state === 'partial' ? 'ok' : '';
           return h('li', {}, h('span', {class:`sa-sdot${dot ? ` ${dot}` : ''}`, 'aria-hidden':'true'}),
-            h('span', {class:'sa-grow'}, describeChange(change), error ? h('small', {class:'sa-change-err', text:error}) : null));
+            h('span', {class:'sa-grow'}, h('b', {text:title}), role ? ` · ${role}` : null,
+              detail ? h('span', {class:'sa-change-detail', text:detail}) : null, error ? h('small', {class:'sa-change-err', text:error}) : null));
         })),
         ...general.map(errorLine),
         state === 'proposed' ? h('p', {class:'sa-pc-note', text:tx('agents.card.package.note')}) : null,
