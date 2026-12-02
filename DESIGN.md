@@ -49,12 +49,14 @@ Slash picker nel composer con skill reali del progetto, stato vuoto esplicito.
 
 ## Mobile — controlli glass, 2 dicembre 2026
 
-Su richiesta esplicita, i controlli tondi e le pillole di azione sostituiscono
-il pieno scuro con vetro satinato: sfondo sfocato, tinta neutra traslucida,
-riflesso leggero e bordo luminoso. `GlassSurface` e `RoundButton` centralizzano
-il materiale; Nuova chat e invio conservano l'accento viola. Pannelli, campo
-di testo e bolle restano opachi, senza stratificare blur. Anche l'icona della
-voce Skill esistente usa il materiale; la voce e la sua azione non cambiano.
+Il vetro e selettivo, non un medaglione per ogni icona. Come nelle immagini
+ufficiali ChatGPT iPhone, la superficie del composer e condivisa: allega,
+permessi, modello e dettatura sono icone semplici, senza dischi o bordi.
+L'invio conserva un unico disco pieno viola; stop rimane un controllo pieno.
+`GlassSurface` e `RoundButton` danno vetro satinato ai controlli flottanti di
+navigazione e a Nuova chat, con sfondo sfocato, tinta neutra e bordo discreto.
+Pannelli e bolle restano opachi. Anche l'icona della voce Skill esistente usa
+il materiale; la voce e la sua azione non cambiano.
 PC/progetto rimangono testo nell'intestazione, non vengono aggiunti chip.
 
 Target da 48 dp anche quando il disco e da 40 dp; la toolbar va a capo sui

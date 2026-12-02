@@ -94,14 +94,23 @@ possono impedire la visualizzazione. Il logout rimuove la registrazione push.
 
 `GlassSurface` e `RoundButton` in `lib/ui.dart` condividono sfocatura del solo
 sfondo (12 dp), tinta scura traslucida, riflesso diagonale e bordo leggero.
-Menu/sidebar, ricerca, Nuova chat, opzioni chat, modello, permessi, allegati,
-dettatura, stop e invio usano lo stesso materiale; l'azione primaria conserva
-un accento viola. Anche l'icona Skill gia presente nella sidebar, i medaglioni
-degli allegati e i badge dei commenti usano il glass. Pannelli, composer e bolle
-restano opachi: niente blur annidati. In questa versione PC/progetto sono testo
+Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
+chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
+Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi;
+invio usa un disco pieno viola e stop un disco pieno neutro. Anche l'icona
+Skill gia presente nella sidebar, i medaglioni degli allegati e i badge dei
+commenti usano il glass. Pannelli e bolle restano opachi. PC/progetto sono testo
 nell'intestazione, non chip; non vengono introdotti nuovi controlli o funzioni.
 
-I dischi compatti sono da 40 dp con target da 48 dp. Su telefoni stretti stop
+La distinzione tra superficie e strumenti segue il confronto diretto con le
+[immagini ufficiali ChatGPT per iPhone](https://apps.apple.com/us/app/chatgpt/id6448311069),
+in particolare "Create new worlds" e "Get quick answers": campo a capsula
+traslucido con icone interne semplici, menu rotondo e azioni dell'intestazione
+raggruppate. Non si aggiungono azioni o si cambia la navigazione per copiarle;
+le immagini statiche non permettono di verificare rifrazione o animazioni.
+
+I dischi compatti sono da 40 dp con target da 48 dp; le icone semplici mantengono
+gli stessi target invisibili senza aggiungere spazio decorativo. Su telefoni stretti stop
 e invio in coda mandano la barra su due righe senza nascondere azioni. Restano
 tooltip, focus da tastiera, stati disabilitati e annullamento della pressione.
 Contrasto elevato e navigazione assistita rendono il materiale opaco senza blur.

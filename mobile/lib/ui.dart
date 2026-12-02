@@ -152,7 +152,7 @@ ThemeData auraTheme() => ThemeData(
   ),
 );
 
-/// Small control material; keep content panels opaque rather than nesting blur.
+/// Floating control material; keep message content opaque.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -196,8 +196,8 @@ class GlassSurface extends StatelessWidget {
             alpha: opaque
                 ? .7
                 : emphasized
-                ? .5
-                : .22,
+                ? .24
+                : .1,
           ),
         ),
       ),
@@ -248,13 +248,12 @@ class RoundButton extends StatelessWidget {
     this.glyph,
     this.onPressed,
     this.compact = false,
-    this.emphasized = false,
   });
   final IconData icon;
   final Widget? glyph;
   final String label;
   final VoidCallback? onPressed;
-  final bool compact, emphasized;
+  final bool compact;
   @override
   Widget build(BuildContext context) => Center(
     widthFactor: 1,
@@ -269,10 +268,7 @@ class RoundButton extends StatelessWidget {
             top: compact ? 4 : 0,
             right: compact ? 4 : 0,
             bottom: compact ? 4 : 0,
-            child: GlassSurface(
-              emphasized: emphasized && onPressed != null,
-              child: const SizedBox.expand(),
-            ),
+            child: const GlassSurface(child: SizedBox.expand()),
           ),
           IconButton(
             tooltip: label,
@@ -288,6 +284,45 @@ class RoundButton extends StatelessWidget {
         ],
       ),
     ),
+  );
+}
+
+class _ComposerButton extends StatelessWidget {
+  const _ComposerButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.glyph,
+    this.foregroundColor = muted,
+    this.backgroundColor = Colors.transparent,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Widget? glyph;
+  final Color foregroundColor, backgroundColor;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: label,
+    onPressed: onPressed,
+    style: IconButton.styleFrom(
+      foregroundColor: foregroundColor,
+      backgroundColor: backgroundColor,
+      disabledForegroundColor: muted.withValues(alpha: .6),
+      disabledBackgroundColor: backgroundColor == Colors.transparent
+          ? Colors.transparent
+          : textColor.withValues(alpha: .09),
+      minimumSize: const Size.square(40),
+      fixedSize: const Size.square(40),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+      shape: const CircleBorder(),
+    ),
+    icon: glyph ?? Icon(icon, size: 20),
   );
 }
 
@@ -433,10 +468,9 @@ class _ComposerDropdownState extends State<ComposerDropdown> {
             ),
           ),
       ],
-      builder: (context, controller, child) => RoundButton(
+      builder: (context, controller, child) => _ComposerButton(
         key: anchorKey,
         label: widget.label,
-        compact: true,
         onPressed: widget.enabled && widget.choices.isNotEmpty
             ? () => toggleMenu(width)
             : null,
@@ -497,9 +531,9 @@ class AuraComposer extends StatelessWidget {
           (micActive ||
               !preparing &&
                   (controller.text.trim().isNotEmpty || hasAttachments));
-      final send = RoundButton(
-        compact: true,
-        emphasized: true,
+      final send = _ComposerButton(
+        backgroundColor: violet,
+        foregroundColor: Colors.white,
         label: micBusy
             ? 'Trascrizione in corso'
             : micActive
@@ -518,127 +552,129 @@ class AuraComposer extends StatelessWidget {
             : null,
         icon: Icons.arrow_upward_rounded,
       );
-      final stop = RoundButton(
-        compact: true,
+      final stop = _ComposerButton(
+        backgroundColor: muted.withValues(alpha: .18),
+        foregroundColor: textColor,
         label: 'Interrompi risposta',
         onPressed: onStop,
         icon: Icons.stop_rounded,
       );
-      return AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: input,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: focusNode.hasFocus
-                ? orchid.withValues(alpha: .32)
-                : Colors.transparent,
+      return GlassSurface(
+        borderRadius: BorderRadius.circular(28),
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: focusNode.hasFocus
+                  ? orchid.withValues(alpha: .32)
+                  : Colors.transparent,
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ?attachments,
-            TextField(
-              key: const ValueKey('chat-composer'),
-              controller: controller,
-              focusNode: focusNode,
-              minLines: 1,
-              maxLines: 4,
-              maxLength: 25000,
-              textCapitalization: TextCapitalization.sentences,
-              keyboardType: TextInputType.multiline,
-              cursorColor: orchid,
-              style: const TextStyle(fontSize: 16, height: 1.4),
-              decoration: const InputDecoration(
-                hintText: 'Chiedi ad AuraChat',
-                counterText: '',
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ?attachments,
+              TextField(
+                key: const ValueKey('chat-composer'),
+                controller: controller,
+                focusNode: focusNode,
+                minLines: 1,
+                maxLines: 4,
+                maxLength: 25000,
+                textCapitalization: TextCapitalization.sentences,
+                keyboardType: TextInputType.multiline,
+                cursorColor: orchid,
+                style: const TextStyle(fontSize: 16, height: 1.4),
+                decoration: const InputDecoration(
+                  hintText: 'Chiedi ad AuraChat',
+                  counterText: '',
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.fromLTRB(14, 10, 14, 2),
+                ),
+                onTapOutside: (_) => focusNode.unfocus(),
               ),
-              onTapOutside: (_) => focusNode.unfocus(),
-            ),
-            // Wrap the two groups only when stop + queued send cannot fit.
-            Wrap(
-              key: const ValueKey('composer-toolbar'),
-              alignment: WrapAlignment.spaceBetween,
-              runAlignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    RoundButton(
-                      compact: true,
-                      label: 'Allega',
-                      onPressed: onAttach,
-                      icon: Icons.add_rounded,
-                    ),
-                    ComposerDropdown(
-                      key: const ValueKey('composer-permissions'),
-                      icon: Icons.shield_outlined,
-                      label: permissionLabel,
-                      choices: permissions,
-                      selected: selectedPermission,
-                      enabled: !busy,
-                      onSelected: (value) => onPermissionSelected?.call(value),
-                    ),
-                  ],
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ComposerDropdown(
-                      key: const ValueKey('composer-model'),
-                      icon: Icons.auto_awesome_rounded,
-                      label: 'Modello: $modelName',
-                      choices: models,
-                      selected: selectedModel,
-                      enabled: online && !busy,
-                      onSelected: (value) => onModelSelected?.call(value),
-                    ),
-                    if (showMic)
-                      RoundButton(
-                        compact: true,
-                        emphasized: micActive,
-                        label: micBusy
-                            ? 'Trascrizione in corso'
-                            : micActive
-                            ? 'Ferma dettatura'
-                            : 'Dettatura',
-                        onPressed: micBusy ? null : onMic,
-                        icon: micActive
-                            ? Icons.stop_rounded
-                            : Icons.mic_none_rounded,
-                        glyph: micBusy
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : null,
+              // Wrap the two groups only when stop + queued send cannot fit.
+              Wrap(
+                key: const ValueKey('composer-toolbar'),
+                alignment: WrapAlignment.spaceBetween,
+                runAlignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ComposerButton(
+                        label: 'Allega',
+                        onPressed: onAttach,
+                        icon: Icons.add_rounded,
                       ),
-                    // Stop stays available while a draft is ready to queue.
-                    if (busy) ...[
-                      stop,
-                      if (allowQueue && ready) send,
-                    ] else
-                      send,
-                  ],
-                ),
-              ],
-            ),
-          ],
+                      ComposerDropdown(
+                        key: const ValueKey('composer-permissions'),
+                        icon: Icons.shield_outlined,
+                        label: permissionLabel,
+                        choices: permissions,
+                        selected: selectedPermission,
+                        enabled: !busy,
+                        onSelected: (value) =>
+                            onPermissionSelected?.call(value),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ComposerDropdown(
+                        key: const ValueKey('composer-model'),
+                        icon: Icons.auto_awesome_rounded,
+                        label: 'Modello: $modelName',
+                        choices: models,
+                        selected: selectedModel,
+                        enabled: online && !busy,
+                        onSelected: (value) => onModelSelected?.call(value),
+                      ),
+                      if (showMic)
+                        _ComposerButton(
+                          foregroundColor: micActive ? orchid : muted,
+                          label: micBusy
+                              ? 'Trascrizione in corso'
+                              : micActive
+                              ? 'Ferma dettatura'
+                              : 'Dettatura',
+                          onPressed: micBusy ? null : onMic,
+                          icon: micActive
+                              ? Icons.stop_rounded
+                              : Icons.mic_none_rounded,
+                          glyph: micBusy
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      // Stop stays available while a draft is ready to queue.
+                      if (busy) ...[
+                        stop,
+                        if (allowQueue && ready) send,
+                      ] else
+                        send,
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     },
