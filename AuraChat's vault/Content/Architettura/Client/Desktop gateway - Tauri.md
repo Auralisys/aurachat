@@ -2068,3 +2068,40 @@ del dossier che le mostrano rileggono lo stato, mentre il contesto dell'agente
 nel pannello e l'elenco degli agenti si aggiornano senza perdere quanto
 mostrato. Verifiche: suite Rust 296 passati, 0 falliti,
 16 ignorati.
+
+### Menzioni @ dei Super agents e consenso per 10 minuti — 2 dicembre 2026
+
+Piano, sezione 12. In ogni chat `@` propone, prima di file e cartelle, la
+sezione «Super agents» (gli agenti in pausa sono segnati). Le menzioni restano
+nel messaggio, nel campo `mentions` (`[{kind: "agent", agent_id}]`, al massimo
+6, ripetizioni unite; una voce di tipo sconosciuto, scritta da una versione più
+nuova, viene scartata senza perdere il messaggio) e nel testo diventano
+pillole.
+
+- Un messaggio con menzioni non va al modello della chat: ogni agente
+  menzionato risponde una volta, nell'ordine, con il proprio profilo, modello e
+  budget (`super_agents/mentions.rs`). Riceve gli ultimi 12 messaggi della chat
+  (al massimo 6000 caratteri) e le risposte degli agenti precedenti come dati,
+  non come istruzioni. In quella risposta non ha tool e non avvia lavoro.
+- Ogni risposta è una card `agent_reply` (stato `running`, `answered`,
+  `handed_off`, `paused`, `deleted`, `blocked` o `failed`) salvata
+  nell'attività del messaggio dell'assistente, con il collegamento alla chat
+  diretta dell'agente. I token vanno nei consumi della chat, non nel suo
+  contesto.
+- Se serve lavoro vero l'agente chiude con `[continua nella mia chat]`: la
+  richiesta prosegue nella sua chat diretta come richiesta dell'utente, con i
+  permessi dell'agente. Un agente in pausa riceve solo il messaggio, uno oltre
+  il budget risulta bloccato. Essere menzionati non concede permessi.
+- In coda un messaggio con menzioni non diventa mai guida di un turno in corso:
+  «Invia ora» lo porta in testa alla coda.
+
+Consenso a tempo. Per i riferimenti esterni in sola lettura e per l'uso del
+computer la card dei permessi offre Rifiuta, Solo questa volta, Consenti per
+questa chat e Consenti per 10 minuti (`scope` `once`, `chat_session`,
+`ten_minutes`). «Per questa chat» vale finché l'app resta aperta con lo stesso
+account; «10 minuti» scade da solo e non accorcia mai un consenso più lungo
+già dato. Le altre azioni accettano solo `once`.
+
+Il companion inoltra `mentions` con l'invio dal telefono e ha l'azione in sola
+lettura `project_paths` (`{project_id?, query}`), che restituisce i percorsi
+per `@` dentro le cartelle autorizzate del progetto.

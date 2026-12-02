@@ -281,5 +281,10 @@ lavoro sono ora nel branch di integrazione. Il percorso di migrazione v3 e di
 rollback è pronto e provato su dati sintetici (Firestore finto ed emulatore,
 `desktop/scripts/migration-v3.ps1`, dettagli in [[Desktop gateway - Tauri]]);
 l'esecuzione sui dati reali resta una decisione dell'utente.
+Aggiunte del piano, sezione 12: menzioni `@` dei Super agents in qualsiasi
+chat, con risposta dell'agente in una card e seguito nella sua chat, consenso
+«per 10 minuti» accanto a «una volta» e «per questa chat», chip e card anche
+sul telefono (dettagli in [[Desktop gateway - Tauri]] e
+[[Companion mobile - Flutter]]).
 Restano non fatti, per scelta: migrazione dei dati reali, deploy di regole e
 Functions, prova su telefoni reali e iOS.

@@ -310,3 +310,24 @@ Verifica del 2 dicembre 2026: `flutter analyze` senza problemi, `flutter test`
 FCM/APNs reale, dispositivo Android fisico, avvio da scorciatoia o da notifica
 su dispositivo, rimozione delle scorciatoie all'uscita dall'account. Serve una
 nuova build mobile, che va distribuita solo insieme all'attivazione della v3.
+
+## Menzioni @ e consenso a tempo — 2 dicembre 2026
+
+Piano, sezione 12, come sul PC (`lib/mentions.dart`, `lib/consent_card.dart`).
+
+- `@` nel composer apre l'elenco «Super agents» e poi i file del progetto,
+  chiesti al PC con l'azione `project_paths`. Un agente scelto diventa un chip
+  sopra il composer (segnato se in pausa); l'invio porta `mentions`, al
+  massimo 6.
+- Nel messaggio le menzioni sono pillole; ogni risposta arriva come card
+  `agent_reply` con avatar, nome, stato e collegamento alla chat dell'agente.
+- In coda un messaggio con menzioni non diventa mai guida: «Invia ora» durante
+  un turno lo porta in testa alla coda (`ConversationQueue.promote`).
+- La card di consenso ha le quattro scelte del PC, con la principale
+  («Consenti per 10 minuti») in alto e Rifiuta in fondo, come nella proposta
+  mobile.
+
+Limiti noti: gli intervalli `pastes` non sono disegnati; una bolla con menzioni
+è testo semplice con pillole (senza markdown e selezione); misure di chip ed
+elenco approssimate rispetto alla proposta. Verifica: `flutter analyze` senza
+problemi, `flutter test` 137 passati. Non verificati iOS e telefoni fisici.
