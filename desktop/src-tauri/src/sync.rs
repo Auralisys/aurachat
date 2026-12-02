@@ -675,12 +675,9 @@ async fn repair_from_prefix(p: &Pass<'_>, id: &str, meta: &Value, update_time: &
     let end = lock.from.clamp(0, count);
     let chat = format!("users/{}/conversations/{id}", p.uid);
     let messages = read_range(p, &chat, meta, update_time, 0, end as usize).await?;
-    // The rest mixes the old version with the abandoned rewrite, so its epochs are not checked.
-    let rest = match fetch_messages(p.fs, p.auth, &chat, end as usize, count as usize, i64::MAX).await {
-        Ok(rest) => rest,
-        Err(error) if deferrable(&error) => vec![],
-        Err(error) => return Err(error),
-    };
+    // The rest mixes the old version with the abandoned rewrite, so its epochs are not checked; every
+    // message that still reads whole is kept, the ones the rewrite left broken cannot be.
+    let rest: Vec<ChatMessage> = fetch_found(p.fs, p.auth, &chat, end as usize, count as usize, i64::MAX).await?.into_values().flatten().collect();
     let saved = p.db.write(|tx| {
         let mut saved = !rest.is_empty();
         if let Some(row) = sql(conversation_row(tx, id))?.filter(|r| r.deleted_at.is_none()) {
@@ -721,14 +718,14 @@ async fn read_range(p: &Pass<'_>, chat: &str, meta: &Value, update_time: &str, f
     Ok(messages)
 }
 
-/// Reads remote messages `from..count`, reassembling chunked ones. A message newer than `max_epoch`
-/// belongs to a rewrite that has not finished.
-pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize, count: usize, max_epoch: i64) -> Result<Vec<ChatMessage>, String> {
-    if from >= count { return Ok(vec![]); }
+/// Remote messages `from..count` as found, by sequence: `None` for one whose parts are missing or do not
+/// decode. A message newer than `max_epoch` belongs to a rewrite that has not finished.
+async fn fetch_found(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize, count: usize, max_epoch: i64) -> Result<BTreeMap<usize, Option<ChatMessage>>, String> {
+    let mut found = BTreeMap::new();
+    if from >= count { return Ok(found); }
     let query = json!({"from":[{"collectionId":"messages"}],
         "where":{"fieldFilter":{"field":{"fieldPath":"sequence"},"op":"GREATER_THAN_OR_EQUAL","value":{"integerValue":from.to_string()}}},
         "orderBy":[{"field":{"fieldPath":"sequence"},"direction":"ASCENDING"}]});
-    let mut found: BTreeMap<usize, ChatMessage> = BTreeMap::new();
     for doc in fs.run_query(auth, chat, query).await? {
         let fields = firestore::document_fields(&doc)?;
         let Some(seq) = fields.get("sequence").and_then(Value::as_u64).map(|s| s as usize) else { continue };
@@ -738,15 +735,23 @@ pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &
             let mut parts = fs.list_parts(auth, chat, seq).await?;
             parts.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             let expected = fields.get("part_count").and_then(Value::as_u64).unwrap_or(0) as usize;
-            if parts.len() < expected { return Err("history_incomplete".into()); }
-            let text: String = parts.iter().take(expected).map(|p| firestore::document_fields(p).ok()
-                .and_then(|f| f.get("data").and_then(Value::as_str).map(str::to_string)).unwrap_or_default()).collect();
-            serde_json::from_str(&text).map_err(|e| e.to_string())?
-        } else { Value::Object(fields) };
-        found.insert(seq, decode_message(value)?);
+            // Parts split across the batches of a write can be missing or from two versions.
+            (parts.len() >= expected).then(|| parts.iter().take(expected).map(|p| firestore::document_fields(p).ok()
+                .and_then(|f| f.get("data").and_then(Value::as_str).map(str::to_string)).unwrap_or_default()).collect::<String>())
+                .and_then(|text| serde_json::from_str(&text).ok())
+        } else { Some(Value::Object(fields)) };
+        found.insert(seq, value.and_then(|v| decode_message(v).ok()));
     }
+    Ok(found)
+}
+
+/// Reads remote messages `from..count`, reassembling chunked ones. A message that does not read whole
+/// belongs to a write that has not finished: the version is deferred, never applied half done.
+pub(crate) async fn fetch_messages(fs: &Firestore, auth: &FirestoreAuth, chat: &str, from: usize, count: usize, max_epoch: i64) -> Result<Vec<ChatMessage>, String> {
+    if from >= count { return Ok(vec![]); }
+    let found = fetch_found(fs, auth, chat, from, count, max_epoch).await?;
     if found.len() != count - from || found.keys().next().copied() != Some(from) { return Err("history_incomplete".into()); }
-    Ok(found.into_values().collect())
+    found.into_values().collect::<Option<Vec<_>>>().ok_or_else(|| "history_inconsistent".to_string())
 }
 
 pub(crate) fn decode_message(mut value: Value) -> Result<ChatMessage, String> {
@@ -1301,6 +1306,51 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!((kept[0].len(), kept[0][10].as_str(), kept[0][408].as_str(), kept[0][409].as_str()), (450, "a10", "a408", "o409"));
     }
+
+    /// A rewrites from message 10 and turns message 20 into a four-part one; the push stops after the
+    /// first batch, which ends after the second part. `garbage` gives the missing parts a foreign tail.
+    fn abandoned_chunked_rewrite(garbage: bool) -> (Arc<Fake>, Vec<ChatMessage>, Vec<ChatMessage>) {
+        let fake = Arc::new(Fake::default());
+        let a = Device::new(&fake, "A");
+        let original = texts("o", 450);
+        a.write(original.clone());
+        run(a.sync_push());
+        let mut rewrite = rewritten_from_ten(&original);
+        rewrite[20].content = format!("a20{}", "x".repeat(2_200_000));
+        fails_at_second_commit(&fake);
+        a.write(rewrite.clone());
+        run(a.sync_push());
+        fake.clear_hook();
+        let parts = |n: usize| fake.document(&format!("{META}/messages/m{:012}/parts/p{n:06}", 20)).is_some();
+        assert_eq!((parts(0), parts(1), parts(2)), (true, true, false), "the batches no longer split message 20");
+        if garbage {
+            fake.apply((2..4).map(|n| json!({"update":{"name":format!("{META}/messages/m{:012}/parts/p{n:06}", 20),
+                "fields":{"data":{"stringValue":"\"}]oops"}}}})).collect()).unwrap();
+        }
+        (fake, original, rewrite)
+    }
+
+    fn repairs_an_abandoned_chunked_rewrite(garbage: bool) {
+        let (fake, original, rewrite) = abandoned_chunked_rewrite(garbage);
+        let d = Device::new(&fake, "D");
+        age_lock(&fake, ORPHAN_MS + 60_000);
+        run(async { d.sync_pull(true).await; d.sync_push().await; });
+        let prefix = contents(&original)[..10].to_vec();
+        assert_eq!(remote(&fake), (2, prefix.clone(), false));
+        assert_eq!(d.history(), prefix);
+        assert!(fake.document(&format!("{META}/messages/m{:012}/parts/p000000", 20)).is_none());
+        // Everything after the intact part that still reads whole is kept; only the broken message is not.
+        let kept = d.conflicts();
+        assert_eq!(kept.len(), 1);
+        let expected: Vec<String> = contents(&rewrite[..20]).into_iter().chain(contents(&original[21..])).collect();
+        assert_eq!(kept[0], expected);
+    }
+
+    #[test]
+    fn a_chunked_message_cut_by_an_abandoned_rewrite_loses_nothing_else() { repairs_an_abandoned_chunked_rewrite(false); }
+
+    #[test]
+    fn a_chunked_message_mixing_two_versions_never_stops_the_pull() { repairs_an_abandoned_chunked_rewrite(true); }
 
     #[test]
     fn a_push_that_keeps_failing_keeps_the_time_of_its_lock() {
