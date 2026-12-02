@@ -86,6 +86,66 @@ fn blocked_sessions_are_told_only_to_the_pm_agents_following_the_registry() {
     assert_eq!(handled(&db, CLAUDE_ID), [None], "a notice that was not delivered stays pending");
 }
 
+fn weekly(db: &LocalDb, used: f64, resets: i64) {
+    db.write(|tx| sql(tx.execute("INSERT INTO ext_quotas(source, win, used_percent, resets_at, credits, plan, observed_at, verified)
+        VALUES('codex', '7d', ?1, ?2, NULL, 'plus', ?3, 1) ON CONFLICT(source, win) DO UPDATE SET used_percent=excluded.used_percent,
+        resets_at=excluded.resets_at, observed_at=excluded.observed_at, verified=1", params![used, resets, now()]))).unwrap();
+}
+
+#[test]
+fn a_weekly_limit_near_the_end_is_announced_once_per_window() {
+    let switch = Switch::on();
+    let Scanned { db, .. } = scanned();
+    let posted = RefCell::new(Vec::new());
+    let post = |agent: &str, text: String, cards: Vec<Value>| { posted.borrow_mut().push((agent.to_string(), text, cards)); Ok(()) };
+    let reset = ms("2026-12-08T09:00:00Z");
+    weekly(&db, 95.0, reset);
+    assert_eq!(on_quota_in(&db, now(), &post).unwrap(), 0, "nobody follows the registry yet");
+    agent(&db, "pm1", 0, "active", false, FOLLOW, "following");
+    switch.set(Some("0"));
+    assert_eq!(on_quota_in(&db, now(), &post).unwrap(), 0, "the kill-switch silences the PM");
+    switch.set(None);
+    weekly(&db, 89.9, reset);
+    assert_eq!(on_quota_in(&db, now(), &post).unwrap(), 0, "below the threshold");
+
+    weekly(&db, 91.6, reset);
+    let failing = |_: &str, _: String, _: Vec<Value>| Err("offline".to_string());
+    assert_eq!(on_quota_in(&db, now(), &failing).unwrap_err(), "offline");
+    assert_eq!(on_quota_in(&db, now(), &post).unwrap(), 1, "an undelivered notice is retried");
+    assert_eq!(posted.borrow()[0], ("pm1".to_string(), format!("Codex è al 92% del limite settimanale, che si azzera il {}. \
+        Prima di avviare lavori lunghi conviene decidere dove continuare.", when(reset)), vec![]));
+    weekly(&db, 97.0, reset);
+    assert_eq!(on_quota_in(&db, now(), &post).unwrap(), 0, "once per window");
+
+    let next = reset + 7 * registry::util::DAY_MS;
+    weekly(&db, 93.0, next);
+    assert_eq!(on_quota_in(&db, reset + 1, &post).unwrap(), 1, "the next window warns again");
+    assert_eq!(on_quota_in(&db, next + 1, &post).unwrap(), 0, "an expired window is unknown, never estimated");
+    assert_eq!(posted.borrow().len(), 2);
+}
+
+#[test]
+fn other_tools_working_on_the_project_are_flagged_before_changes() {
+    let switch = Switch::on();
+    let Scanned { db, .. } = scanned();
+    let running = session(&db, SESS_C);
+    assert_eq!(running.status, RUNNING);
+    let folder = std::path::PathBuf::from(&running.cwd);
+    let note = concurrent_note_in(&db, "p-gadget", &[]).unwrap().expect("same project");
+    assert!(note.starts_with(&format!("Concurrent work: other tools are working on this project right now (Copilot CLI «Aggiungi il logging» in {}).", running.cwd)), "{note}");
+    assert!(note.contains("ask whether to proceed"));
+    assert_eq!(concurrent_note_in(&db, "p-other", &[folder.parent().unwrap().to_path_buf()]).unwrap(), Some(note.clone()), "a folder inside a root");
+    assert_eq!(concurrent_note_in(&db, "p-other", &[folder.clone()]).unwrap(), Some(note), "the root itself");
+
+    let sibling = std::path::PathBuf::from(format!("{}x", running.cwd));
+    let prefix = std::path::PathBuf::from(&running.cwd[..running.cwd.len() - 1]);
+    assert_eq!(concurrent_note_in(&db, "p-other", &[sibling, prefix]).unwrap(), None, "a shared name prefix is another folder");
+    assert_eq!(concurrent_note_in(&db, "p-widget", &[std::path::PathBuf::from(r"C:\fixture-aurachat\widget")]).unwrap(), None,
+        "a blocked session is not working");
+    switch.set(Some("0"));
+    assert_eq!(concurrent_note_in(&db, "p-gadget", &[]).unwrap(), None, "the kill-switch silences it");
+}
+
 #[test]
 fn readable_texts_for_every_state() {
     let Scanned { db, .. } = scanned();

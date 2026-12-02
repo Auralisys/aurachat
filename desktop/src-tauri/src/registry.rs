@@ -535,6 +535,8 @@ pub fn scan_account(app: &tauri::AppHandle, uid: &str, roots: &Roots, fresh: boo
         let posted = crate::pm::on_blocked(app, uid, session, |agent, text, cards| crate::pm::post_direct(app, uid, agent, text, cards));
         if let Err(error) = posted { eprintln!("PM blocked notice for {}: {error}", session.id); }
     }
+    let warned = crate::pm::on_quota(app, uid, |agent, text, cards| crate::pm::post_direct(app, uid, agent, text, cards));
+    if let Err(error) = warned { eprintln!("PM quota notice: {error}"); }
     Ok(report)
 }
 

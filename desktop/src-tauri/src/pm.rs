@@ -158,6 +158,69 @@ pub fn on_blocked(app: &tauri::AppHandle, owner: &str, session: &ExtSession, pos
     on_blocked_in(&db, session, now_ms(), &post).map(|_| ())
 }
 
+/// Share of a weekly limit at which the PM warns before the tool blocks (plan §6, «Prevenzione»).
+pub const QUOTA_WARN_PERCENT: f64 = 90.0;
+
+/// Warns the PM agents following the registry, once per weekly window, when a tool that writes its
+/// usage (Codex) reaches `QUOTA_WARN_PERCENT`; returns how many were told. Unknown or expired windows
+/// never warn, and a notice that was not delivered is retried at the next scan.
+pub fn on_quota_in(db: &LocalDb, now: i64, post: &dyn Fn(&str, String, Vec<Value>) -> Result<(), String>) -> Result<usize, String> {
+    if !registry::enabled() { return Ok(0); }
+    let agents = pm_agents(db)?;
+    if agents.is_empty() { return Ok(0); }
+    let mut told = 0;
+    for quota in registry::quotas(db, now)? {
+        let (Some(used), Some(resets)) = (quota.used_percent, quota.resets_at) else { continue };
+        if !quota.verified || quota.window != "7d" || used < QUOTA_WARN_PERCENT || resets <= now { continue; }
+        let key = format!("quota:{}:{}", quota.source, quota.window);
+        let known: bool = db.read(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM ext_events WHERE session_id=?1 AND kind='quota_high'
+            AND json_extract(detail, '$.resets_at') > ?2)", params![key, now], |r| r.get(0)))?;
+        if known { continue; }
+        let text = format!("{} è al {}% del limite settimanale, che si azzera il {}. Prima di avviare lavori lunghi conviene decidere dove continuare.",
+            tool_name(&quota.source), used.round() as i64, when(resets));
+        for agent in &agents {
+            post(agent, text.clone(), vec![])?;
+            told += 1;
+        }
+        let detail = json!({"used_percent": used, "resets_at": resets});
+        db.write(|tx| sql(tx.execute("INSERT INTO ext_events(session_id, kind, detail, observed_at, handled_at) VALUES(?1, 'quota_high', ?2, ?3, ?3)",
+            params![key, detail.to_string(), now])))?;
+    }
+    Ok(told)
+}
+
+/// PM hook called after every registry scan, once the new usage windows are stored.
+pub fn on_quota(app: &tauri::AppHandle, owner: &str, post: impl Fn(&str, String, Vec<Value>) -> Result<(), String>) -> Result<(), String> {
+    let db = app.state::<crate::AppState>().store.db(owner)?;
+    on_quota_in(&db, now_ms(), &post).map(|_| ())
+}
+
+/// Use case 10: the other tools working right now on a project (same project, or a folder inside
+/// one of its roots), as a note telling the model to warn the user before changing anything there.
+pub fn concurrent_note_in(db: &LocalDb, project_id: &str, roots: &[std::path::PathBuf]) -> Result<Option<String>, String> {
+    if !registry::enabled() { return Ok(None); }
+    let roots: Vec<String> = roots.iter().map(|r| registry::util::normalize_path(&r.to_string_lossy())).collect();
+    let inside = |cwd: &str| {
+        let cwd = registry::util::normalize_path(cwd);
+        !cwd.is_empty() && roots.iter().any(|r| cwd == *r || cwd.starts_with(&format!("{}/", r.trim_end_matches('/'))))
+    };
+    let filter = Filter { status: Some(RUNNING.into()), limit: Some(100), ..Default::default() };
+    let active: Vec<String> = registry::list(db, &filter)?.into_iter()
+        .filter(|s| s.project_id.as_deref() == Some(project_id) || inside(&s.cwd)).take(5)
+        .map(|s| format!("{} «{}» in {}", tool_name(&s.source), oneline(&s.title, 80), if s.cwd.is_empty() { "?" } else { &s.cwd }))
+        .collect();
+    if active.is_empty() { return Ok(None); }
+    Ok(Some(format!("Concurrent work: other tools are working on this project right now ({}). Before writing or editing files, \
+        running commands that change the repository or any git operation, tell the user which tool is active and ask whether to \
+        proceed; reading is fine. Never touch the other tool's sessions or files.", active.join("; "))))
+}
+
+/// `concurrent_note_in` for the signed-in account; a failure only drops the note.
+pub fn concurrent_note(app: &tauri::AppHandle, owner: &str, project_id: &str, roots: &[std::path::PathBuf]) -> Option<String> {
+    let db = app.state::<crate::AppState>().store.db(owner).ok()?;
+    concurrent_note_in(&db, project_id, roots).map_err(|error| eprintln!("Concurrent work check: {error}")).ok().flatten()
+}
+
 fn assistant_message(content: String, attachments: Vec<Attachment>, activity: Vec<Value>, now: i64) -> ChatMessage {
     ChatMessage { role: "assistant".into(), content, attachments, feedback: None, activity, created_at: Some(now.max(0) as u64), pastes: vec![],
         author: None, profile_version: None }
