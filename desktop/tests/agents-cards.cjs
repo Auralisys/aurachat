@@ -21,7 +21,20 @@ const messages = {
     card('pk-2', {type:'team_package', package_id:'pkg-partial', state:'proposed', changes:[{op:'update', agent_id:'lia', reports_to:'olga'}, {op:'update', agent_id:'ettore', reports_to:'bruno'}], errors:[]}),
     card('md-1', {type:'mandate', mandate_id:'md-1', grantee:'rodrigo', scope:{actions:['create', 'train'], roles:['Test']}, limits:{max_agents:2}, state:'active'}),
   ]}],
+  // Plan §12: agents mentioned with @ in an ordinary chat answer there with an agent_reply card each.
+  'recent-1':[{role:'user', created_at:at(11, 40), content:'@Olga @Bruno @Rodrigo @Ettore @Nadia @Lia che ne pensate?',
+    mentions:['olga', 'bruno', 'rodrigo', 'ettore', 'nadia', 'lia'].map(agent_id => ({kind:'agent', agent_id}))},
+  {role:'assistant', created_at:at(11, 41), content:'', activity:[
+    reply('olga', 'answered', {text:'Va bene **prima** il mensile.'}), reply('bruno', 'running'),
+    reply('rodrigo', 'handed_off', {text:'Preparo il confronto dei prezzi.'}), reply('ettore', 'paused'),
+    reply('nadia', 'deleted', {name:'Nadia', role:'Copy', avatar_text:'NA', avatar_color:'#3F7BE0'}), reply('lia', 'failed', {error:'agent_not_found'}),
+  ]}],
 };
+
+function reply(agent_id, status, extra = {}) {
+  return card(`mention:${agent_id}`, {type:'agent_reply', agent_id, name:agent_id, role:'', avatar_text:'', avatar_color:'#888888', status, text:'',
+    conversation_id:`${agent_id}-direct`, ...extra});
+}
 
 (async () => {
   const {browser, page, errors, locales} = await openAgentsApp({messages});
@@ -138,6 +151,41 @@ const messages = {
   assert.equal((await calls(page, 'ext_sessions')).length, reads + 3);
   assert.equal(await here.locator('.sa-decided').textContent(), locales['agents.card.dossier.done_here'], 'the decision stays');
   assert.equal(await gone.locator('.sa-facts dt').count(), 1);
+
+  // @ mentions (§12): the sent bubble names roster agents, each reply is a card with live name, state and a way to its chat.
+  await page.evaluate(() => window.saAgents.ui.openConversationById('recent-1'));
+  await cardBy('agent_reply', 5).waitFor();
+  const bubble = page.locator('#messages .msg--user').last();
+  assert.deepEqual(await bubble.locator('.mnp').allTextContents(), ['@Olga', '@Bruno', '@Rodrigo', '@Ettore', '@Lia'], 'a deleted agent stays plain text');
+  assert.equal(await bubble.locator('.mnp').nth(3).getAttribute('title'), locales['mentions.agent_paused'].replace('{name}', 'Ettore'));
+  assert.equal(await bubble.locator('.mnp').first().getAttribute('title'), null);
+  const replyBy = id => page.locator(`#messages .sa-card[data-sa-card="agent_reply"][data-part-key="card-mention:${id}"]`);
+  const [olga, bruno, rodrigoReply, ettore, nadia, lia] = [0, 1, 2, 3, 4, 5].map(n => cardBy('agent_reply', n));
+  assert.deepEqual(await olga.locator('.sa-reply-who').evaluate(who => [...who.children].map(node => node.textContent)), ['Olga', 'Product Owner']);
+  assert.equal(await olga.locator('.sa-reply-text strong').textContent(), 'prima');
+  assert.equal(await olga.locator('.sa-reply-note').count(), 0);
+  assert.equal(await olga.getAttribute('aria-busy'), 'false');
+  assert.equal(await bruno.getAttribute('aria-busy'), 'true');
+  assert.equal(await bruno.locator('.sa-reply-note.acc').textContent(), 'Bruno sta rispondendo');
+  assert.equal(await bruno.locator('.sa-reply-note .agent-dots i').count(), 3);
+  assert.equal(await rodrigoReply.locator('.sa-reply-note.acc').textContent(), 'Continua nella chat di Rodrigo');
+  assert.equal(await ettore.locator('.sa-reply-note').textContent(), locales['agents.card.reply.paused'].replace('{name}', 'Ettore'));
+  assert.deepEqual(await nadia.locator('.sa-reply-who').evaluate(who => [...who.children].map(node => node.textContent)), ['Nadia', 'Copy']);
+  assert.equal(await nadia.locator('.sa-reply-note').textContent(), 'Nadia è stato eliminato');
+  assert.equal(await nadia.locator('[data-sa-key="reply-open"]').count(), 0, 'no chat to open for a deleted agent');
+  assert.equal(await lia.locator('.sa-reply-note').getAttribute('role'), 'alert');
+  assert.equal(await lia.locator('.sa-reply-note').textContent(), `Lia non ha potuto rispondere · ${locales['agents.error.not_found']}`);
+  assert.equal(await page.locator('#messages [data-sa-key="reply-open"]').count(), 5);
+  assert.equal(await replyBy('olga').count(), 1);
+  // The live name follows renames; the snapshot only covers agents no longer in the roster.
+  await page.evaluate(() => {
+    window.__agentsFixture.agents.find(agent => agent.id === 'bruno').name = 'Bruno T';
+    window.__emit('agents-changed', {ids:['bruno']});
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#messages .sa-card[data-sa-card="agent_reply"]')[1]?.querySelector('.sa-reply-who b')?.textContent === 'Bruno T');
+  assert.equal(await bruno.locator('[data-sa-key="reply-open"]').textContent(), 'Apri chat con Bruno T');
+  await olga.locator('[data-sa-key="reply-open"]').click();
+  await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Olga');
 
   assert.deepEqual(errors, []);
   await browser.close();

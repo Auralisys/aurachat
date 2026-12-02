@@ -299,6 +299,25 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-tmsgs { display:grid; gap:10px; padding:0 4px; }
 .sa-tmsg { display:flex; gap:10px; align-items:flex-start; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
 .sa-tmsg p { margin:0; }
+/* agent_reply: answer of a Super agent mentioned with @ (plan §12, mobile proposal .agm) */
+.sa-card.sa-reply { gap:6px; padding:14px 16px 6px; }
+.sa-reply-head { display:flex; align-items:center; gap:10px; }
+.sa-reply-head .agent-avatar { width:36px; height:36px; font-size:15px; }
+.sa-reply-who { display:flex; flex-direction:column; min-width:0; line-height:1.35; }
+.sa-reply-who b { font-size:15px; font-weight:650; }
+.sa-reply-who span { font-size:13px; color:var(--c-quiet); }
+.sa-reply-text > :first-child { margin-top:0; }
+.sa-reply-text > :last-child { margin-bottom:0; }
+.sa-reply-note { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; line-height:1.6; color:var(--c-quiet); }
+.sa-reply-note.acc { color:var(--c-glow); }
+.sa-reply-note.wait { color:var(--c-warning); }
+.sa-reply-note.err { color:var(--c-error); }
+.sa-reply-note .sa-i { width:14px; height:14px; flex:none; }
+.sa-reply-note .agent-dots { margin-left:0; }
+.sa-reply-open { align-self:flex-start; display:inline-flex; align-items:center; gap:4px; min-height:36px; padding:0 !important; background:none !important; color:var(--c-glow); font-weight:600; font-size:14px; }
+.sa-reply-open:hover { text-decoration:underline; text-underline-offset:3px; }
+.sa-reply-open .sa-i { width:16px; height:16px; }
+.sa-reply:not(:has(.sa-reply-open)) { padding-bottom:14px; }
 .sa-tmsg b { margin-right:6px; }
 .sa-changes { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
 .sa-changes li { display:flex; align-items:center; gap:8px; font-size:13.5px; line-height:1.5; color:var(--c-muted); }

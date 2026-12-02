@@ -1672,7 +1672,7 @@ async function send() {
   if (waiting || queuedTurns.paused.has(id)) {
     composerStatus(t('chat.queued'));
     refreshQueue(id);
-    if (asGuide && state.runs.get(id)?.pending) {steerQueuedMessage(id,message);return;}
+    if (asGuide && state.runs.get(id)?.pending && !messageMentions(message).length) {steerQueuedMessage(id,message);return;}
     // Drain older drafts first; a new message never jumps the FIFO queue.
     if (!state.runs.get(id)?.pending) flushQueue(id);
     return;

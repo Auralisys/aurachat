@@ -249,6 +249,17 @@ input,textarea { caret-color:var(--c-glow); }
 .mention-token:hover { background:rgba(187,147,251,.26); }
 .mention-token .ui-icon { color:currentColor; }
 .message-paste.mention-token { border-color:rgba(187,147,251,.35); }
+/* Super agent mentions (plan §12): composer chip, list rows and the highlighted name in a sent message. */
+.agent-mention { cursor:default; padding-inline-start:2px; }
+.agent-mention.is-paused { background:var(--c-hover); color:var(--c-text-muted); }
+.agent-mention.is-paused .agent-avatar { filter:saturate(.3); opacity:.6; }
+.agent-mention__note { color:var(--c-text-muted); }
+.mnp { font-weight:600; color:#dcc9ff; background:rgba(255,255,255,.12); border-radius:8px; padding:0 6px; }
+.mention-section { margin:var(--space-2) var(--space-2) var(--space-1); font-size:var(--fs-label); font-weight:600; color:var(--c-text-muted); }
+.mention-section ~ .mention-section { margin-top:var(--space-3); }
+.mention-option.agent-option { flex-direction:row; align-items:center; gap:10px; }
+.agent-option__text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.agent-option.is-paused .agent-avatar { filter:saturate(.3); opacity:.6; }
 .project-dialog.paste-preview { width:min(760px,calc(100vw - 32px)); }
 .paste-preview__count { flex:none; color:var(--c-text-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .paste-preview textarea { display:block; width:100%; min-height:160px; height:min(50dvh,480px); resize:vertical; padding:12px; border:1px solid var(--c-border); border-radius:var(--radius-md); background:var(--c-input); color:var(--c-text); font:inherit; line-height:1.6; }
@@ -851,9 +862,10 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .approval-card__reason,.approval-details p { font-size:12px; line-height:1.6; color:var(--c-text-muted); }
 .approval-details > summary { cursor:pointer; min-height:28px; font-size:12px; }
 .approval-details pre { max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--c-sidebar); border-radius:8px; font:12px/1.6 Consolas,monospace; }
-.approval-card__actions { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
+.approval-card__actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:12px; }
 .approval-card__actions button,.permission-confirm button { min-height:36px; padding:8px 14px; border-radius:8px; font-size:13px; }
-.approval-deny,.permission-confirm button[value="deny"] { background:var(--c-hover); }
+.approval-deny,.approval-option,.permission-confirm button[value="deny"] { background:var(--c-hover); }
+.approval-option:hover { background:var(--c-input); }
 .approval-allow { background:var(--c-accent); color:var(--c-text); }
 .approval-allow:hover { background:var(--c-accent-hover); }
 .permission-confirm { width:min(440px,calc(100vw - 32px)); padding:24px; border:1px solid var(--c-border); border-radius:var(--radius-2xl); color:var(--c-text); background:var(--c-panel); }

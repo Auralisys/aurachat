@@ -348,9 +348,44 @@
     })).catch(() => {});
   } catch {}
 
+  // ===== agent_reply: a Super agent mentioned with `@` answers in this chat (contracts §12) =====
+  // The snapshot names the agent even after it is deleted; the live roster wins while it exists.
+  function agentReply(event, existing) {
+    const node = shell(existing, 'agent_reply');
+    node.classList.add('sa-reply');
+    const card = event.card || {};
+    const live = byId(card.agent_id);
+    const agent = live || {id:card.agent_id, name:card.name || card.agent_id || '?', role:card.role || '', avatar_text:card.avatar_text, avatar_color:card.avatar_color, state:'active'};
+    const status = String(card.status || 'answered');
+    const sig = JSON.stringify([card, live && [live.name, live.role, live.avatar_text, live.avatar_color], loc()]);
+    node.setAttribute('aria-busy', status === 'running' ? 'true' : 'false');
+    return paint(node, sig, () => {
+      const name = agent.name;
+      const body = card.text ? h('div', {class:'sa-reply-text markdown'}) : null;
+      if (body) {if (typeof renderMarkdown === 'function') renderMarkdown(body, card.text);else body.textContent = card.text;}
+      const note = {
+        running:['acc', null, 'agents.card.reply.running'], handed_off:['acc', 'msg', 'agents.card.reply.handed_off'],
+        paused:['', 'pause', 'agents.card.reply.paused'], blocked:['wait', 'alert', 'agents.card.reply.blocked'],
+        deleted:['', 'ban', 'agents.card.reply.deleted'], failed:['err', 'alert', 'agents.card.reply.failed'],
+      }[status];
+      const line = note ? h('p', {class:`sa-reply-note ${note[0]}`, role:status === 'failed' ? 'alert' : null},
+        note[1] ? ic(note[1]) : null,
+        h('span', {text:[tx(note[2], {name}), status === 'failed' && card.error ? errMsg(card.error) : ''].filter(Boolean).join(' · ')}),
+        status === 'running' ? h('span', {class:'agent-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')) : null) : null;
+      const open = live ? h('button', {type:'button', class:'sa-reply-open', dataset:{saKey:'reply-open'},
+        onclick:() => ui.openAgentChat(card.agent_id, 'direct')}, tx('agents.card.reply.open', {name}), ic('right')) : null;
+      return [
+        h('div', {class:'sa-reply-head'}, agentAvatar(agent, {presence:false}),
+          h('div', {class:'sa-reply-who'}, h('b', {text:name}), agent.role ? h('span', {text:agent.role}) : null)),
+        body, line, open,
+      ];
+    });
+  }
+
   agentCards.register('dossier', dossier);
   agentCards.register('report', report);
   agentCards.register('agent_thread', thread);
   agentCards.register('team_package', teamPackage);
   agentCards.register('mandate', mandate);
+  agentCards.register('agent_reply', agentReply);
 })();

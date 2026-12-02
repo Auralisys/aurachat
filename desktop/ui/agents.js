@@ -1508,7 +1508,9 @@
     isAgentChat:conv => !!conv && (!!conv.agent_id || conv.type === 'training' || conv.type === 'team_management'),
     // Shared helpers for agent-cards.js.
     ui:{
-      h, ic, tx, count, call, errMsg, byId, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
+      h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
+      // `@` mentions (mentions.js): the roster the sidebar already shows, deleted agents excluded by agents_list.
+      list:() => S.agents.slice().sort(byPosition),
       activeConversationId:() => app()?.activeConversationId ?? null,
       projectName:id => app()?.data?.projects?.find(project => project.id === id)?.name || '',
     },
