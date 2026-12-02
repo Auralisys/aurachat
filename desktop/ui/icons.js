@@ -74,7 +74,8 @@ function grillIcon(name, className = 'gi') {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('focusable', 'false');
-  svg.setAttribute('class', className);
+  // «ui-icon» keeps the app-wide rule that every inline svg is a UI icon; «.grill-ui .gi» sets the prototype geometry.
+  svg.setAttribute('class', `ui-icon ${className}`);
   svg.innerHTML = GRILL_GLYPHS[name] || '';
   return svg;
 }

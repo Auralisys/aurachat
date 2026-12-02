@@ -101,7 +101,7 @@ const assert = require('node:assert/strict');
     assert.equal(await tasks.getAttribute('aria-expanded'), 'false', 'A finished topic starts closed');
     assert.equal(await tasks.locator('.s-ok').count(), 1);
     const rows = async () => dec.locator('.plan-branch__items:not([hidden]) .node.child').evaluateAll(nodes => nodes.map(node =>
-      [node.querySelector('.grow').textContent, node.querySelector('small')?.textContent || '', node.querySelector('.ring') ? 'ring' : node.querySelector('.gi').classList[1]]));
+      [node.querySelector('.grow').textContent, node.querySelector('small')?.textContent || '', node.querySelector('.ring') ? 'ring' : [...node.querySelector('.gi').classList].find(name => name.startsWith('s-'))]));
     assert.deepEqual(await rows(), [
       ['Avviso prima del blocco', 'al 90%', 's-ok'], ['Dove continuare', 'adesso', 'ring'],
       ['Aprire PR senza chiedere', 'giro 2', 's-open'], ['Chi le revisiona', 'dopo «Aprire PR senza chiedere»', 's-blocked'],
