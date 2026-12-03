@@ -46,6 +46,28 @@ void main() {
       expect(agentGradientRgb('nope')[1], 0x8B3FE0);
     });
 
+    testWidgets('an image URL covers the monogram, which stays as fallback', (
+      tester,
+    ) async {
+      expect(
+        AgentLook.of({'avatar_url': ' javascript:alert(1) '}).imageUrl,
+        isNull,
+      );
+      expect(AgentLook.of({'avatar_url': 'https://'}).imageUrl, isNull);
+      final look = AgentLook.of({
+        ...agents['lia']!,
+        'avatar_url': ' https://img.test/lia.png ',
+      });
+      expect(look.imageUrl, 'https://img.test/lia.png');
+      // Tests have no network: the image fails and the monogram remains.
+      await show(tester, AgentAvatar(look));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('LI'), findsOneWidget);
+      await show(tester, AgentAvatar(AgentLook.of(agents['lia'])));
+      expect(find.byType(Image), findsNothing);
+    });
+
     test('the notification icon is a round PNG with the monogram', () {
       final look = AgentLook.of(agents['lia']);
       final png = img.decodePng(agentAvatarPng(look, size: 64))!;

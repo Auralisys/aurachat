@@ -548,7 +548,8 @@ pub fn tool_defs() -> Vec<Value> {
             real state of the folder, pending request, attachments and sources, plus the dossier card to show the user.",
             json!({"session_id": {"type": "string"}}), &["session_id"]),
         tool("set_timer", "Schedule a reminder (pm_wait) or an automatic resume (pm_retry, in AuraChat or by preparing Claude Code) for a session. \
-            Without `at` the known reset time of the limit is used; fails with reset_unknown when nobody knows it.",
+            Without `at` the known reset time of the limit is used; fails with reset_unknown when nobody knows it. It fires once and does not wake \
+            you: to check again later or periodically for the user, use schedule_check.",
             json!({
                 "session_id": {"type": "string"},
                 "kind": {"type": "string", "enum": [WAIT, RETRY]},

@@ -131,6 +131,48 @@ fn chunks(history: &[Value], cut: &Cut, max: usize) -> Vec<String> {
 }
 
 impl Completion<'_> {
+    fn part_bytes(&self) -> usize {
+        let learned = context_limits().lock().unwrap().get(&format!("{}\n{}", self.url, self.model)).copied();
+        learned.map_or(CHUNK_BYTES, |limit| (context_budget(limit, 0) / 2).clamp(8_000, CHUNK_BYTES))
+    }
+
+    /// The provider history of a chat split into sessions (`super_agents::sessions`): the sessions before `start` as
+    /// one summary, then the current session. The summary is saved like a compaction from `start`, so later turns
+    /// reuse it. `None` keeps the saved history: it already begins in this session, or the summary failed.
+    pub(super) async fn session_history(&self, messages: &[ChatMessage], start: usize, usage: &mut Usage) -> Option<Vec<Value>> {
+        if start == 0 || start >= messages.len() || latest(messages).is_some_and(|found| found.from >= start) { return None; }
+        let old = saved_history(&messages[..start]);
+        let previous = old.iter().find(|message| is_summary(message)).map(summary_text);
+        let mut current = api_messages(&messages[start..]);
+        let parts = chunks(&old, &Cut { first: 0, block: old.len(), own_end: old.len(), tail: old.len() }, self.part_bytes());
+        if parts.is_empty() {
+            if let Some(previous) = previous { current.insert(0, summary_message(&previous)); }
+            return Some(current);
+        }
+        let at = crate::data::now_millis();
+        let mut event = json!({"kind": "tool", "id": format!("compact-{at}"), "action": ACTION, "reason": "session", "status": "running", "at": at});
+        (self.activity)("__activity", &event.to_string());
+        match self.digest(previous, &parts, usage).await {
+            Ok(summary) => {
+                event["status"] = "completed".into();
+                event["removed"] = old.iter().filter(|message| !is_summary(message)).count().into();
+                event["from"] = start.into();
+                // shortcut: 3.5 bytes per token, the starting estimate of `run`, before any request measured this chat.
+                event["tokens"] = ((history_bytes(&old).saturating_sub(summary.len()) as f64 / 3.5) as u64).into();
+                current.insert(0, summary_message(&summary));
+                event["summary"] = summary.into();
+                (self.activity)("__activity", &event.to_string());
+                Some(current)
+            }
+            Err(error) => {
+                event["status"] = "failed".into();
+                event["output"] = truncate(&error, 300).into();
+                (self.activity)("__activity", &event.to_string());
+                None
+            }
+        }
+    }
+
     /// One request without tools that folds `transcript` into the summary so far.
     async fn summarize(&self, previous: Option<&str>, transcript: &str, usage: &mut Usage) -> Result<String, String> {
         let mut request = json!({"model": self.model, "stream": false, "max_tokens": SUMMARY_TOKENS, "messages": [
@@ -167,9 +209,7 @@ impl Completion<'_> {
         let total = history_bytes(history);
         let removable: usize = cut.removed().map(|index| message_bytes(&history[index])).sum();
         if removable == 0 || (!force && removable * 3 < total) { return false; }
-        let learned = context_limits().lock().unwrap().get(&format!("{}\n{}", self.url, self.model)).copied();
-        let part_bytes = learned.map_or(CHUNK_BYTES, |limit| (context_budget(limit, 0) / 2).clamp(8_000, CHUNK_BYTES));
-        let parts = chunks(history, &cut, part_bytes);
+        let parts = chunks(history, &cut, self.part_bytes());
         if parts.is_empty() { return false; }
         let at = crate::data::now_millis();
         let mut event = json!({"kind": "tool", "id": format!("compact-{at}"), "action": ACTION, "status": "running", "at": at});

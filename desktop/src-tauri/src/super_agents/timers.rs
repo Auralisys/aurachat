@@ -1,7 +1,9 @@
-//! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, plus the PM's
-//! `pm_retry` / `pm_wait` timers (fired by `pm::fire_timer`). One tick every 30 s for the signed-in account.
+//! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, the checks the
+//! user asked an agent for (`checks`), plus the PM's `pm_retry` / `pm_wait` timers (fired by
+//! `pm::fire_timer`). One tick every 30 s for the signed-in account.
 use super::org::Org;
 use super::{messages, now, parse_json, runtime, validate, Ctx};
+use crate::llm::{ChatMessage, MessageAuthor};
 use crate::localdb::{sql, LocalDb};
 use chrono::{Local, TimeZone};
 use rusqlite::{Connection, OptionalExtension};
@@ -125,6 +127,23 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
             // `fire_timer` waits on the history lock: it must not run on the async scheduler.
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(error) = crate::pm::fire_timer(&app, &owner, &pm) { eprintln!("PM timer {}: {error}", pm.id); }
+            });
+            Ok(())
+        }
+        super::checks::KIND => {
+            let state = app.state::<crate::AppState>();
+            let chat = timer.payload["conversation_id"].as_str().unwrap_or_default();
+            let busy = state.running_chats.lock().unwrap().contains(chat) || state.spawned_chats.lock().unwrap().contains_key(chat);
+            let Some((chat, text)) = super::checks::take(db, timer, busy)? else { return Ok(()) };
+            // Written as the agent, so the turn it starts cannot follow chats or schedule more checks.
+            let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: timer.agent_id.clone(), via: vec![], on_behalf_of_user: false }),
+                profile_version: None, role: "user".into(), content: text, attachments: vec![], feedback: None, activity: vec![],
+                created_at: Some(crate::data::now_millis()), pastes: vec![] };
+            let (app, owner, agent) = (app.clone(), owner.to_string(), timer.agent_id.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = messages::hand_to_chat(&app, &owner, &agent, &chat, message, messages::Provenance::default()).await {
+                    eprintln!("Super agent check in {chat}: {error}");
+                }
             });
             Ok(())
         }

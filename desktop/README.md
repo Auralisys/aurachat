@@ -2038,6 +2038,12 @@ resta quello all'avvio del turno, anche se nel frattempo arrivano metadati aggio
 A fine turno il parziale lascia il posto all'utilizzo salvato, senza contarlo due volte; se il
 turno fallisce o viene fermato, il parziale resta come ultima risposta.
 
+**Chat diretta di un Super agent.** La chat è divisa in sessioni (una per giorno
+o fino a «Chiudi sessione»). Il pulsante mostra la sessione visibile: la corrente,
+o quella aperta da una card. Il popover ha prima «Questa sessione · titolo»
+(somma degli eventi `usage` salvati sui messaggi della sessione), poi «Questa
+chat». Verifica: `desktop/tests/agents-sessions.cjs`.
+
 **Conteggio.** `llm.rs` registra l'oggetto `usage` di ogni richiesta al provider
 in `Usage` (righe `models` per modello e fascia `off_peak`): token in ingresso
 e uscita, cache (`prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` di

@@ -2,7 +2,7 @@
 // (`ctx:<id>`) and «Decisioni di X» (`dec:<id>`). Agent tabs belong to the agent, not to the chat, so they stay
 // open when the chat changes. Every value comes from the backend (contracts §4.2); this file reads and draws.
 const GRILL_PANEL_CLOSED_MAX = 10;
-const grillPanel = {cache:new Map(), team:{filter:'all', view:'list', settings:null}, closed:[], visited:new Set(), open:new Map(), lastCtx:null, busy:new Set(), notice:null};
+const grillPanel = {cache:new Map(), team:{filter:'all', view:'list', settings:null}, closed:[], visited:new Set(), chat:null, dismissed:new Set(), restore:null, open:new Map(), lastCtx:null, busy:new Set(), notice:null};
 
 function isGrillPanelSection(section) { return section === 'team' || /^(ctx|dec):./.test(section || ''); }
 
@@ -80,41 +80,85 @@ function grillPanelLabel(tab) {
 
 function grillPanelTabGlyph(glyph, tab) {
   const agent = grillPanelAgent(grillPanelAgentId(tab.section));
-  const key = tab.section === 'team' ? 'grill:team' : `grill:${agent ? [agent.id, agent.avatar_color, agent.avatar_text, agent.name, agent.state].join('|') : 'none'}`;
+  const key = tab.section === 'team' ? 'grill:team' : `grill:${agent ? [agent.id, agent.avatar_color, agent.avatar_url, agent.avatar_text, agent.name, agent.state].join('|') : 'none'}`;
   if (glyph.dataset.icon === key) return;
   glyph.dataset.icon = key;
   glyph.replaceChildren(agent ? agentAvatar(agent, {size:'xs', presence:false}) : grillIcon(tab.section === 'team' ? 'users' : 'user', 'ui-icon'));
 }
 
-function grillPanelEnsureTab(section) {
+// `auto` is the chat a tab was opened for on the user's behalf; it stays set until the user uses the tab.
+// Called without it (the user opened the tab), an automatic tab becomes the user's.
+function grillPanelEnsureTab(section, auto = null) {
   let tab = browserPage.tabs.find(tab => tab.section === section);
   if (!tab) {
-    tab = {id:crypto.randomUUID(), oauth:false, section, page:false, capture:false, url:'', address:'', title:'', loading:false, busy:false, opening:false, closing:false, stateVersion:0, shown:null, selected:null, filter:'all', scroll:0};
+    tab = {id:crypto.randomUUID(), oauth:false, section, page:false, capture:false, url:'', address:'', title:'', loading:false, busy:false, opening:false, closing:false, stateVersion:0, shown:null, selected:null, filter:'all', scroll:0, auto};
     browserPage.tabs.push(tab);
-  }
+  } else if (tab.auto) tab.auto = auto;
   return tab;
 }
 
-// First visit to a Super agent chat opens its tabs (piano §11); normal chats keep the panel as the user left it.
-function grillPanelChatChanged() {
-  const id = state.activeConversationId;
-  if (!id || grillPanel.visited.has(id) || $('#view-chat').hidden) return;
-  const conversation = findConversation(id)?.conversation;
-  if (!conversation) return;
-  grillPanel.visited.add(id);
+// The tabs a Super agent chat opens (piano §11): its context, the decisions first in training, «Super agents» for the team chat.
+function grillPanelSections(conversation) {
   const agentId = typeof conversation.agent_id === 'string' && conversation.agent_id ? conversation.agent_id : null;
   const type = conversation.type || 'chat';
-  let sections = [];
-  if (type === 'team_management') {sections = ['team'];grillPanel.team.view = 'org';grillPanel.team.settings = null;}
-  else if (agentId && type === 'training') sections = [`dec:${agentId}`, `ctx:${agentId}`];
-  else if (agentId) sections = [`ctx:${agentId}`, 'team'];
+  if (type === 'team_management') return ['team'];
+  if (agentId && type === 'training') return [`dec:${agentId}`, `ctx:${agentId}`];
+  return agentId ? [`ctx:${agentId}`] : [];
+}
+
+// Tabs opened for a chat follow it: left untouched, they close when you move to another chat; a tab you open or use stays.
+// Closing one (or the panel) in a chat stops it from reopening there.
+function grillPanelChatChanged() {
+  const id = state.activeConversationId || null;
+  if (id === grillPanel.chat || $('#view-chat').hidden) return;
+  const conversation = id ? findConversation(id)?.conversation : null;
+  if (id && !conversation) return;
+  grillPanel.chat = id;
+  const first = !!id && !grillPanel.visited.has(id);
+  if (id) grillPanel.visited.add(id);
+  const sections = conversation && !grillPanel.dismissed.has(`${id} *`)
+    ? grillPanelSections(conversation).filter(section => !grillPanel.dismissed.has(`${id} ${section}`)) : [];
+  grillPanelDropAuto(sections);
   if (!sections.length) return;
-  const tabs = sections.map(grillPanelEnsureTab);
-  selectPanelTab(tabs[0]);
+  if (first && sections[0] === 'team') {grillPanel.team.view = 'org';grillPanel.team.settings = null;}
+  if (!browserPage.tabs.some(tab => tab.auto)) grillPanel.restore = {open:browserPage.open, active:browserPage.active};
+  selectPanelTab(sections.map(section => grillPanelEnsureTab(section, id))[0]);
+}
+
+function grillPanelDropAuto(keep) {
+  const drop = browserPage.tabs.filter(tab => tab.auto && !keep.includes(tab.section));
+  if (!drop.length) return;
+  const wasActive = drop.includes(activePanelTab()), back = grillPanel.restore;
+  browserPage.tabs = browserPage.tabs.filter(tab => !drop.includes(tab));
+  if (!browserPage.tabs.some(tab => tab.auto)) grillPanel.restore = null;
+  if (wasActive) {
+    // Untouched, the panel goes back to the tab and the open state the user left it in.
+    const next = browserPage.tabs.find(tab => tab.id === back?.active) || browserPage.tabs.at(-1);
+    browserPage.active = null;
+    if (next && browserPage.open && back?.open !== false) selectPanelTab(next);
+    else {browserPage.active = next?.id ?? null;browserPage.open = false;browserPage.expanded = false;}
+  }
+  renderActivity();
+}
+
+// Clicking, typing or scrolling in an automatic tab, or picking it in the tab bar, makes it the user's.
+function grillPanelKeep(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const node = event.type === 'pointerdown' && event.button === 0 && !target.closest('.panel-tab__close') ? target.closest('#panel-tabs .panel-tab') : null;
+  const tab = node ? browserPage.tabs.find(tab => tab.id === node.dataset.tabId) : target.closest('#activity-panel') ? activePanelTab() : null;
+  if (tab?.auto) tab.auto = null;
+}
+for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, grillPanelKeep, {capture:true, passive:true});
+
+// The user closed the panel: this chat stops opening its tabs.
+function grillPanelDeclined() {
+  if (state.activeConversationId) grillPanel.dismissed.add(`${state.activeConversationId} *`);
 }
 
 function grillPanelRecordClosed(tab) {
   if (!tab?.section) return;
+  if (tab.auto) grillPanel.dismissed.add(`${tab.auto} ${tab.section}`);
   grillPanel.closed = grillPanel.closed.filter(section => section !== tab.section);
   grillPanel.closed.push(tab.section);
   if (grillPanel.closed.length > GRILL_PANEL_CLOSED_MAX) grillPanel.closed.shift();
@@ -135,7 +179,6 @@ async function grillPanelOpenChat(id, kind = 'direct') {
   try {conversationId = await invoke('agent_open_chat', {id, kind});}
   catch (error) {grillPanelFail(error);return;}
   if (!conversationId) return;
-  grillPanel.visited.add(conversationId);
   const known = !!findConversation(conversationId), load = window.saAgents?.ui?.openConversationById;
   if (!known && !load) {
     window.dispatchEvent(new CustomEvent('aurachat:agent-chat', {detail:{id, kind, conversation_id:conversationId}}));
@@ -144,9 +187,9 @@ async function grillPanelOpenChat(id, kind = 'direct') {
   // A chat created just now is not in the sidebar data yet: agents.js reloads it before opening.
   try {await (known ? openConversation(conversationId) : load(conversationId));}
   catch (error) {grillPanelFail(error);return;}
-  const tab = grillPanelEnsureTab(`ctx:${id}`);
-  if (kind === 'training') grillPanelEnsureTab(`dec:${id}`);
-  selectPanelTab(kind === 'training' ? grillPanelEnsureTab(`dec:${id}`) : tab);
+  grillPanel.chat = conversationId;
+  const tab = grillPanelEnsureTab(`ctx:${id}`, conversationId);
+  selectPanelTab(kind === 'training' ? grillPanelEnsureTab(`dec:${id}`, conversationId) : tab);
 }
 
 function grillPanelAgentsPage(view, id = null) {
@@ -505,8 +548,9 @@ function grillPhoneExpiry(id, until) {
 }
 
 function grillCtxPane(pane, agent, inputs) {
-  const conversation = findConversation(state.activeConversationId)?.conversation;
-  const own = conversation?.agent_id === agent.id && (conversation.type || 'chat') === 'chat';
+  const found = findConversation(state.activeConversationId), conversation = found?.conversation;
+  // Its direct chat; a project chat it follows still offers «Apri chat».
+  const own = conversation?.agent_id === agent.id && (conversation.type || 'chat') === 'chat' && !found.project;
   pane.append(grillWhoCard(agent));
   if (!own) {
     const actions = grillPanelEl('div', 'actions');
@@ -698,7 +742,7 @@ function renderGrillNewTab() {
   let button = document.getElementById('panel-open-team'), section = document.getElementById('panel-team-section');
   if (!tools || !agents.length) {button?.remove();section?.remove();return;}
   const waiting = agents.filter(GRILL_TEAM_FILTERS.wait).length;
-  const signature = JSON.stringify([document.documentElement.lang, waiting, agents.map(agent => [agent.id, agent.name, agent.avatar_color, agent.avatar_text, agent.state, agent.activity?.kind])]);
+  const signature = JSON.stringify([document.documentElement.lang, waiting, agents.map(agent => [agent.id, agent.name, agent.avatar_color, agent.avatar_url, agent.avatar_text, agent.state, agent.activity?.kind])]);
   if (button && section && button._grill === signature) return;
   if (!button) {
     button = grillPanelEl('button', 'is-new');button.type = 'button';button.id = 'panel-open-team';

@@ -1,5 +1,7 @@
 //! Model tools of Super agents (contracts §4.3): `manage_agents`, `train_agent`, `message_agent`,
-//! `ask_agent`, `delegate` and `follow_chat`, plus the PM tools of `pm` for the agents that follow the
+//! `ask_agent`, `delegate`, `follow_chat`, `request_review` (in a project chat the agent follows) and
+//! `open_project_chat` (in its direct chat), `schedule_check` / `cancel_check` (see `checks`), plus the
+//! PM tools of `pm` for the agents that follow the
 //! external sessions registry. They call the same services as the UI commands. A model never decides
 //! by itself: without a covering mandate its writes become proposals (cards) the user applies.
 //! Not to be confused with subagents (`create_subagent`, `agent-activity`), which live in `llm.rs`.
@@ -10,15 +12,17 @@ use super::org::Org;
 use super::runtime::{self, Seat};
 use super::{now, packages, profile, running_state, Actor, Ctx, Grant};
 use crate::agent_runs::Runtime;
-use crate::llm::ChatMessage;
+use crate::data::{ChatData, Conversation};
+use crate::llm::{ChatMessage, MessageAuthor};
 use crate::localdb::{sql, LocalDb};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-pub const NAMES: [&str; 6] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate", "follow_chat"];
+pub const NAMES: [&str; 10] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
+    "schedule_check", "cancel_check"];
 
 pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
 
@@ -56,7 +60,7 @@ fn manage_definition(can_apply: bool) -> Value {
             "op": {"type": "string", "enum": packages::OPS},
             "agent_id": {"type": "string", "description": "Agent to change (update, move, pause, resume)."},
             "ref": {"type": "string", "description": "Name for an agent created here; later changes use \"ref:<name>\" as reports_to."},
-            "draft": {"type": "object", "description": "create: name (required), role, intro, avatar_text, avatar_color (#RRGGBB), reports_to (agent id, \"ref:<name>\" or null = the user), report_cadence (on_task | on_decision | daily@HH:MM), budget {daily_tokens, monthly_cost}."},
+            "draft": {"type": "object", "description": "create: name (required), role, intro, avatar_text, avatar_color (#RRGGBB), avatar_url (https image URL shown instead of the monogram; \"\" clears it), reports_to (agent id, \"ref:<name>\" or null = the user), report_cadence (on_task | on_decision | daily@HH:MM), budget {daily_tokens, monthly_cost}."},
             "patch": {"type": "object", "description": "update: the fields to change, same names as draft."},
             "reports_to": {"type": ["string", "null"], "description": "move: the new boss (null = the user)."}
         }, "required": ["op"]}},
@@ -99,7 +103,26 @@ fn agent_definitions() -> Vec<Value> {
             Claude Code and Copilot CLI on this computer (read-only): you are told when one stops on a usage limit and get tools to search them and resume them.",
             json!({"type": "object", "properties": {"conversation_id": {"type": "string", "description": "AuraChat chat id, or \"ext:registry\"."},
                 "follow": {"type": "boolean", "default": true, "description": "false stops following."}}, "required": ["conversation_id"], "additionalProperties": false})),
+        function("request_review", "When your work in this chat is done and checked, ask your bosses to review it here, nearest first, before the user checks it. \
+            The review starts when your reply ends: finish your reply right after calling it.",
+            json!({"type": "object", "properties": {"summary": {"type": "string", "description": "What you did and how you checked it, briefly."}},
+                "required": ["summary"], "additionalProperties": false})),
+        function("open_project_chat", "Open a chat in one of the user's projects and work there on a task: you follow that chat, your running tasks move \
+            with you and the work starts at once in a new turn. Use it when a task needs real work inside a project (its files, code, a fix).",
+            json!({"type": "object", "properties": {"project": {"type": "string", "description": "Project id or name."},
+                "title": {"type": "string", "description": "Short title of the chat."},
+                "task": {"type": "string", "description": "The task, self-contained: the chat does not see this conversation."}},
+                "required": ["project", "title", "task"], "additionalProperties": false})),
     ]
+}
+
+/// `request_review` belongs to a project chat the agent follows, `open_project_chat` to its direct chat.
+fn fits(runtime: &Runtime, agent: &str, name: &str) -> bool {
+    match name {
+        "open_project_chat" => runtime.conversation == direct_id(agent),
+        "request_review" => super::assign::followed(&runtime.app.state::<crate::AppState>().data.lock().unwrap(), &runtime.conversation).as_deref() == Some(agent),
+        _ => true,
+    }
 }
 
 /// An agent gets the PM tools while it follows the external sessions registry.
@@ -117,7 +140,12 @@ pub(crate) fn tools_for(seat: Option<&Seat>) -> Vec<Value> {
         None => vec![],
         Some(Seat::Team) => vec![manage_definition(false), train_definition(false, false)],
         Some(Seat::Training(_)) => vec![train_definition(true, false)],
-        Some(Seat::Agent(_)) => { let mut tools = vec![manage_definition(true), train_definition(true, true)]; tools.extend(agent_definitions()); tools }
+        Some(Seat::Agent(_)) => {
+            let mut tools = vec![manage_definition(true), train_definition(true, true)];
+            tools.extend(agent_definitions());
+            tools.extend(super::checks::definitions());
+            tools
+        }
     }
 }
 
@@ -129,7 +157,12 @@ fn seat_of(runtime: &Runtime) -> Result<(Arc<LocalDb>, Option<Seat>), String> {
 
 pub fn definitions(runtime: &Runtime) -> Vec<Value> {
     match seat_of(runtime) {
-        Ok((db, seat)) => { let mut tools = tools_for(seat.as_ref()); tools.extend(pm_tools(&db, seat.as_ref())); tools }
+        Ok((db, seat)) => {
+            let mut tools = tools_for(seat.as_ref());
+            if let Some(Seat::Agent(agent)) = &seat { tools.retain(|tool| fits(runtime, agent, tool["function"]["name"].as_str().unwrap_or_default())); }
+            tools.extend(pm_tools(&db, seat.as_ref()));
+            tools
+        }
         Err(_) => vec![],
     }
 }
@@ -157,6 +190,7 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
         return Ok((serde_json::from_str(&text).unwrap_or(Value::String(text)), vec![]));
     }
     if !tools_for(Some(&seat)).iter().any(|tool| tool["function"]["name"] == name) { return Err("tool_unavailable".into()); }
+    if let Seat::Agent(agent) = &seat { if !fits(runtime, agent, name) { return Err("tool_unavailable".into()); } }
     let state = runtime.app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, &runtime.owner).with_models(state.user.lock().unwrap().as_ref().map(|u| u.models.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
     let me = match &seat { Seat::Agent(a) => Some(a.clone()), _ => None };
@@ -202,8 +236,75 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
             touched(&[me.as_str()]);
             Ok((result, vec![]))
         }
+        "request_review" => {
+            let me = me.ok_or("tool_unavailable")?;
+            let summary = args["summary"].as_str().unwrap_or_default().trim();
+            if summary.is_empty() { return Err("summary_required".into()); }
+            super::review::request(&runtime.owner, &runtime.conversation, &me, summary);
+            Ok((json!({"status": "review_requested", "note": "Your bosses review this chat when your reply ends: finish it now, briefly."}), vec![]))
+        }
+        "open_project_chat" => {
+            let me = me.ok_or("tool_unavailable")?;
+            messages::check_links(links)?;
+            Ok((open_project_chat(runtime, &cx, &me, args).await?, vec![]))
+        }
+        "schedule_check" => Ok((super::checks::schedule(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args, request)?, vec![])),
+        "cancel_check" => Ok((super::checks::cancel(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args)?, vec![])),
         _ => Err("tool_unavailable".into()),
     }
+}
+
+/// Project id from an id or an exact (case-insensitive) name.
+pub(crate) fn find_project(tree: &ChatData, value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if let Some(project) = tree.projects.iter().find(|p| p.id == value) { return Ok(project.id.clone()); }
+    let mut named = tree.projects.iter().filter(|p| p.name.trim().eq_ignore_ascii_case(value));
+    match (named.next(), named.next()) {
+        (Some(p), None) => Ok(p.id.clone()),
+        (Some(_), Some(_)) => Err("project_ambiguous".into()),
+        _ => Err("project_not_found".into()),
+    }
+}
+
+/// `open_project_chat`: a new project chat the agent follows, started with the task as a message of
+/// the agent; its running tasks of the direct chat move there, so they close (and report) there.
+async fn open_project_chat(runtime: &Runtime, cx: &Ctx<'_>, me: &str, args: &Value) -> Result<Value, String> {
+    let request = crate::chat_links::parse(&json!({"title": args["title"], "message": args["task"]}))?;
+    let state = runtime.app.state::<crate::AppState>();
+    let db = cx.db()?;
+    let (name, model): (String, Option<String>) = db.read(|c| c.query_row("SELECT name, model FROM agents WHERE id=?1", [me], |r| Ok((r.get(0)?, r.get(1)?))).optional())?
+        .ok_or("agent_not_found")?;
+    let model = model.filter(|m| cx.models.as_ref().is_some_and(|models| models.contains(m)));
+    let id = crate::chat_links::new_id();
+    let project = {
+        let _save = state.history_save_lock.lock().await;
+        if state.firestore.uid().as_deref() != Some(runtime.owner.as_str()) { return Err("login_required".into()); }
+        let local = state.data.lock().unwrap().clone();
+        let project = find_project(&local, args["project"].as_str().unwrap_or_default())?;
+        let mut chat = Conversation::new(&id, &request.title);
+        chat.title_state = Some("manual".into());
+        chat.agent_id = Some(me.into());
+        chat.model = model.or_else(|| local.find_conversation(&runtime.conversation).and_then(|c| c.model.clone()));
+        state.store.edit_tree(&runtime.owner, |tree| {
+            tree.projects.iter_mut().find(|p| p.id == project).ok_or("project_not_found")?.conversations.push(chat);
+            Ok(())
+        })?;
+        *state.data.lock().unwrap() = state.store.refreshed(&runtime.owner, &local)?;
+        project
+    };
+    db.write(|tx| sql(tx.execute("UPDATE agent_tasks SET conversation_id=?3, project_id=?4 WHERE agent_id=?1 AND state='running' AND coalesce(conversation_id, ?2)=?2",
+        rusqlite::params![me, runtime.conversation, id, project])).map(|_| ()))?;
+    let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: me.into(), via: vec![], on_behalf_of_user: false }), profile_version: None,
+        role: "user".into(), content: format!("[Compito aperto da {name} dalla sua chat diretta, non scritto dall'utente]\n\n{}", request.message),
+        attachments: vec![], feedback: None, activity: vec![], created_at: Some(crate::data::now_millis()), pastes: vec![] };
+    let provenance = messages::provenance(&runtime.owner, &runtime.conversation);
+    let (app, owner, agent, chat) = (runtime.app.clone(), runtime.owner.clone(), me.to_string(), id.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = messages::hand_to_chat(&app, &owner, &agent, &chat, message, provenance).await { eprintln!("Super agent project chat {chat}: {error}"); }
+    });
+    runtime::emit_agents(&runtime.app, &[me]);
+    Ok(json!({"chat_id": id, "project_id": project, "title": request.title, "status": "started",
+        "note": "You follow that chat now and the work starts there in a new turn; your running tasks moved with it. Tell the user briefly."}))
 }
 
 /// `follow_chat`: only for a turn that answers the user, never a message from another agent, so an

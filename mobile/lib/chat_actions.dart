@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'agent_sessions.dart' show englishSessions;
 import 'prompt_edit.dart';
 import 'ui.dart';
 
@@ -65,7 +66,7 @@ class _EditPromptDialogState extends State<EditPromptDialog> {
   }
 }
 
-enum ChatAction { recap, rename, copy, delete }
+enum ChatAction { recap, closeSession, rename, copy, delete }
 
 class ChatActionsMenu extends StatelessWidget {
   const ChatActionsMenu({
@@ -74,11 +75,15 @@ class ChatActionsMenu extends StatelessWidget {
     this.onNew,
     this.canModify = true,
     this.canCopy = true,
+    this.canCloseSession = false,
   });
 
   final ValueChanged<ChatAction> onSelected;
   final VoidCallback? onNew;
   final bool canModify, canCopy;
+
+  /// Only an idle direct chat with an open current session exposes this action.
+  final bool canCloseSession;
 
   @override
   Widget build(BuildContext context) => GlassSurface(
@@ -112,6 +117,24 @@ class ChatActionsMenu extends StatelessWidget {
                 subtitle: Text('Git, output, fonti e agenti'),
               ),
             ),
+            if (canCloseSession)
+              PopupMenuItem(
+                value: ChatAction.closeSession,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.check_circle_outline_rounded),
+                  title: Text(
+                    englishSessions(context)
+                        ? 'Close session'
+                        : 'Chiudi sessione',
+                  ),
+                  subtitle: Text(
+                    englishSessions(context)
+                        ? 'Your next message starts a new session'
+                        : 'Il prossimo messaggio inizia una nuova sessione',
+                  ),
+                ),
+              ),
             const PopupMenuDivider(),
             PopupMenuItem(
               value: ChatAction.rename,

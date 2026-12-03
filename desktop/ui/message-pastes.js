@@ -1,34 +1,44 @@
-// Agents mentioned with `@` (contracts §12) are not ranges: the text keeps «@Name» and `mentions` names them.
-const MAX_AGENT_MENTIONS = 6;
+// Agents mentioned with `@` (contracts §12) and projects tagged with `#` in a Super agent chat are not ranges:
+// the text keeps «@Name» or «#Name» and `mentions` names them.
+const MAX_AGENT_MENTIONS = 6, MAX_PROJECT_MENTIONS = 3;
 
 function messageMentions(message) {
   const seen = new Set();
-  return (Array.isArray(message?.mentions) ? message.mentions : []).filter(mention => mention?.kind === 'agent' &&
-    typeof mention.agent_id === 'string' && mention.agent_id && !seen.has(mention.agent_id) && seen.add(mention.agent_id))
-    .map(({agent_id}) => ({kind:'agent', agent_id}));
+  return (Array.isArray(message?.mentions) ? message.mentions : []).flatMap(mention => {
+    const kind = mention?.kind, id = kind === 'agent' ? mention.agent_id : kind === 'project' ? mention.project_id : null;
+    if (typeof id !== 'string' || !id || seen.has(`${kind}:${id}`)) return [];
+    seen.add(`${kind}:${id}`);
+    return [kind === 'agent' ? {kind, agent_id:id} : {kind, project_id:id}];
+  });
 }
 
 function mentionedAgent(id) {
   return window.saAgents?.ui?.byId(id) || null;
 }
 
-// «@Name» of each mentioned agent still in the roster becomes its own part; the longest name wins.
+function mentionedProject(id) {
+  return (state.data?.projects || []).find(project => project.id === id) || null;
+}
+
+// «@Name» of each mentioned agent still in the roster, and «#Name» of each tagged project that still exists,
+// becomes its own part; the longest name wins.
 function splitAgentMentions(parts, message) {
-  const agents = messageMentions(message).map(({agent_id}) => mentionedAgent(agent_id)).filter(agent => agent?.name)
-    .sort((a, b) => b.name.length - a.name.length);
-  if (!agents.length) return parts;
+  const named = messageMentions(message).map(mention => mention.kind === 'agent'
+    ? {sigil:'@', kind:'agent', item:mentionedAgent(mention.agent_id)} : {sigil:'#', kind:'project', item:mentionedProject(mention.project_id)})
+    .filter(entry => entry.item?.name).sort((a, b) => b.item.name.length - a.item.name.length);
+  if (!named.length) return parts;
   return parts.flatMap(part => {
     if (part.pasted) return [part];
     const text = part.text, out = [];
     let last = 0;
-    for (let index = text.indexOf('@'); index >= 0; index = text.indexOf('@', index + 1)) {
-      if (index > 0 && !/\s/.test(text[index - 1])) continue;
-      const agent = agents.find(item => text.startsWith(item.name, index + 1) && !/[\p{L}\p{N}_]/u.test(text[index + 1 + item.name.length] || ''));
-      if (!agent) continue;
+    for (const {index} of text.matchAll(/[@#]/g)) {
+      if (index < last || (index > 0 && !/\s/.test(text[index - 1]))) continue;
+      const found = named.find(({sigil, item}) => text[index] === sigil && text.startsWith(item.name, index + 1) &&
+        !/[\p{L}\p{N}_]/u.test(text[index + 1 + item.name.length] || ''));
+      if (!found) continue;
       if (index > last) out.push({text:text.slice(last, index)});
-      last = index + 1 + agent.name.length;
-      out.push({text:text.slice(index, last), pasted:true, kind:'agent', agent_id:agent.id});
-      index = last - 1;
+      last = index + 1 + found.item.name.length;
+      out.push({text:text.slice(index, last), pasted:true, kind:found.kind, ...(found.kind === 'agent' ? {agent_id:found.item.id} : {project_id:found.item.id})});
     }
     if (!out.length) return [part];
     if (last < text.length) out.push({text:text.slice(last)});
@@ -67,19 +77,22 @@ function composerMessage(parts = composerParts()) {
   const raw = parts.map(part => part.text).join('');
   const content = raw.trim(), left = raw.length - raw.trimStart().length, right = left + content.length;
   let offset = 0;
-  const pastes = [], agents = [];
+  const pastes = [], agents = [], projects = [];
   for (const part of parts) {
     const start = Math.max(offset, left), end = Math.min(offset + part.text.length, right);
-    if (part.pasted && part.kind === 'agent') {
-      // The chip's «@Name» stays plain text; only a whole chip names the agent.
-      if (part.agent_id && end - start === part.text.length) agents.push({kind:'agent', agent_id:part.agent_id});
+    if (part.pasted && (part.kind === 'agent' || part.kind === 'project')) {
+      // The chip's «@Name» or «#Name» stays plain text; only a whole chip names the agent or the project.
+      if (end - start === part.text.length) {
+        if (part.kind === 'agent' && part.agent_id) agents.push({kind:'agent', agent_id:part.agent_id});
+        if (part.kind === 'project' && part.project_id) projects.push({kind:'project', project_id:part.project_id});
+      }
     } else if (part.pasted && end > start) {
       // A mention cut by trimming is no longer a whole path: it stays an ordinary block.
       pastes.push({start:start - left, end:end - left, ...(part.kind === 'file' && end - start === part.text.length ? {kind:'file'} : {})});
     }
     offset += part.text.length;
   }
-  const mentions = messageMentions({mentions:agents}).slice(0, MAX_AGENT_MENTIONS);
+  const mentions = [...messageMentions({mentions:agents}).slice(0, MAX_AGENT_MENTIONS), ...messageMentions({mentions:projects}).slice(0, MAX_PROJECT_MENTIONS)];
   if (pastes.length > 100) {
     console.warn('Too many pasted-text blocks; displaying the complete message');
     return {content, ...pasteMetadata({mentions})};
@@ -98,7 +111,7 @@ function restoreMessageDraft(message, append = false) {
 }
 
 function messagePreview(message) {
-  return messageParts(message).map(part => part.kind === 'file' ? pathName(part.text) : part.pasted && part.kind !== 'agent' ? pastedLabel(part.text) : part.text).join(' ');
+  return messageParts(message).map(part => part.kind === 'file' ? pathName(part.text) : part.pasted && part.kind !== 'agent' && part.kind !== 'project' ? pastedLabel(part.text) : part.text).join(' ');
 }
 
 function pastedLabel(text) {
@@ -114,9 +127,9 @@ function agentMentionNote(agent) {
 function renderMessagePastes(target, message) {
   for (const part of messageParts(message)) {
     if (!part.pasted) {target.append(document.createTextNode(part.text));continue;}
-    if (part.kind === 'agent') {
-      const name = document.createElement('span');name.className = 'mnp';name.textContent = part.text;
-      const note = agentMentionNote(mentionedAgent(part.agent_id));
+    if (part.kind === 'agent' || part.kind === 'project') {
+      const name = document.createElement('span');name.className = part.kind === 'project' ? 'mnp mnp--project' : 'mnp';name.textContent = part.text;
+      const note = part.kind === 'agent' ? agentMentionNote(mentionedAgent(part.agent_id)) : t('mentions.project');
       if (note) name.title = note;
       target.append(name);continue;
     }

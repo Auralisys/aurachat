@@ -2,8 +2,11 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:aurachat_mobile/attachment_views.dart';
-import 'package:aurachat_mobile/aura_icons.dart';
+import 'package:aurachat_mobile/history_v3.dart';
+import 'package:aurachat_mobile/library_drawer.dart';
 import 'package:aurachat_mobile/chat_actions.dart';
+import 'package:aurachat_mobile/chat_scroll.dart';
+import 'package:aurachat_mobile/app.dart' show MessageView;
 import 'package:aurachat_mobile/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -36,9 +39,9 @@ void main() {
   testWidgets('native mobile controls keep their actions without a gateway', (
     tester,
   ) async {
-    final controller = TextEditingController(
-      text: 'Prepara un riepilogo delle modifiche.',
-    );
+    final controller = TextEditingController();
+    final compact = ValueNotifier(true);
+    addTearDown(compact.dispose);
     final focus = FocusNode();
     final accessible = ValueNotifier(false);
     final dictating = ValueNotifier(false);
@@ -47,6 +50,9 @@ void main() {
     addTearDown(accessible.dispose);
     addTearDown(dictating.dispose);
     final scaffold = GlobalKey<ScaffoldState>();
+    final scroll = ChatScrollController();
+    addTearDown(scroll.dispose);
+    final drawerFolds = LibraryFolds(recentsOpen: false);
     var sent = 0, cancelled = 0;
     String? selectedModel, selectedPermission;
     AttachmentPick? attachment;
@@ -71,7 +77,13 @@ void main() {
           home: Builder(
             builder: (context) => Scaffold(
               key: scaffold,
+              extendBody: !MediaQuery.highContrastOf(context),
+              extendBodyBehindAppBar: !MediaQuery.highContrastOf(context),
               appBar: AppBar(
+                backgroundColor: MediaQuery.highContrastOf(context)
+                    ? null
+                    : Colors.transparent,
+                centerTitle: false,
                 toolbarHeight: 64,
                 leadingWidth: 72,
                 leading: Padding(
@@ -86,8 +98,19 @@ void main() {
                   maxScaleFactor: 1.4,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('AuraChat'),
+                      // Same title style as Workspace's chat header.
+                      const Text(
+                        'Interfaccia mobile',
+                        style: TextStyle(
+                          fontSize: 17,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
                       ChatContextLabel(
                         project: 'AuraChat',
                         pc: 'PC di prova',
@@ -100,148 +123,111 @@ void main() {
                 actions: [
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
-                    child: ChatActionsMenu(onSelected: (_) {}),
+                    child: ChatActionsMenu(onSelected: (_) {}, onNew: () {}),
                   ),
                 ],
               ),
-              drawer: Drawer(
-                backgroundColor: sidebar,
-                child: SafeArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text('AuraChat', style: TextStyle(fontSize: 22)),
-                      ),
-                      Expanded(
-                        child: ChatLibrary(
-                          projects: const {
-                            'aura': {'name': 'AuraChat'},
-                          },
-                          chats: const [
-                            {'id': 'one', 'title': 'Interfaccia mobile'},
-                          ],
-                          onSelect: (_) {},
-                          onNew: (_) {},
-                        ),
-                      ),
-                      ListTile(
-                        leading: const SizedBox.square(
-                          dimension: 40,
-                          child: GlassSurface(
-                            child: Icon(
-                              Icons.description_outlined,
-                              color: textColor,
-                            ),
-                          ),
-                        ),
-                        title: const Text('Skill'),
-                        subtitle: const Text('Globali e di progetto sul PC'),
-                        onTap: () => scaffold.currentState!.closeDrawer(),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                heightFactor: 1,
-                                child: GlassSurface(
-                                  emphasized: true,
-                                  child: TextButton.icon(
-                                    style: glassButtonStyle(),
-                                    onPressed: () =>
-                                        scaffold.currentState!.closeDrawer(),
-                                    icon: const AuraGlyph('new_chat', size: 20),
-                                    label: const Text('Nuova chat'),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            RoundButton(
-                              icon: Icons.logout_rounded,
-                              label: 'Esci dall’account',
-                              onPressed: () {},
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+              drawer: LibraryDrawer(
+                folds: drawerFolds,
+                email: 'demo@example.invalid',
+                selectedId: 'one',
+                libraryVisible: false,
+                index: const ChatIndex(
+                  agents: {
+                    'lia': {'id': 'lia', 'name': 'Lia', 'role': 'Revisioni'},
+                  },
+                  projects: {
+                    'aura': {'name': 'AuraChat'},
+                  },
+                  chats: [
+                    {'id': 'lia-direct', 'agent_id': 'lia', 'title': 'Lia'},
+                    {
+                      'id': 'one',
+                      'project_id': 'aura',
+                      'title': 'Interfaccia mobile',
+                    },
+                  ],
                 ),
+                onSelect: (_) {},
+                onNew: (_) {},
+                onLibrary: () {},
+                onSkills: () {},
+                onSearch: () {},
+                onSignOut: () {},
               ),
               body: SafeArea(
-                child: Column(
+                top: false,
+                bottom: MediaQuery.highContrastOf(context),
+                child: ConversationList(
+                  controller: scroll,
                   children: [
-                    Expanded(
-                      child: ChatLibrary(
-                        projects: const {
-                          'aura': {'name': 'AuraChat'},
+                    for (var i = 0; i < 10; i++) ...[
+                      MessageView(
+                        message: {
+                          'role': 'user',
+                          'content': 'Rivediamo la schermata ${i + 1}.',
                         },
-                        chats: const [
-                          {'id': 'one', 'title': 'Interfaccia mobile'},
-                          {'id': 'two', 'title': 'Skill del progetto'},
-                        ],
-                        onSelect: (_) {},
-                        onNew: (_) {},
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: ValueListenableBuilder(
-                        valueListenable: dictating,
-                        builder: (context, recording, _) => AuraComposer(
-                          controller: controller,
-                          focusNode: focus,
-                          online: true,
-                          busy: false,
-                          onSend: () => sent++,
-                          onStop: () {},
-                          onAttach: () async {
-                            attachment = await showAttachmentSheet(
-                              context,
-                              imageRoom: 3,
-                            );
-                          },
-                          micActive: recording,
-                          // ✓ adds the transcript to the draft; X drops it.
-                          onMic: () {
-                            if (recording) {
-                              controller.text += ' Testo detto.';
-                            }
-                            dictating.value = !recording;
-                          },
-                          onMicCancel: () {
-                            cancelled++;
-                            dictating.value = false;
-                          },
-                          models: const [
-                            ComposerChoice(
-                              value: 'a',
-                              label: 'Modello di prova',
-                            ),
-                            ComposerChoice(value: 'b', label: 'Altro modello'),
-                          ],
-                          onModelSelected: (value) => selectedModel = value,
-                          permissions: const [
-                            ComposerChoice(
-                              value: 'ask',
-                              label: 'Richiedi approvazione',
-                            ),
-                            ComposerChoice(
-                              value: 'auto',
-                              label: 'Approva per me',
-                            ),
-                          ],
-                          onPermissionSelected: (value) =>
-                              selectedPermission = value,
-                        ),
+                      MessageView(
+                        key: ValueKey('answer-$i'),
+                        message: const {
+                          'role': 'assistant',
+                          'content':
+                              'La ricerca apre conversazioni, progetti e chat degli agenti.',
+                        },
                       ),
-                    ),
+                    ],
                   ],
+                ),
+              ),
+              bottomNavigationBar: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([dictating, compact]),
+                    builder: (context, _) => AuraComposer(
+                      compact: compact.value,
+                      controller: controller,
+                      focusNode: focus,
+                      online: true,
+                      busy: false,
+                      onSend: () => sent++,
+                      onStop: () {},
+                      onAttach: () async {
+                        attachment = await showAttachmentSheet(
+                          context,
+                          imageRoom: 3,
+                        );
+                      },
+                      micActive: dictating.value,
+                      // ✓ adds the transcript to the draft; X drops it.
+                      onMic: () {
+                        if (dictating.value) {
+                          controller.text += ' Testo detto.';
+                        }
+                        dictating.value = !dictating.value;
+                      },
+                      onMicCancel: () {
+                        cancelled++;
+                        dictating.value = false;
+                      },
+                      models: const [
+                        ComposerChoice(value: 'a', label: 'Modello di prova'),
+                        ComposerChoice(value: 'b', label: 'Altro modello'),
+                      ],
+                      onModelSelected: (value) => selectedModel = value,
+                      permissions: const [
+                        ComposerChoice(
+                          value: 'ask',
+                          label: 'Richiedi approvazione',
+                        ),
+                        ComposerChoice(value: 'auto', label: 'Approva per me'),
+                      ],
+                      onPermissionSelected: (value) =>
+                          selectedPermission = value,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -249,6 +235,19 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    // At rest, as in the app without the keyboard: a one-line capsule.
+    await capture(tester, 'android-glass-resting');
+    controller.text = 'Prepara un riepilogo delle modifiche.';
+    compact.value = false;
+    await tester.pumpAndSettle();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.byKey(const ValueKey('answer-9'))).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(AuraComposer)).dy),
+    );
+    scroll.jumpTo(scroll.position.maxScrollExtent - 72);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Apri menu'));
     await tester.pumpAndSettle();
@@ -291,6 +290,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(attachment, AttachmentPick.files);
     await tester.tap(find.byTooltip('Apri menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(Drawer), matching: find.text('Recenti')),
+    );
     await tester.pumpAndSettle();
     await capture(tester, 'android-glass-sidebar');
     await tester.tap(find.text('Skill'));

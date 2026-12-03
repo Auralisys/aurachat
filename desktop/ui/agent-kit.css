@@ -20,6 +20,7 @@
 .agent-avatar.lg { width:48px; height:48px; font-size:19px; }
 .agent-avatar.is-me { --av:linear-gradient(160deg,#5a5870,#2e2d3a); }
 .agent-avatar.is-paused { filter:grayscale(.85) brightness(.8); }
+.agent-avatar__img { position:absolute; inset:0; width:100%; height:100%; border-radius:inherit; object-fit:cover; background:var(--av); }
 .agent-presence { position:absolute; right:-1px; bottom:-1px; width:12px; height:12px; border-radius:50%; border:2.5px solid var(--c-shell); background:var(--c-done); }
 .agent-presence.wait { background:var(--c-warning); }
 .agent-avatar.sm .agent-presence,.agent-avatar.xs .agent-presence { width:9px; height:9px; border-width:2px; }

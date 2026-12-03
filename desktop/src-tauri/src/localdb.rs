@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS permissions(scope TEXT PRIMARY KEY, mode TEXT NOT NUL
 /// Every module that owns tables adds its `CREATE ... IF NOT EXISTS` script here.
 fn schemas() -> [&'static str; 3] { [CORE_SCHEMA, crate::super_agents::SCHEMA, crate::registry::SCHEMA] }
 
+/// Columns added after their table shipped: `CREATE TABLE IF NOT EXISTS` never adds them to an existing file.
+const ADDED_COLUMNS: [(&str, &str, &str); 1] = [("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''")];
+
 pub struct LocalDb { conn: Mutex<Connection>, pub path: PathBuf }
 
 impl LocalDb {
@@ -55,6 +58,11 @@ impl LocalDb {
         conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
         conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
         for schema in schemas() { conn.execute_batch(schema).map_err(|e| format!("schema: {e}"))?; }
+        for (table, column, decl) in ADDED_COLUMNS {
+            let has: i64 = conn.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name=?1"), [column], |r| r.get(0))
+                .map_err(|e| format!("schema: {e}"))?;
+            if has == 0 { conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}")).map_err(|e| format!("schema: {e}"))?; }
+        }
         Ok(Self { conn: Mutex::new(conn), path })
     }
 

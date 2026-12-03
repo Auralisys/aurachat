@@ -1,7 +1,8 @@
 // `@` mentions of Super agents and files, and files linked by path. A file mention is a chip in the composer,
 // but the message text carries the absolute path: that is what the model receives. File candidates come only
 // from the authenticated search_project_paths command, which stays inside the project's authorized folders.
-// An agent mention keeps «@Name» in the text and travels as `mentions` (contracts §12).
+// An agent mention keeps «@Name» in the text and travels as `mentions` (contracts §12); so does a `#` project tag,
+// offered only in a Super agent's own chat.
 
 function pathName(path) {
   const text = String(path ?? '');
@@ -74,7 +75,12 @@ function setupFileMentions() {
   function contextKey() {
     return JSON.stringify([state.config.firebase_email, state.activeConversationId, mentionProjectId()]);
   }
-  // The last `@` before the caret that starts a word, with no chip or whitespace after it.
+  // `#` tags a project only in a Super agent's own chat or training: project chats already have theirs.
+  function projectTagsAllowed() {
+    const conversation = findConversation(state.activeConversationId)?.conversation;
+    return !!window.saAgents?.isAgentChat?.(conversation) && conversation.type !== 'team_management';
+  }
+  // The last `@` (or `#`) before the caret that starts a word, with no chip or whitespace after it.
   function currentToken() {
     if (document.activeElement !== input || state.preparing || state.loadingConversation || state.changingModel) return null;
     const selection = window.getSelection();
@@ -84,11 +90,14 @@ function setupFileMentions() {
     let masked = '';
     for (const part of composerNodes()) masked += part.pasted ? '\u0000'.repeat(part.text.length) : part.text;
     const before = masked.slice(0, cursor);
-    const at = before.lastIndexOf('@');
-    if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return null;
-    const query = before.slice(at + 1);
-    if (query.length > 120 || /[\s@\u0000]/.test(query)) return null;
-    return {at, query};
+    for (const sigil of projectTagsAllowed() ? '@#' : '@') {
+      const at = before.lastIndexOf(sigil);
+      if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) continue;
+      const query = before.slice(at + 1);
+      if (query.length > 120 || /[\s@\u0000]/.test(query) || (sigil === '#' && query.includes('#'))) continue;
+      return {at, query, sigil};
+    }
+    return null;
   }
   function closePanel() {
     clearTimeout(timer);
@@ -113,7 +122,7 @@ function setupFileMentions() {
     const selection = window.getSelection();
     selection.removeAllRanges();selection.addRange(composerRange(token.at, token.at + 1 + token.query.length));
     closePanel();
-    if (!insertPastedNode(row.kind === 'agent' ? agentMentionToken(row.agent) : mentionToken(row.file.path))) return;
+    if (!insertPastedNode(row.kind === 'agent' ? agentMentionToken(row.agent) : row.kind === 'project' ? projectMentionToken(row.project) : mentionToken(row.file.path))) return;
     if (!/^\s/.test(composerText().slice(caretOffset()))) insertComposerText(' ');
     notifyComposerInput();
     input.focus();
@@ -123,6 +132,12 @@ function setupFileMentions() {
     const q = query.toLocaleLowerCase();
     return (window.saAgents?.ui?.list?.() || []).filter(agent => typeof agent?.id === 'string' && typeof agent.name === 'string' &&
       [agent.name, agent.role || ''].some(text => text.toLocaleLowerCase().startsWith(q))).slice(0, 8);
+  }
+  // Projects with a word of the name starting with the query.
+  function matchingProjects(query) {
+    const q = query.toLocaleLowerCase();
+    return (state.data?.projects || []).filter(project => typeof project?.id === 'string' && typeof project.name === 'string' &&
+      project.name.toLocaleLowerCase().split(/\s+/).some(word => word.startsWith(q))).slice(0, 8);
   }
   function sectionLabel(text) {
     const label = document.createElement('p');label.className = 'mention-section';label.setAttribute('role', 'presentation');
@@ -156,6 +171,15 @@ function setupFileMentions() {
     row.append(name, where);
     return row;
   }
+  function projectRow(project, index) {
+    const row = optionRow(index, '');
+    const name = document.createElement('span');name.className = 'skill-option__name';name.textContent = project.name;
+    name.prepend(icon('project'));
+    const chats = document.createElement('span');chats.className = 'skill-option__source';
+    chats.textContent = t('mentions.project_chats').replace('{count}', String(project.conversations?.filter(c => !window.saAgents?.isAgentChat?.(c)).length || 0));
+    row.append(name, chats);
+    return row;
+  }
   function projectName() {
     const id = mentionProjectId();
     return findConversation(state.activeConversationId)?.project?.name || (state.data?.projects || []).find(project => project.id === id)?.name || '';
@@ -163,6 +187,19 @@ function setupFileMentions() {
   function render() {
     const token = currentToken();
     if (!token || dismissed) {closePanel();return;}
+    if (token.sigil === '#') {
+      const projects = matchingProjects(token.query);
+      if (!projects.length && token.query) {closePanel();return;}
+      rows = projects.map(project => ({kind:'project', project}));
+      status.textContent = projects.length ? t('mentions.keys') : t('mentions.no_projects');
+      panel.hidden = false;input.setAttribute('aria-expanded', 'true');input.setAttribute('aria-controls', 'mention-options');
+      list.replaceChildren();
+      const title = $('#mention-title');if (title) title.textContent = t('mentions.title_projects');
+      projects.forEach((project, index) => list.append(projectRow(project, index)));
+      if (token.query !== lastQuery) selected = 0;
+      lastQuery = token.query;selected = Math.min(selected, Math.max(0, rows.length - 1));highlightRow();
+      return;
+    }
     const agents = matchingAgents(token.query), fresh = results?.query === token.query;
     // With matching agents a typed query keeps the list open even when no file can be suggested.
     const hide = token.query && !agents.length;
@@ -222,7 +259,7 @@ function setupFileMentions() {
     }
     const token = currentToken();
     if (!token || dismissed) {if (!panel.hidden) closePanel();return;}
-    if (mentionProjectId() && !failed) {
+    if (token.sigil === '@' && mentionProjectId() && !failed) {
       clearTimeout(timer);
       if (results?.query === token.query) {epoch++;pending = false;}
       else {
@@ -248,7 +285,7 @@ function setupFileMentions() {
     event.preventDefault();event.stopImmediatePropagation();
     const current = results?.query === currentToken()?.query && !pending;
     if (event.key === 'Escape') {dismissed = true;closePanel();}
-    else if (event.key === 'Enter' || event.key === 'Tab') {if (rows.length && (current || rows[selected]?.kind === 'agent')) choose(selected);}
+    else if (event.key === 'Enter' || event.key === 'Tab') {if (rows.length && (current || rows[selected]?.kind !== 'file')) choose(selected);}
     else if (rows.length) {selected = (selected + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;highlightRow();}
   });
   document.addEventListener('pointerdown', event => {if (event.target !== input && !panel.contains(event.target)) {dismissed = true;closePanel();}});

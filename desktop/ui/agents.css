@@ -73,11 +73,18 @@
 #view-chat.sa-agent-chat #conversation-title { display:none; }
 #view-chat.sa-agent-chat .chat-header { gap:10px; padding-left:20px; }
 .sa-chat-head { flex:1; min-width:0; display:flex; align-items:center; gap:10px; }
+.sa-chat-head:not(.sa-follow) { container:sa-head / inline-size; }
+/* With the agent's tab open the header is narrow: «Chiudi sessione» keeps only its icon so the name stays readable. */
+@container sa-head (max-width:460px) { .sa-chat-head [data-sa-key="session-close"] .sa-chip__label { display:none; } }
 .sa-who { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; }
 .sa-who strong { font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sa-who span { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sa-who span.sa-st-typing { color:var(--c-glow); }
 .sa-chat-head .sa-chip { flex:none; }
+/* A project chat followed by an agent keeps its title; this sits beside it: «Seguita da Patrizio · Rilascia». */
+.sa-chat-head.sa-follow { flex:none; max-width:45%; gap:8px; }
+.sa-follow__who { min-width:0; font-size:12.5px; color:var(--c-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sa-follow .sa-chip { height:26px; }
 .sa-mhead { display:flex; align-items:center; gap:8px; margin:0 0 6px; font-size:13px; line-height:1.65; }
 .sa-mhead strong { font-weight:600; }
 .sa-mhead small { font-size:11.5px; color:var(--c-quiet); }
@@ -93,6 +100,25 @@
 .sa-work__text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sa-work time { font-variant-numeric:tabular-nums; }
 .sa-work .agent-spin { vertical-align:0; }
+/* Sessions of a direct chat: earlier ones fold into cards that scroll with the text; one opens alone under a bar. */
+.messages > .sa-folded { display:none; }
+#messages.sa-session-open > :is(.sa-work, .sa-typing, .msg--queued, .queue-paused, .msg--stream) { display:none; }
+.messages > .sa-session:first-child, .messages > .sa-session-bar:first-child { margin-top:auto; }
+.messages > .sa-session + .sa-session { margin-top:calc(var(--space-2) - var(--space-8)); }
+.sa-session { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; row-gap:2px; width:100%; margin:0; padding:10px 12px 10px 14px; border:0; border-radius:var(--radius-lg); background:var(--c-raised); color:var(--c-text); font:inherit; text-align:left; cursor:pointer; transition:background-color 140ms ease-out; }
+.sa-session:hover { background:var(--c-hover); }
+.sa-session:focus-visible { outline:2px solid var(--c-glow); outline-offset:2px; }
+.sa-session__head { display:flex; align-items:baseline; gap:10px; min-width:0; font-size:13.5px; line-height:1.5; }
+.sa-session__head strong { font-weight:600; white-space:nowrap; }
+.sa-session__meta { min-width:0; font-size:12px; color:var(--c-quiet); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sa-session__text { grid-column:1; min-width:0; font-size:13px; line-height:1.5; color:var(--c-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sa-session > .sa-i { grid-column:2; grid-row:1 / span 2; color:var(--c-quiet); }
+.messages > .sa-session-bar { position:sticky; top:calc(-1 * var(--space-6)); z-index:2; flex:none; display:flex; align-items:center; gap:12px; padding:var(--space-3) 0; background:var(--c-conversation); }
+.sa-session-bar button { margin:0; border:0; font:inherit; cursor:pointer; }
+.sa-session-bar :focus-visible { outline:2px solid var(--c-glow); outline-offset:2px; }
+.sa-session-bar__who { display:flex; align-items:baseline; gap:10px; min-width:0; font-size:13.5px; }
+.sa-session-bar__who strong { font-weight:600; white-space:nowrap; }
+.sa-session-bar__who span { min-width:0; font-size:12px; color:var(--c-quiet); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* «Tutti i Super agents» page */
 .sa-page { flex-direction:row !important; overflow:hidden; background:var(--c-conversation); }
@@ -118,7 +144,7 @@
 .sa-member__status .sa-txt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sa-member__status .sa-i, .sa-member__status .sa-ticks .sa-i { width:14px !important; height:14px !important; }
 .sa-member__meta { font-size:12px; color:var(--c-quiet); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.sa-member__actions { display:flex; align-items:center; gap:2px; flex:none; }
+.sa-member__actions { display:flex; align-items:center; gap:8px; flex:none; }
 .sa-member.is-paused .sa-member__name b { color:var(--c-muted); }
 .sa-seg { display:inline-flex; flex:none; gap:2px; padding:2px; border-radius:var(--radius-md,8px); background:var(--c-raised); box-shadow:inset 0 0 0 1px var(--c-card-border); }
 .sa-seg button { width:32px; height:26px; display:grid; place-items:center; border-radius:6px; color:var(--c-quiet); transition:background-color 120ms ease-out,color 120ms ease-out; }
@@ -253,6 +279,21 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-org-who > div { display:grid; gap:1px; min-width:0; line-height:1.6; }
 .sa-org-who b { font-size:15px; font-weight:600; }
 .sa-org-who div span { font-size:12.5px; color:var(--c-quiet); }
+/* Clienti: people the agents work for, so a flat square tile instead of an agent's round avatar. */
+.sa-bar-note { flex:1; min-width:0; margin:0; font-size:13px; line-height:1.5; color:var(--c-muted); }
+button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
+.agent-avatar.sa-client-av { --av:var(--c-raised); border-radius:12px; color:var(--c-text); font-weight:600; box-shadow:none; }
+.sa-client-new { flex:none; font-style:normal; font-size:12px; font-weight:560; color:var(--c-glow); white-space:nowrap; }
+.sa-side.is-client { width:340px; }
+.sa-traits { list-style:none; margin:0; padding:0; display:grid; gap:4px; }
+.sa-trait { display:flex; align-items:flex-start; gap:6px; padding:8px 4px 8px 12px; border-radius:var(--radius-lg,10px); background:rgba(255,255,255,.03); }
+.sa-trait.is-new { background:rgba(255,255,255,.055); }
+.sa-trait__body { flex:1; min-width:0; display:grid; gap:2px; font-size:13px; line-height:1.5; }
+.sa-trait__body p { margin:0; overflow-wrap:anywhere; }
+.sa-trait__body .sa-trait__ex { color:var(--c-muted); }
+.sa-trait__body small { display:flex; gap:6px; font-size:12px; color:var(--c-quiet); }
+.sa-trait .sa-icon-btn { flex:none; width:28px; height:28px; color:var(--c-quiet); }
+.sa-trait .sa-icon-btn:hover { color:var(--c-error); }
 .sa-peers { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
 .sa-peer { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px 0 2px; border-radius:999px; background:var(--c-raised); font-size:12.5px; }
 :root.sa-vt::view-transition-group(*) { animation-duration:340ms; animation-timing-function:cubic-bezier(.16,1,.3,1); }
@@ -310,6 +351,9 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-reply-open:hover { text-decoration:underline; text-underline-offset:3px; }
 .sa-reply-open .sa-i { width:16px; height:16px; }
 .sa-reply:not(:has(.sa-reply-open)) { padding-bottom:14px; }
+/* review: one strip with the outcome; the message above holds the words. */
+.sa-card.sa-review { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; width:fit-content; max-width:100%; padding:8px 12px; font-size:13px; line-height:1.5; }
+.sa-review__meta { color:var(--c-muted); }
 .sa-tmsg b { margin-right:6px; }
 .sa-changes { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
 .sa-changes li { display:flex; align-items:baseline; gap:8px; font-size:13.5px; line-height:1.5; color:var(--c-muted); }

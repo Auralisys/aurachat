@@ -16,6 +16,11 @@ const MAX_INTRO: usize = 2000;
 pub(crate) fn direct_id(agent: &str) -> String { format!("{agent}-direct") }
 pub(crate) fn training_id(agent: &str) -> String { format!("{agent}-training") }
 
+/// Project chats handed to agent `?1` with `@` (`assign::followed`), as rows of followed chats; a chat
+/// it also follows with `follow_chat` is listed once, from `agent_follows`.
+const ASSIGNED: &str = "SELECT c.id, c.title, 'following', c.updated_at FROM conversations c WHERE c.agent_id=?1 AND c.project_id IS NOT NULL
+    AND c.type='chat' AND c.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM agent_follows f WHERE f.agent_id=?1 AND f.conversation_id=c.id)";
+
 /// A model turn writes only through a mandate: user grants and applied packages come from the user.
 pub(crate) fn guard(actor: &Actor, grant: &Grant) -> Result<(), String> {
     match (actor, grant) { (Actor::Model { .. }, Grant::User | Grant::Package(_)) => Err("mandate_required".into()), _ => Ok(()) }
@@ -24,12 +29,13 @@ pub(crate) fn guard(actor: &Actor, grant: &Grant) -> Result<(), String> {
 /// The full `Agent` of contracts §4.1, or `None` for an unknown or deleted agent.
 pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
     let row = c.query_row("SELECT id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,state,position,last_used_at,
-        created_at,updated_at,direct_chat_id,training_chat_id,unread,budget FROM agents WHERE id=?1 AND deleted_at IS NULL", [id], |r| Ok((json!({
+        created_at,updated_at,direct_chat_id,training_chat_id,unread,budget,avatar_url FROM agents WHERE id=?1 AND deleted_at IS NULL", [id], |r| Ok((json!({
         "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "role": r.get::<_, String>(2)?, "avatar_text": r.get::<_, String>(3)?,
         "avatar_color": r.get::<_, String>(4)?, "intro": r.get::<_, String>(5)?, "model": r.get::<_, Option<String>>(6)?,
         "reports_to": r.get::<_, Option<String>>(7)?, "report_cadence": r.get::<_, String>(8)?, "state": r.get::<_, String>(9)?,
         "position": r.get::<_, i64>(10)?, "last_used_at": r.get::<_, i64>(11)?, "created_at": r.get::<_, i64>(12)?, "updated_at": r.get::<_, i64>(13)?,
-        "direct_chat_id": r.get::<_, Option<String>>(14)?, "training_chat_id": r.get::<_, Option<String>>(15)?, "unread": r.get::<_, i64>(16)?}),
+        "direct_chat_id": r.get::<_, Option<String>>(14)?, "training_chat_id": r.get::<_, Option<String>>(15)?, "unread": r.get::<_, i64>(16)?,
+        "avatar_url": r.get::<_, String>(18)?}),
         r.get::<_, String>(17)?))).optional()?;
     let Some((mut agent, budget)) = row else { return Ok(None) };
     let mut budget = parse_json(&budget);
@@ -38,7 +44,8 @@ pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Va
     agent["budget"] = budget;
     agent["last_message"] = last_message(c, agent["direct_chat_id"].as_str())?;
     agent["follows"] = json!(c.query_row("SELECT count(*) FROM agent_follows WHERE agent_id=?1 AND state IN ('following','active') AND conversation_id<>?2",
-        [id, crate::pm::FOLLOW], |r| r.get::<_, i64>(0))? + external_follows(c, id, FOLLOWED_EXTERNAL)?.len() as i64);
+        [id, crate::pm::FOLLOW], |r| r.get::<_, i64>(0))? + c.query_row(&format!("SELECT count(*) FROM ({ASSIGNED})"), [id], |r| r.get::<_, i64>(0))?
+        + external_follows(c, id, FOLLOWED_EXTERNAL)?.len() as i64);
     agent["rules"] = json!(c.query_row("SELECT coalesce(json_array_length(v.rules),0) FROM agents a LEFT JOIN agent_profile_versions v ON v.id=a.active_profile_version_id
         WHERE a.id=?1", [id], |r| r.get::<_, i64>(0))?);
     agent["profile_version"] = json!(super::runtime::active_version(c, id)?);
@@ -74,8 +81,8 @@ pub(crate) fn detail(c: &Connection, id: &str) -> Result<Value, String> {
         "agent_id":r.get::<_, String>(1)?,"from_agent":r.get::<_, Option<String>>(2)?,"title":r.get::<_, String>(3)?,"state":r.get::<_, String>(4)?,
         "project_id":r.get::<_, Option<String>>(5)?,"conversation_id":r.get::<_, Option<String>>(6)?,"note":r.get::<_, Option<String>>(7)?,
         "created_at":r.get::<_, i64>(8)?,"updated_at":r.get::<_, i64>(9)?})))?.collect()))?;
-    let mut follows: Vec<Value> = sql(c.prepare("SELECT f.conversation_id, coalesce(c.title,''), f.state FROM agent_follows f
-        LEFT JOIN conversations c ON c.id=f.conversation_id WHERE f.agent_id=?1 AND f.conversation_id<>?2 ORDER BY f.updated_at DESC").and_then(|mut s| s.query_map(
+    let mut follows: Vec<Value> = sql(c.prepare(&format!("SELECT f.conversation_id, coalesce(c.title,''), f.state, f.updated_at FROM agent_follows f
+        LEFT JOIN conversations c ON c.id=f.conversation_id WHERE f.agent_id=?1 AND f.conversation_id<>?2 UNION ALL {ASSIGNED} ORDER BY 4 DESC")).and_then(|mut s| s.query_map(
         [id, crate::pm::FOLLOW], |r| Ok(json!({"conversation_id":r.get::<_, String>(0)?,"title":r.get::<_, String>(1)?,"state":r.get::<_, String>(2)?})))?.collect()))?;
     follows.extend(sql(external_follows(c, id, FOLLOWED_EXTERNAL))?);
     let mandates = sql(super::mandates::list(c, Some(id)))?;
@@ -118,14 +125,14 @@ pub(crate) fn set_follow(tx: &Connection, actor: &Actor, agent: &str, conversati
 }
 
 /// Editable identity fields of an agent as stored.
-struct Identity { name: String, role: String, avatar_text: String, avatar_color: String, intro: String, model: Option<String>,
+struct Identity { name: String, role: String, avatar_text: String, avatar_color: String, avatar_url: String, intro: String, model: Option<String>,
     reports_to: Option<String>, report_cadence: String, budget: Value, position: i64 }
 
 impl Identity {
     fn load(c: &Connection, id: &str) -> Result<Self, String> {
-        sql(c.query_row("SELECT name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position FROM agents WHERE id=?1 AND deleted_at IS NULL",
+        sql(c.query_row("SELECT name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,avatar_url FROM agents WHERE id=?1 AND deleted_at IS NULL",
             [id], |r| Ok(Self { name: r.get(0)?, role: r.get(1)?, avatar_text: r.get(2)?, avatar_color: r.get(3)?, intro: r.get(4)?, model: r.get(5)?,
-            reports_to: r.get(6)?, report_cadence: r.get(7)?, budget: parse_json(&r.get::<_, String>(8)?), position: r.get(9)? })).optional())?
+            reports_to: r.get(6)?, report_cadence: r.get(7)?, budget: parse_json(&r.get::<_, String>(8)?), position: r.get(9)?, avatar_url: r.get(10)? })).optional())?
             .ok_or_else(|| "agent_not_found".into())
     }
 
@@ -140,6 +147,7 @@ impl Identity {
             "role" => { let role = text()?.trim(); if role.chars().count() > MAX_ROLE { return Err("invalid_role".into()); } self.role = role.into(); }
             "avatar_text" => self.avatar_text = validate::monogram(text().map_err(|_| "invalid_monogram")?)?,
             "avatar_color" => self.avatar_color = validate::color(text().map_err(|_| "invalid_color")?)?,
+            "avatar_url" => self.avatar_url = validate::avatar_url(optional().map_err(|_| "invalid_avatar_url")?.as_deref().unwrap_or(""))?,
             "intro" => { let intro = text()?.trim(); if intro.chars().count() > MAX_INTRO { return Err("invalid_intro".into()); } self.intro = intro.into(); }
             "model" => {
                 let model = optional()?;
@@ -163,7 +171,7 @@ pub(crate) fn create(cx: &Ctx, actor: &Actor, grant: &Grant, draft: &Value, requ
     guard(actor, grant)?;
     let object = draft.as_object().ok_or("invalid_draft")?;
     let name = validate::name(object.get("name").and_then(Value::as_str).unwrap_or(""))?;
-    let mut identity = Identity { avatar_text: monogram_of(&name), name, role: String::new(), avatar_color: validate::DEFAULT_COLOR.into(), intro: String::new(),
+    let mut identity = Identity { avatar_text: monogram_of(&name), name, role: String::new(), avatar_color: validate::DEFAULT_COLOR.into(), avatar_url: String::new(), intro: String::new(),
         model: None, reports_to: None, report_cadence: "on_task".into(), budget: json!({}), position: 0 };
     for (field, value) in object {
         if field == "position" { return Err("invalid_draft".into()); }
@@ -176,10 +184,10 @@ pub(crate) fn create(cx: &Ctx, actor: &Actor, grant: &Grant, draft: &Value, requ
         let id = new_id("a_");
         let t = now();
         let position: i64 = sql(tx.query_row("SELECT coalesce(max(position),-1)+1 FROM agents WHERE deleted_at IS NULL", [], |r| r.get(0)))?;
-        sql(tx.execute("INSERT INTO agents(id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,direct_chat_id,training_chat_id,created_at,updated_at)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)", rusqlite::params![id, identity.name, identity.role, identity.avatar_text,
+        sql(tx.execute("INSERT INTO agents(id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,direct_chat_id,training_chat_id,created_at,updated_at,avatar_url)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15)", rusqlite::params![id, identity.name, identity.role, identity.avatar_text,
             identity.avatar_color, identity.intro, identity.model, identity.reports_to, identity.report_cadence, identity.budget.to_string(), position,
-            direct_id(&id), training_id(&id), t]))?;
+            direct_id(&id), training_id(&id), t, identity.avatar_url]))?;
         super::timers::upsert_report_timer(tx, &id, &identity.report_cadence)?;
         journal(tx, Entry { agent: &id, actor: actor.label(), action: "create", request_ref, grant: Some(grant), before: None, after: None, outcome: "ok",
             detail: json!({"name": identity.name, "role": identity.role, "reports_to": identity.reports_to}) })?;
@@ -257,9 +265,9 @@ pub(crate) fn update(cx: &Ctx, actor: &Actor, grant: &Grant, id: &str, patch: &V
         let mut after = Identity::load(tx, id)?;
         for (field, value) in object { after.set(cx, field, value)?; }
         if after.reports_to != before.reports_to { sql(Org::load(tx))?.check_boss(Some(id), after.reports_to.as_deref())?; }
-        sql(tx.execute("UPDATE agents SET name=?2,role=?3,avatar_text=?4,avatar_color=?5,intro=?6,model=?7,reports_to=?8,report_cadence=?9,budget=?10,position=?11,updated_at=?12
+        sql(tx.execute("UPDATE agents SET name=?2,role=?3,avatar_text=?4,avatar_color=?5,intro=?6,model=?7,reports_to=?8,report_cadence=?9,budget=?10,position=?11,updated_at=?12,avatar_url=?13
             WHERE id=?1", rusqlite::params![id, after.name, after.role, after.avatar_text, after.avatar_color, after.intro, after.model, after.reports_to,
-            after.report_cadence, after.budget.to_string(), after.position, now()]))?;
+            after.report_cadence, after.budget.to_string(), after.position, now(), after.avatar_url]))?;
         if after.report_cadence != before.report_cadence { super::timers::upsert_report_timer(tx, id, &after.report_cadence)?; }
         let action = if object.len() == 1 && object.contains_key("reports_to") { "move" } else { "update" };
         journal(tx, Entry { agent: id, actor: actor.label(), action, request_ref, grant: Some(grant), before: None, after: None, outcome: "ok",
@@ -310,7 +318,7 @@ pub(crate) fn delete_preview(c: &Connection, id: &str) -> Result<Value, String> 
 /// Safe delete: reports move to the deleted agent's boss; profile, versions, training data, memory,
 /// timers, follows, tasks and usage are removed; mandates are revoked; the `agent:{id}` mode is
 /// removed; the training chat is deleted and the direct chat stays as an ordinary chat (archived).
-/// Project chats are never touched.
+/// Project chats it followed stay where they are and go back to the user.
 pub(crate) fn delete(cx: &Ctx, actor: &Actor, grant: &Grant, id: &str, request_ref: Option<&Value>) -> Result<Value, String> {
     guard(actor, grant)?;
     let db = cx.db()?;
@@ -342,7 +350,9 @@ pub(crate) fn delete(cx: &Ctx, actor: &Actor, grant: &Grant, id: &str, request_r
     })?;
     let tree = cx.store.load_tree(cx.uid)?;
     if tree.find_conversation(&training_id(id)).is_some() { cx.store.delete_conversation(cx.uid, &training_id(id))?; }
-    if tree.find_conversation(&direct_id(id)).is_some() { cx.store.edit_conversation(cx.uid, &direct_id(id), |c| c.agent_id = None)?; }
+    // Its direct chat and the project chats it followed go back to the user.
+    let followed: Vec<String> = tree.conversations_all().filter(|c| c.kind == "chat" && c.agent_id.as_deref() == Some(id)).map(|c| c.id.clone()).collect();
+    for chat in followed { cx.store.edit_conversation(cx.uid, &chat, |c| c.agent_id = None)?; }
     Ok(json!({"reassigned": reassigned}))
 }
 

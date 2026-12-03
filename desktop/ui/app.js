@@ -1388,6 +1388,7 @@ function renderMessages() {
   const queued = document.createDocumentFragment();
   renderQueuedMessages(queued, state.activeConversationId);
   nodes.push(...queued.children);
+  window.saAgents?.beforeRender?.(); // session cards leave before the reconcile, so no message node moves
   reconcileChildren(box,nodes);
   if (state.busy) updateLiveTurn();
   renderThinkingStatus();
@@ -2152,7 +2153,8 @@ function usageSection(title, usage, detailed) {
   return section;
 }
 
-function conversationUsage(id) {
+// `scoped`: in a Super agent's direct chat split into sessions (agents.js), the headline is the session on screen.
+function conversationUsage(id, scoped = false) {
   const conversation = id ? findConversation(id)?.conversation : null;
   const run = state.runs.get(id);
   const pending = !!run?.pending;
@@ -2162,31 +2164,42 @@ function conversationUsage(id) {
   const chat = addUsage(usageTotals(saved), live);
   const last = pending ? null : usageTotals(id === state.activeConversationId ? state.lastUsage : run?.usage);
   const legacy = conversation?.context_tokens || 0;
-  const headline = chat || last;
-  const tokens = headline ? headline.total_tokens : legacy;
+  const scope = scoped && id === state.activeConversationId ? window.saAgents?.sessionScope?.() || null : null;
+  const session = scope ? addUsage(scope.usage, scope.current ? live : null) : null;
+  const headline = scope ? session : chat || last;
+  const tokens = headline ? headline.total_tokens : scope ? 0 : legacy;
+  const growing = pending && (!scope || scope.current);
   const text = headline?.cost_usd != null ? `${formatTokens(tokens)} · ${formatUsd(headline.cost_usd)}` : `${formatTokens(tokens)} ${t('chat.tokens')}`;
-  const label = `${t('chat.usage')}: ${exactTokens(tokens)}${headline?.cost_usd != null ? ` · ${t('usage.estimated_cost')} ${formatUsd(headline.cost_usd)}` : ''}${pending ? ` · ${t('usage.current_reply')}` : ''}`;
-  return {pending,live,chat,last,legacy,headline,text,label,idle:!headline && !legacy};
+  const label = `${t('chat.usage')}${scope ? ` · ${scope.title}` : ''}: ${exactTokens(tokens)}${headline?.cost_usd != null ? ` · ${t('usage.estimated_cost')} ${formatUsd(headline.cost_usd)}` : ''}${growing ? ` · ${t('usage.current_reply')}` : ''}`;
+  return {pending,live,chat,last,legacy,headline,text,label,idle:!headline && (!!scope || !legacy),scope,session,growing};
 }
 
 // Always visible in a chat: with no usage yet it stays as an idle "0 token" chip that still gives access to the balance.
 function updateContextInfo() {
   const details = $('#context-info');
-  const {pending,live,chat,last,legacy,headline,text,label,idle} = conversationUsage(state.activeConversationId);
+  const {pending,live,chat,last,legacy,headline,text,label,idle,scope,session,growing} = conversationUsage(state.activeConversationId, true);
   details.hidden = false;
   details.classList.toggle('context-info--idle', idle);
-  details.classList.toggle('context-info--live', pending);
+  details.classList.toggle('context-info--live', growing);
   $('#context-summary').textContent = text;
   details.querySelector('summary').setAttribute('aria-label', label);
   details.querySelector('summary').title = label;
   const panel = $('#context-details'); panel.replaceChildren();
-  if (chat) panel.append(usageSection(t('usage.this_chat'), chat, true));
+  if (scope) {
+    // Turns saved before sessions existed carry no usage of their own: the session says so instead of showing 0.
+    if (session || !growing) {
+      const own = usageSection(`${t('usage.this_session')} · ${scope.title}`, session || EMPTY_USAGE, !!session);
+      if (!session) own.append(usageElement('p', 'usage-note', t('usage.session_note')));
+      panel.append(own);
+    }
+    if (chat) panel.append(usageSection(t('usage.this_chat'), chat, false));
+  } else if (chat) panel.append(usageSection(t('usage.this_chat'), chat, true));
   if (pending) {
     const current = usageSection(t('usage.current_reply'), live || EMPTY_USAGE, false);
     current.append(usageElement('p', 'usage-note', t('usage.live_note')));
     panel.append(current);
-  } else if (last) panel.append(usageSection(t('usage.last_reply'), last, !chat));
-  if (!headline && legacy) {
+  } else if (last && !scope) panel.append(usageSection(t('usage.last_reply'), last, !chat));
+  if (!headline && legacy && !scope) {
     const section = usageElement('section', 'usage-section');
     const list = usageElement('dl', 'usage-list');
     list.append(usageRow(t('usage.last_context'), formatTokens(legacy), exactTokens(legacy)));
@@ -2195,13 +2208,13 @@ function updateContextInfo() {
     appendPopoverBalance(panel, details.open);
     return;
   }
-  if (!headline && !pending) {
+  if (!headline && !pending && !scope) {
     const idle = usageSection(t('usage.this_chat'), EMPTY_USAGE, false);
     idle.append(usageElement('p', 'usage-note', t('usage.idle_note')));
     panel.append(idle);
   }
   const footer = usageElement('footer', 'usage-footer');
-  const unpriced = Math.max(chat?.unpriced_tokens || 0, last?.unpriced_tokens || 0);
+  const unpriced = Math.max(session?.unpriced_tokens || 0, chat?.unpriced_tokens || 0, last?.unpriced_tokens || 0);
   if (headline) footer.append(usageElement('p', 'usage-note', t(unpriced ? 'usage.unpriced_note' : 'usage.estimate_note')));
   const prices = usageElement('button', 'usage-link', t('usage.edit_prices'));
   prices.type = 'button';

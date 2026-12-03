@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image/image.dart' as img;
 
 /// Super agent avatars as `desktop/ui/agent-kit.js` draws them: a monogram
-/// on a radial gradient of the agent colour.
+/// on a radial gradient of the agent colour, or the agent's image URL over it.
 const agentDefaultColor = '#8B3FE0';
 
 final _shortHex = RegExp(r'^[0-9a-fA-F]{3}$');
@@ -47,23 +47,38 @@ List<int> agentGradientRgb(Object? color) {
 
 /// Avatar data of an agent document or an agent push.
 class AgentLook {
-  const AgentLook({required this.monogram, required this.colors, this.name});
+  const AgentLook({
+    required this.monogram,
+    required this.colors,
+    this.name,
+    this.imageUrl,
+  });
 
   factory AgentLook.of(Map<String, dynamic>? agent, {String? fallbackName}) {
     final name = agent?['name'] is String
         ? agent!['name'] as String
         : fallbackName;
+    final url = agent?['avatar_url'] is String
+        ? (agent!['avatar_url'] as String).trim()
+        : '';
     return AgentLook(
       name: name,
       monogram: agentMonogram(avatarText: agent?['avatar_text'], name: name),
       colors: agentGradientRgb(agent?['avatar_color']),
+      imageUrl: _httpUrl.hasMatch(url) ? url : null,
     );
   }
 
   final String? name;
   final String monogram;
   final List<int> colors;
+
+  /// `avatar_url` of the agent: drawn over the monogram, which shows again
+  /// when the image cannot load.
+  final String? imageUrl;
 }
+
+final _httpUrl = RegExp(r'^https?://[^\s/]+\S*$', caseSensitive: false);
 
 class AgentAvatar extends StatelessWidget {
   const AgentAvatar(this.look, {super.key, this.size = 28, this.paused = false});
@@ -74,6 +89,20 @@ class AgentAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final monogram = Text(
+      look.monogram,
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      textScaler: TextScaler.noScaling,
+      style: TextStyle(
+        color: const Color(0xffffffff),
+        fontWeight: FontWeight.w600,
+        fontSize: size * .4,
+        height: 1,
+        letterSpacing: size * .004,
+      ),
+    );
+    final url = look.imageUrl;
     final avatar = ExcludeSemantics(
       child: Container(
         width: size,
@@ -90,19 +119,23 @@ class AgentAvatar extends StatelessWidget {
           ),
           border: Border.all(color: const Color(0x24ffffff)),
         ),
-        child: Text(
-          look.monogram,
-          maxLines: 1,
-          overflow: TextOverflow.clip,
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            color: const Color(0xffffffff),
-            fontWeight: FontWeight.w600,
-            fontSize: size * .4,
-            height: 1,
-            letterSpacing: size * .004,
-          ),
-        ),
+        child: url == null
+            ? monogram
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  Center(child: monogram),
+                  ClipOval(
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stack) =>
+                          const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
     if (!paused) return avatar;

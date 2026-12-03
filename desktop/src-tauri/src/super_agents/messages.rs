@@ -175,15 +175,18 @@ pub(crate) fn delegate(cx: &Ctx, from: &str, to: &str, task: &str, current: &Pro
     })
 }
 
-/// Closes the running tasks of an agent after its turn and returns the reports for the bosses that
-/// delegated them: each `on_task` cadence reports every task, `on_decision` only failures, a daily
-/// cadence leaves them to the daily report.
-pub(crate) fn close_tasks(tx: &Connection, agent: &str, state: &str, reply: &str) -> Result<Vec<Sent>, String> {
-    let tasks: Vec<(String, Option<String>, String, Option<String>)> = sql(tx.prepare("SELECT id, from_agent, title, message_id FROM agent_tasks WHERE agent_id=?1 AND state='running'")
-        .and_then(|mut s| s.query_map([agent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()))?;
+/// Closes the running tasks of an agent in the chat whose turn ended (a task without a chat belongs
+/// to the direct chat) and returns the reports for the bosses that delegated them: each `on_task`
+/// cadence reports every task, `on_decision` only failures, a daily cadence leaves them to the daily report.
+pub(crate) fn close_tasks(tx: &Connection, agent: &str, conversation: &str, state: &str, reply: &str) -> Result<Vec<Sent>, String> {
+    let direct = direct_id(agent);
+    let tasks: Vec<(String, Option<String>, String, Option<String>)> = sql(tx.prepare("SELECT id, from_agent, title, message_id FROM agent_tasks
+        WHERE agent_id=?1 AND state='running' AND coalesce(conversation_id, ?3)=?2")
+        .and_then(|mut s| s.query_map(rusqlite::params![agent, conversation, direct], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()))?;
     if tasks.is_empty() { return Ok(vec![]); }
     let t = now();
-    sql(tx.execute("UPDATE agent_tasks SET state=?2, updated_at=?3 WHERE agent_id=?1 AND state='running'", rusqlite::params![agent, state, t]))?;
+    sql(tx.execute("UPDATE agent_tasks SET state=?2, updated_at=?3 WHERE agent_id=?1 AND state='running' AND coalesce(conversation_id, ?5)=?4",
+        rusqlite::params![agent, state, t, conversation, direct]))?;
     let cadence: String = sql(tx.query_row("SELECT report_cadence FROM agents WHERE id=?1", [agent], |r| r.get(0)).optional())?.unwrap_or_default();
     let report = match cadence.as_str() { "on_task" => true, "on_decision" => state == "failed", _ => false };
     if !report { return Ok(vec![]); }
@@ -246,16 +249,21 @@ pub(crate) async fn deliver(app: tauri::AppHandle, owner: String, sent: Sent) ->
 /// Puts a message in the direct chat of `recipient`: steers its running turn, otherwise appends it
 /// and starts a turn there (a paused or stopped agent only receives it).
 pub(crate) async fn hand_to(app: &tauri::AppHandle, owner: &str, recipient: &str, message: ChatMessage, provenance: Provenance) -> Result<(), String> {
-    let (app, owner) = (app.clone(), owner.to_string());
+    let state = app.state::<crate::AppState>();
+    ensure_chats(&Ctx::new(&state.store, owner), recipient)?;
+    hand_to_chat(app, owner, recipient, &direct_id(recipient), message, provenance).await
+}
+
+/// Like `hand_to`, for any chat `recipient` follows (its direct chat or a project chat).
+pub(crate) async fn hand_to_chat(app: &tauri::AppHandle, owner: &str, recipient: &str, chat: &str, message: ChatMessage, provenance: Provenance) -> Result<(), String> {
+    let (app, owner, chat) = (app.clone(), owner.to_string(), chat.to_string());
     let state = app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, &owner);
-    ensure_chats(&cx, recipient)?;
-    let chat = direct_id(recipient);
     let can_start = running_state(&*cx.db()?, recipient).is_ok();
     for _ in 0..7200 {
         if can_start && state.running_chats.lock().unwrap().contains(&chat) {
             match crate::queue_guidance(&app, &state, &owner, &chat, message.clone()) {
-                Ok(_) => { steer(&owner, &chat, provenance.clone()); return delivered(&app, &cx, recipient); }
+                Ok(_) => { steer(&owner, &chat, provenance.clone()); return delivered(&app, &cx, recipient, &chat); }
                 Err(error) if error == "chat_not_running" => {}
                 Err(error) => return Err(error),
             }
@@ -271,7 +279,7 @@ pub(crate) async fn hand_to(app: &tauri::AppHandle, owner: &str, recipient: &str
                     let ahead = state.spawned_chats.lock().unwrap().insert(chat.clone(), 1).is_some();
                     if !ahead { start(app.clone(), owner.clone(), chat.clone(), message.clone()); }
                 }
-                return delivered(&app, &cx, recipient);
+                return delivered(&app, &cx, recipient, &chat);
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -279,7 +287,8 @@ pub(crate) async fn hand_to(app: &tauri::AppHandle, owner: &str, recipient: &str
     Err("chat_busy".into())
 }
 
-fn delivered(app: &tauri::AppHandle, cx: &Ctx, recipient: &str) -> Result<(), String> {
+fn delivered(app: &tauri::AppHandle, cx: &Ctx, recipient: &str, chat: &str) -> Result<(), String> {
+    if chat != direct_id(recipient) { return Ok(()); }
     cx.db()?.write(|tx| sql(tx.execute("UPDATE agents SET unread=unread+1 WHERE id=?1", [recipient])).map(|_| ()))?;
     emit_agents(app, &[recipient]);
     Ok(())

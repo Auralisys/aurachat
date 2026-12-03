@@ -194,10 +194,12 @@ function planBox(grouped) {
 // --- Super agent and team chats: the map grouped by who does each item ---
 
 function planContext() {
-  const conversation = typeof findConversation === 'function' ? findConversation(state.activeConversationId)?.conversation : null;
+  const found = typeof findConversation === 'function' ? findConversation(state.activeConversationId) : null;
+  const conversation = found?.conversation;
   const agentId = typeof conversation?.agent_id === 'string' ? conversation.agent_id : null;
   const team = conversation?.type === 'team_management';
-  return {grouped: !!agentId || team, agentId, team, direct: !!agentId && (conversation.type || 'chat') === 'chat'};
+  // A project chat an agent follows groups its plan too, without the agent's whole queue.
+  return {grouped: !!agentId || team, agentId, team, direct: !!agentId && (conversation.type || 'chat') === 'chat' && !found.project};
 }
 
 async function planLoadAgents() {

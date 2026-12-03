@@ -386,6 +386,7 @@ function openPanelSection(section, selected = null) {
       tab = blank;tab.section = section;
     } else tab = newPanelTab(section);
   }
+  tab.auto = null; // v3:grill: a tab the user opens stays when the chat changes
   selectPanelTab(tab);
   if (tab.selected !== selected) tab.scroll = 0;
   tab.selected = selected;activity.selected = selected;
@@ -435,6 +436,7 @@ function showBrowserPanel() {
 function closeBrowser() {
   rememberPanelTab(activePanelTab());
   browserPage.open = false;browserPage.expanded = false;
+  grillPanelDeclined(); // v3:grill
   renderActivity();$('#panel-toggle').focus();
 }
 

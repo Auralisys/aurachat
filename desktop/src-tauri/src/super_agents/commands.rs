@@ -2,7 +2,7 @@
 //! same services as the model tools (`tools`), with `Actor::User` and `Grant::User`.
 use super::agents::{self, direct_id, training_id};
 use super::org::Org;
-use super::{mandates, memory, messages, packages, profile, runtime, Actor, Ctx, Grant};
+use super::{clients, mandates, memory, messages, packages, profile, runtime, Actor, Ctx, Grant};
 use crate::permissions::{Mode, Permissions};
 use crate::AppState;
 use serde_json::{json, Value};
@@ -119,6 +119,41 @@ pub async fn team_chat_open(app: AppHandle, state: State<'_, AppState>) -> Res<S
     let chat = agents::team_chat(&ctx(&state, &owner))?;
     chats_changed(&app, &state, &owner, &[chat.clone()]);
     Ok(chat)
+}
+
+/// The user takes back a project chat an agent follows: it is a plain chat again and the agent's
+/// running tasks there end as cancelled (reported to the bosses that delegated them).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_release_chat(app: AppHandle, state: State<'_, AppState>, conversation_id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    let ids = [conversation_id.clone()];
+    if running(&state, &ids) { return Err("chat_in_progress".into()); }
+    let _save = state.history_save_lock.lock().await;
+    if running(&state, &ids) { return Err("chat_in_progress".into()); }
+    let agent = super::assign::followed(&state.data.lock().unwrap(), &conversation_id).ok_or("chat_not_followed")?;
+    state.store.edit_conversation(&owner, &conversation_id, |c| c.agent_id = None)?;
+    let reports = state.store.db(&owner)?.write(|tx| messages::close_tasks(tx, &agent, &conversation_id, "cancelled", "L'utente ha ripreso la chat."))?;
+    for sent in reports { messages::deliver_later(&app, &owner, sent); }
+    super::review::forget(&owner, &conversation_id);
+    chats_changed(&app, &state, &owner, &ids);
+    changed(&app, &[&agent]);
+    Ok(json!({"conversation_id": conversation_id, "released": agent}))
+}
+
+/// The user ends the current session of an agent's direct chat: the next message starts a new one, and the
+/// agent gets the earlier sessions as a summary.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_close_session(app: AppHandle, state: State<'_, AppState>, conversation_id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    let ids = [conversation_id.clone()];
+    if running(&state, &ids) { return Err("chat_in_progress".into()); }
+    let _save = state.history_save_lock.lock().await;
+    if running(&state, &ids) { return Err("chat_in_progress".into()); }
+    let saved = super::sessions::close(&state.store, &owner, &conversation_id)?;
+    let starts = super::sessions::starts(&saved.messages);
+    runtime::refresh_cache(&state, &owner, Some(saved));
+    runtime::emit_chat(&app, &owner, &conversation_id);
+    Ok(json!({"conversation_id": conversation_id, "sessions": starts}))
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -317,4 +352,45 @@ pub fn agent_package_reject(app: AppHandle, state: State<'_, AppState>, package_
     let ids: Vec<&str> = package["changes"].as_array().into_iter().flatten().filter_map(|c| c["agent_id"].as_str()).collect();
     changed(&app, &ids);
     Ok(package)
+}
+
+/// Client registry (`clients`): the agents write it, the user inspects and corrects it.
+#[tauri::command(rename_all = "snake_case")]
+pub fn clients_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
+    let owner = owner(&state)?;
+    state.store.db(&owner)?.read(clients::list)
+}
+
+fn clients_changed(app: &AppHandle, ids: &[&str]) { let _ = tauri::Emitter::emit(app, "clients-changed", json!({"ids": ids})); }
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn client_update(app: AppHandle, state: State<'_, AppState>, id: String, name: Option<String>, role: Option<String>) -> Res<()> {
+    let owner = owner(&state)?;
+    state.store.db(&owner)?.write(|tx| clients::update(tx, &id, name.as_deref(), role.as_deref()))?;
+    clients_changed(&app, &[&id]);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn client_delete(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let owner = owner(&state)?;
+    state.store.db(&owner)?.write(|tx| clients::delete(tx, &id))?;
+    clients_changed(&app, &[&id]);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn client_trait_delete(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let owner = owner(&state)?;
+    let client = state.store.db(&owner)?.write(|tx| clients::delete_trait(tx, &id))?;
+    clients_changed(&app, &[&client]);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn client_unlink(app: AppHandle, state: State<'_, AppState>, id: String, project_id: String) -> Res<()> {
+    let owner = owner(&state)?;
+    state.store.db(&owner)?.write(|tx| clients::unlink(tx, &id, &project_id))?;
+    clients_changed(&app, &[&id]);
+    Ok(())
 }

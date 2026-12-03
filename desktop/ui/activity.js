@@ -535,11 +535,11 @@ function renderActivity() {
     activity.conversationId = state.activeConversationId;activity.selected = null;activity.filter = 'all';
     // v3: Super agent chats (direct, training, team) open without the summary dock, as in screen-01 and screen-05; the toggle still opens it.
     const opened = activeConversation()?.conversation;
-    activity.visible = !opened?.agent_id && opened?.type !== 'team_management';
+    activity.visible = !(window.saAgents?.isAgentChat?.(opened) ?? (!!opened?.agent_id || opened?.type === 'team_management'));
     for (const tab of browserPage.tabs.filter(tab => tab.section)) {tab.selected = null;tab.filter = 'all';tab.scroll = 0;}
     if (state.activeConversationId) {refreshActivityShells(state.activeConversationId);refreshPermissionRequests(state.activeConversationId);refreshQuestions(state.activeConversationId);}
   }
-  if (!grillPanel.visited.has(state.activeConversationId)) queueMicrotask(grillPanelChatChanged); // v3:grill
+  if (grillPanel.chat !== (state.activeConversationId || null)) queueMicrotask(grillPanelChatChanged); // v3:grill
   activity.section = activePanelTab()?.section || null;
   renderBrowser();
   const dock = $('#activity-dock'), items = activityItems();

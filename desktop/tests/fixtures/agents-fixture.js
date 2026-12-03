@@ -287,7 +287,28 @@
       else {p.state = 'applied';p.errors = [];}
       return clone(p);},
     agent_package_reject:({package_id}) => {const p = packages[package_id];if (!p) throw 'package_not_found';p.state = 'rejected';return clone(p);},
+    // Flow A: «Rilascia» on a project chat an agent follows.
+    agent_release_chat:({conversation_id}) => {
+      const chat = (window.__agentsData?.projects || []).flatMap(p => p.conversations).find(c => c.id === conversation_id);
+      if (!chat?.agent_id) throw 'chat_not_followed';
+      const released = chat.agent_id;chat.agent_id = null;
+      return {conversation_id, released};
+    },
+    // The client registry: written by the agents' observer, the user can only correct it.
+    clients_list:() => clone(clients.filter(c => !c.deleted).map(({deleted, ...c}) => ({...c, traits:c.traits.filter(t => !t.removed)}))),
+    client_update:({id, name, role}) => {const c = client(id);
+      if (name !== undefined) {if (!String(name).trim()) throw 'invalid_name';if (clients.some(o => o !== c && !o.deleted && o.name.toLowerCase() === name.trim().toLowerCase())) throw 'client_exists';c.name = name.trim();}
+      if (role !== undefined) c.role = String(role).trim();
+      clientsChanged([id]);return null;},
+    client_delete:({id}) => {client(id).deleted = true;clientsChanged([id]);return null;},
+    client_trait_delete:({id}) => {const c = clients.find(o => o.traits.some(t => t.id === id));if (!c) throw 'trait_not_found';
+      c.traits.find(t => t.id === id).removed = true;clientsChanged([c.id]);return null;},
+    client_unlink:({id, project_id}) => {const c = client(id);c.projects = c.projects.filter(p => p !== project_id);clientsChanged([id]);return null;},
+    agent_close_session:({conversation_id}) => ({conversation_id, closed:true}),
   };
+  const clients = fx.clients = [];
+  const client = id => {const c = clients.find(o => o.id === id && !o.deleted);if (!c) throw 'client_not_found';return c;};
+  const clientsChanged = ids => window.__emit?.('clients-changed', {ids});
   fx.messages = messages;
   fx.sessions = sessions;
   fx.packages = packages;

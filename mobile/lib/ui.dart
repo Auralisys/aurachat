@@ -178,49 +178,184 @@ class GlassSurface extends StatelessWidget {
     final opaque =
         MediaQuery.highContrastOf(context) ||
         MediaQuery.accessibleNavigationOf(context);
-    final tint = emphasized ? bubble : ink;
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
+    if (opaque) {
+      return ClipRRect(
         borderRadius: borderRadius,
-        color: opaque ? tint : null,
-        gradient: opaque
-            ? null
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.alphaBlend(
-                    Colors.white.withValues(alpha: .12),
-                    tint.withValues(alpha: .82),
-                  ),
-                  Color.alphaBlend(
-                    Colors.white.withValues(alpha: .025),
-                    tint.withValues(alpha: .82),
-                  ),
-                ],
-              ),
-        border: Border.all(
-          color: (emphasized ? orchid : textColor).withValues(
-            alpha: opaque
-                ? .7
-                : emphasized
-                ? .24
-                : .1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            color: emphasized ? bubble : panel,
+            border: Border.all(
+              color: (emphasized ? orchid : textColor).withValues(alpha: .7),
+            ),
+          ),
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      );
+    }
+    // iOS dark material: the blurred backdrop is darkened and saturated, not
+    // covered, so the colour of what passes under still shows through; a
+    // half-strength grey and a hairline rim lit from above sit on top.
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: _material,
+        child: CustomPaint(
+          foregroundPainter: _SpecularRim(
+            borderRadius,
+            emphasized ? orchid : Colors.white,
+          ),
+          child: ColoredBox(
+            color: (emphasized ? bubble : glass).withValues(alpha: .5),
+            child: Material(type: MaterialType.transparency, child: child),
           ),
         ),
       ),
-      child: Material(type: MaterialType.transparency, child: child),
-    );
-    return ClipRRect(
-      borderRadius: borderRadius,
-      child: opaque
-          ? surface
-          : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-              child: surface,
-            ),
     );
   }
+}
+
+/// iOS dark-material grey (systemGray3 dark).
+const glass = Color(0xff48484a);
+
+// Dimming to 22% keeps muted text above 4.5:1 even over a white backdrop.
+final _material = ImageFilter.compose(
+  outer: ColorFilter.matrix(_saturateDim(1.8, .22)),
+  inner: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+);
+
+List<double> _saturateDim(double saturation, double scale) {
+  const luma = [.2126, .7152, .0722];
+  return [
+    for (var row = 0; row < 3; row++) ...[
+      for (var col = 0; col < 3; col++)
+        scale * (luma[col] * (1 - saturation) + (row == col ? saturation : 0)),
+      0,
+      0,
+    ],
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+}
+
+/// iOS scroll edge effect: content blurs and dims progressively where it
+/// passes under a floating header (top inset) or composer (bottom inset).
+class ScrollEdges extends StatelessWidget {
+  const ScrollEdges({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.paddingOf(context);
+    if (MediaQuery.highContrastOf(context) ||
+        MediaQuery.accessibleNavigationOf(context) ||
+        insets.top + insets.bottom == 0) {
+      return child;
+    }
+    return Stack(
+      children: [
+        child,
+        if (insets.top > 0)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: insets.top,
+            child: const _EdgeBlur(top: true),
+          ),
+        if (insets.bottom > 0)
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: insets.bottom,
+            child: const _EdgeBlur(top: false),
+          ),
+      ],
+    );
+  }
+}
+
+class _EdgeBlur extends StatelessWidget {
+  const _EdgeBlur({required this.top});
+  final bool top;
+
+  @override
+  Widget build(BuildContext context) {
+    final edge = top ? Alignment.topCenter : Alignment.bottomCenter;
+    final inner = top ? Alignment.bottomCenter : Alignment.topCenter;
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Two nested bands approximate a blur that grows toward the edge.
+          // A light outer band keeps the sharp-to-blurred seam invisible.
+          for (final (extent, sigma) in const [(1.0, 1.2), (.6, 6.0)])
+            Align(
+              alignment: edge,
+              child: FractionallySizedBox(
+                widthFactor: 1,
+                heightFactor: extent,
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: edge,
+                end: inner,
+                colors: [
+                  ink.withValues(alpha: .82),
+                  ink.withValues(alpha: .4),
+                  ink.withValues(alpha: 0),
+                ],
+                stops: const [0, .55, 1],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SpecularRim extends CustomPainter {
+  const _SpecularRim(this.radius, this.light);
+  final BorderRadius radius;
+  final Color light;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRRect(
+      radius.toRRect(rect).deflate(.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            light.withValues(alpha: .24),
+            light.withValues(alpha: .04),
+            light.withValues(alpha: .09),
+          ],
+          stops: const [0, .55, 1],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SpecularRim old) =>
+      old.radius != radius || old.light != light;
 }
 
 ButtonStyle glassButtonStyle() =>
@@ -1227,6 +1362,14 @@ class _LibrarySearchState extends State<LibrarySearch> {
   );
 }
 
+/// Session-local navigation state, independent for the home and the drawer.
+class LibraryFolds {
+  LibraryFolds({bool recentsOpen = true})
+    : closed = {if (!recentsOpen) LibraryScope.chats};
+  final Set<LibraryScope> closed;
+  final projects = <String>{};
+}
+
 class ChatLibrary extends StatefulWidget {
   const ChatLibrary({
     super.key,
@@ -1239,6 +1382,8 @@ class ChatLibrary extends StatefulWidget {
     this.query = '',
     this.scope = LibraryScope.all,
     this.working = const {},
+    this.folds,
+    this.drawerHeader,
   });
   final Map<String, dynamic> projects;
   final List<Map<String, dynamic>> chats;
@@ -1246,7 +1391,9 @@ class ChatLibrary extends StatefulWidget {
   /// Live Super agents by id (`ChatIndex.agents`).
   final Map<String, Map<String, dynamic>> agents;
   final ValueChanged<Map<String, dynamic>> onSelect;
-  final ValueChanged<String?> onNew;
+  final ValueChanged<String?>? onNew;
+  final LibraryFolds? folds;
+  final Widget? drawerHeader;
   final String? selectedId;
   final String query;
   final LibraryScope scope;
@@ -1256,11 +1403,57 @@ class ChatLibrary extends StatefulWidget {
 }
 
 class _ChatLibraryState extends State<ChatLibrary> {
-  final expanded = <String>{};
+  final searchProjects = <String>{};
+
+  bool open(LibraryScope section) =>
+      widget.folds?.closed.contains(section) != true;
+
+  Widget heading(LibraryScope section, String label) {
+    final title = Text(
+      label,
+      style: const TextStyle(
+        color: muted,
+        fontSize: 14,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final folds = widget.folds;
+    if (folds == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+        child: title,
+      );
+    }
+    return Semantics(
+      button: true,
+      expanded: open(section),
+      child: ListTile(
+        minTileHeight: 48,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+        title: title,
+        trailing: Icon(
+          open(section) ? Icons.expand_more : Icons.chevron_right,
+          size: 20,
+        ),
+        onTap: () => setState(() {
+          if (!folds.closed.remove(section)) folds.closed.add(section);
+        }),
+      ),
+    );
+  }
 
   /// Agents by `position`, each with its direct chat (null until the PC
   /// publishes it) and its other chats; then the team chat, if any.
   List<Widget> agentSection(String query) {
+    if (!open(LibraryScope.agents)) {
+      return [
+        if (widget.drawerHeader != null ||
+            widget.agents.isNotEmpty ||
+            widget.chats.any((c) => c['type'] == 'team_management'))
+          heading(LibraryScope.agents, 'Super agents'),
+      ];
+    }
     bool matches(Map<String, dynamic> chat) =>
         (chat['title'] ?? '').toString().toLowerCase().contains(query);
     final agents = widget.agents.values.toList()
@@ -1282,7 +1475,13 @@ class _ChatLibraryState extends State<ChatLibrary> {
           .where((c) => c['id'] == '$id-direct')
           .firstOrNull;
       final others = widget.chats
-          .where((c) => c['agent_id'] == id && c['id'] != '$id-direct')
+          .where(
+            (c) =>
+                agentChat(c) &&
+                c['type'] != 'team_management' &&
+                c['agent_id'] == id &&
+                c['id'] != '$id-direct',
+          )
           .toList();
       final nameMatches = (name ?? '').toLowerCase().contains(query);
       final shownOthers = query.isEmpty || nameMatches
@@ -1382,21 +1581,13 @@ class _ChatLibraryState extends State<ChatLibrary> {
         ),
       );
     }
-    if (rows.isEmpty) return const [];
+    if (rows.isEmpty && widget.drawerHeader == null) return const [];
     return [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
-        child: Text(
-          'Super agents',
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.3,
-            fontWeight: FontWeight.w600,
-            color: muted,
-          ),
-        ),
-      ),
-      ...rows,
+      heading(LibraryScope.agents, 'Super agents'),
+      if (rows.isEmpty)
+        const ListTile(title: Text('Nessun Super agent.'))
+      else
+        ...rows,
       const SizedBox(height: 16),
     ];
   }
@@ -1404,6 +1595,8 @@ class _ChatLibraryState extends State<ChatLibrary> {
   @override
   Widget build(BuildContext context) {
     final query = widget.query.trim().toLowerCase();
+    final drawer = widget.drawerHeader != null;
+    final expanded = widget.folds?.projects ?? searchProjects;
     // Agent and team chats live in the agents section only (contracts §4.6).
     final chats = widget.chats.where((c) => !agentChat(c)).toList();
     final matches = chats
@@ -1421,7 +1614,9 @@ class _ChatLibraryState extends State<ChatLibrary> {
               matches.any((c) => c['project_id'] == p.key),
         )
         .toList();
-    final recent = widget.scope == LibraryScope.chats
+    final recent = drawer
+        ? matches.take(12)
+        : widget.scope == LibraryScope.chats
         ? matches
         : matches.where((c) => c['project_id'] == null).toList();
     final agentRows =
@@ -1432,6 +1627,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
+        ?widget.drawerHeader,
         ...agentRows,
         if (widget.scope == LibraryScope.agents && agentRows.isEmpty)
           const ListTile(title: Text('Nessun agente trovato.')),
@@ -1439,98 +1635,97 @@ class _ChatLibraryState extends State<ChatLibrary> {
           const ListTile(title: Text('Nessun progetto trovato.')),
         if ((widget.scope == LibraryScope.all ||
                 widget.scope == LibraryScope.projects) &&
-            projects.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
-            child: Text(
-              'Progetti',
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
-                color: muted,
-              ),
-            ),
-          ),
-          ...projects.map((p) {
-            final open = expanded.contains(p.key) || query.isNotEmpty;
-            final children = chats
-                .where(
-                  (c) =>
-                      c['project_id'] == p.key &&
-                      (query.isEmpty ||
-                          matches.contains(c) ||
-                          p.value['name'].toString().toLowerCase().contains(
-                            query,
-                          )),
-                )
-                .toList();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                        ),
-                        minLeadingWidth: 22,
-                        horizontalTitleGap: 12,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        leading: AuraGlyph(
-                          open ? 'folder_open' : 'folder_closed',
-                          size: 22,
-                        ),
-                        title: Text(
-                          p.value['name'] ?? 'Progetto',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16, height: 1.3),
-                        ),
-                        onTap: () => setState(
-                          () => open
-                              ? expanded.remove(p.key)
-                              : expanded.add(p.key),
+            (projects.isNotEmpty || drawer)) ...[
+          heading(LibraryScope.projects, 'Progetti'),
+          if (open(LibraryScope.projects) && projects.isEmpty)
+            const ListTile(title: Text('Nessun progetto sul PC.')),
+          if (open(LibraryScope.projects))
+            ...projects.map((p) {
+              final open = expanded.contains(p.key) || query.isNotEmpty;
+              final children = chats
+                  .where(
+                    (c) =>
+                        c['project_id'] == p.key &&
+                        (query.isEmpty ||
+                            matches.contains(c) ||
+                            p.value['name'].toString().toLowerCase().contains(
+                              query,
+                            )),
+                  )
+                  .toList();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          minLeadingWidth: 22,
+                          horizontalTitleGap: 12,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          leading: AuraGlyph(
+                            open ? 'folder_open' : 'folder_closed',
+                            size: 22,
+                          ),
+                          title: Text(
+                            p.value['name'] ?? 'Progetto',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16, height: 1.3),
+                          ),
+                          onTap: () => setState(
+                            () => open
+                                ? expanded.remove(p.key)
+                                : expanded.add(p.key),
+                          ),
                         ),
                       ),
-                    ),
-                    if (open)
-                      RoundButton(
-                        compact: true,
-                        label: 'Nuova chat in ${p.value['name']}',
-                        onPressed: () => widget.onNew(p.key),
-                        icon: Icons.edit_outlined,
-                        glyph: const AuraGlyph('new_chat', size: 22),
-                      ),
-                  ],
-                ),
-                projectExpansion(
-                  context,
-                  !open
-                      ? const SizedBox(width: double.infinity)
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: children.isEmpty
-                              ? [
-                                  const Padding(
-                                    padding: EdgeInsets.fromLTRB(44, 12, 4, 16),
-                                    child: Text(
-                                      'Nessuna chat in questo progetto.',
-                                      style: TextStyle(color: muted),
+                      if (open)
+                        RoundButton(
+                          compact: true,
+                          label: 'Nuova chat in ${p.value['name']}',
+                          onPressed: widget.onNew == null
+                              ? null
+                              : () => widget.onNew!(p.key),
+                          icon: Icons.edit_outlined,
+                          glyph: const AuraGlyph('new_chat', size: 22),
+                        ),
+                    ],
+                  ),
+                  projectExpansion(
+                    context,
+                    !open
+                        ? const SizedBox(width: double.infinity)
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: children.isEmpty
+                                ? [
+                                    const Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        44,
+                                        12,
+                                        4,
+                                        16,
+                                      ),
+                                      child: Text(
+                                        'Nessuna chat in questo progetto.',
+                                        style: TextStyle(color: muted),
+                                      ),
                                     ),
-                                  ),
-                                ]
-                              : children
-                                    .map((c) => chatRow(c, indent: 40))
-                                    .toList(),
-                        ),
-                ),
-              ],
-            );
-          }),
+                                  ]
+                                : children
+                                      .map((c) => chatRow(c, indent: 40))
+                                      .toList(),
+                          ),
+                  ),
+                ],
+              );
+            }),
           const SizedBox(height: 16),
         ],
         if (widget.scope == LibraryScope.all ||
@@ -1538,31 +1733,27 @@ class _ChatLibraryState extends State<ChatLibrary> {
           Row(
             children: [
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Text(
-                    query.isEmpty && widget.scope != LibraryScope.chats
-                        ? 'Recenti'
-                        : 'Conversazioni',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      height: 1.3,
-                      fontWeight: FontWeight.w600,
-                      color: muted,
-                    ),
-                  ),
+                child: heading(
+                  LibraryScope.chats,
+                  query.isEmpty && widget.scope != LibraryScope.chats
+                      ? 'Recenti'
+                      : 'Conversazioni',
                 ),
               ),
-              RoundButton(
-                compact: true,
-                label: 'Nuova chat',
-                onPressed: () => widget.onNew(null),
-                icon: Icons.edit_outlined,
-                glyph: const AuraGlyph('new_chat', size: 22),
-              ),
+              if (!drawer)
+                RoundButton(
+                  compact: true,
+                  label: 'Nuova chat',
+                  onPressed: widget.onNew == null
+                      ? null
+                      : () => widget.onNew!(null),
+                  icon: Icons.edit_outlined,
+                  glyph: const AuraGlyph('new_chat', size: 22),
+                ),
             ],
           ),
-          if (recent.isEmpty &&
+          if (open(LibraryScope.chats) &&
+              recent.isEmpty &&
               (query.isEmpty ||
                   widget.scope == LibraryScope.chats ||
                   projects.isEmpty && agentRows.isEmpty))
@@ -1575,7 +1766,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
                 style: const TextStyle(color: muted),
               ),
             ),
-          ...recent.map(chatRow),
+          if (open(LibraryScope.chats)) ...recent.map(chatRow),
         ],
       ],
     );

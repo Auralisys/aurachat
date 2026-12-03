@@ -51,7 +51,7 @@ pub(crate) fn card(agent: &str, who: &Identity, status: &str, text: &str, error:
     card
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max { return text.into(); }
     let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
     clipped.push('…');
@@ -59,16 +59,19 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// The last messages before the mention, oldest first, within `EXCERPT_CHARS`.
-pub(crate) fn excerpt(history: &[ChatMessage]) -> String {
-    let earlier = &history[..history.len().saturating_sub(1)];
+pub(crate) fn excerpt(history: &[ChatMessage]) -> String { recent(&history[..history.len().saturating_sub(1)]) }
+
+/// The last messages, oldest first, within `EXCERPT_CHARS`; a message written by an agent names it.
+pub(crate) fn recent(messages: &[ChatMessage]) -> String {
     let mut lines = Vec::new();
     let mut used = 0;
-    for message in earlier.iter().rev().filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !m.content.trim().is_empty()).take(EXCERPT_MESSAGES) {
+    for message in messages.iter().rev().filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !m.content.trim().is_empty()).take(EXCERPT_MESSAGES) {
         let room = EXCERPT_CHARS.saturating_sub(used);
         if room < 40 { break; }
         let body = clip(message.content.trim(), room);
         used += body.chars().count();
-        lines.push(format!("{}: {body}", if message.role == "user" { "Utente" } else { "Assistente" }));
+        let who = match &message.author { Some(a) => format!("Agente {}", a.agent_id), None if message.role == "user" => "Utente".into(), None => "Assistente".into() };
+        lines.push(format!("{who}: {body}"));
     }
     lines.reverse();
     lines.join("\n")
@@ -106,13 +109,13 @@ pub(crate) struct Mention<'a> { pub app: &'a tauri::AppHandle, pub owner: &'a st
 
 /// The agent is shown typing while it answers; idle (or blocked by its budget) again on drop, also
 /// when the turn is stopped. An agent busy with its own turn keeps that activity.
-struct Typing<'a> { app: &'a tauri::AppHandle, db: &'a LocalDb, agent: &'a str, shown: bool }
+pub(crate) struct Typing<'a> { app: &'a tauri::AppHandle, db: &'a LocalDb, agent: &'a str, shown: bool }
 
 impl<'a> Typing<'a> {
-    fn start(app: &'a tauri::AppHandle, db: &'a LocalDb, agent: &'a str) -> Result<Self, String> {
+    pub(crate) fn start(app: &'a tauri::AppHandle, db: &'a LocalDb, agent: &'a str, chat: &str) -> Result<Self, String> {
         let busy = matches!(db.read(|c| runtime::current(c, agent))?["kind"].as_str(), Some("working" | "waiting" | "typing"));
         if !busy {
-            let typing = runtime::set_activity(db, agent, json!({"kind": "typing", "conversation_id": direct_id(agent), "since": now()}))?;
+            let typing = runtime::set_activity(db, agent, json!({"kind": "typing", "conversation_id": chat, "since": now()}))?;
             runtime::emit_activity(app, agent, &typing);
         }
         Ok(Self { app, db, agent, shown: !busy })
@@ -158,7 +161,7 @@ async fn answer_one<F: Fn(&str, &str) + Sync>(at: Mention<'_>, db: &LocalDb, cli
     }
     let profile = db.read(|c| runtime::system_for(c, agent))?.ok_or("agent_not_found")?;
     let choice = runtime::model_for(at.app, at.owner, agent)?;
-    let typing = Typing::start(at.app, db, agent)?;
+    let typing = Typing::start(at.app, db, agent, &direct_id(agent))?;
     let answered = runtime::complete(client, &choice, vec![json!({"role": "system", "content": system(profile, at.title)}),
         json!({"role": "user", "content": prompt(context, request, earlier)})]).await;
     if let Ok((_, usage)) = &answered {

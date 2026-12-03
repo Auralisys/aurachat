@@ -68,6 +68,39 @@ fn identity_is_validated_like_the_ui() {
 }
 
 #[test]
+fn avatar_url_is_validated_saved_cleared_and_added_to_old_databases() {
+    assert_eq!(validate::avatar_url(" https://x.test/a.png ").unwrap(), "https://x.test/a.png");
+    assert_eq!(validate::avatar_url("  ").unwrap(), "");
+    let long = format!("https://x.test/{}", "a".repeat(2048));
+    for bad in ["ftp://x.test/a.png", "javascript:alert(1)", "data:image/png;base64,AA", "https://", "https://x.test/a b.png", long.as_str()] {
+        assert_eq!(validate::avatar_url(bad).unwrap_err(), "invalid_avatar_url", "{bad}");
+    }
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let made = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada", "avatar_url": "https://x.test/ada.png"}), None, None).unwrap();
+    let id = made["id"].as_str().unwrap();
+    assert_eq!((made["avatar_url"].as_str(), made["avatar_text"].as_str()), (Some("https://x.test/ada.png"), Some("A")));
+    let doc = super::identity_doc(&cx.db().unwrap(), id).unwrap().unwrap().0;
+    assert_eq!(doc["avatar_url"], "https://x.test/ada.png");
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, id, &json!({"avatar_url": "javascript:x"}), None).unwrap_err(), "invalid_avatar_url");
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, id, &json!({"avatar_url": null}), None).unwrap()["avatar_url"], "");
+
+    let path = std::env::temp_dir().join(format!("aurachat-avatar-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let old = super::SCHEMA.replace("avatar_url TEXT NOT NULL DEFAULT '', ", "");
+    assert_ne!(old, super::SCHEMA);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(&old).unwrap();
+    conn.execute("INSERT INTO agents(id,name,created_at,updated_at) VALUES('a_old','Bea',1,1)", []).unwrap();
+    drop(conn);
+    let db = crate::localdb::LocalDb::open(&path).unwrap();
+    assert_eq!(db.read(|c| c.query_row("SELECT avatar_url FROM agents WHERE id='a_old'", [], |r| r.get::<_, String>(0))).unwrap(), "");
+    drop(db);
+    crate::localdb::LocalDb::open(&path).unwrap();
+    for suffix in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{}{suffix}", path.display())); }
+}
+
+#[test]
 fn create_is_idempotent_and_owns_fixed_chats() {
     let s = store();
     let cx = Ctx::new(&s, UID);
@@ -492,7 +525,7 @@ fn memory_search_uses_fts_and_skips_expired_and_superseded() {
     assert_eq!(memory::add(&cx, &Actor::User, &id, &json!({"body": "x", "supersedes": pdf})).unwrap_err(), "memory_superseded");
     memory::forget(&cx, &Actor::User, &id, &unrelated).unwrap();
     assert!(found(Some("lunedì"), None).is_empty());
-    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "cosa preferisce il cliente?", None)).unwrap().unwrap();
+    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "cosa preferisce il cliente?", None, &[])).unwrap().unwrap();
     let memory = context.memory.unwrap();
     assert!(memory.contains("Markdown"));
     assert!(memory.contains("report brevi (source: conversation_id c1, message_index 2)"), "the model can cite a memory's message in ask_user why_ref");
@@ -563,9 +596,9 @@ fn turns_record_the_profile_version_and_inject_the_profile() {
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
     assert!(AgentTurn::start(db.clone(), None, UID, "plain-chat").unwrap().is_none());
 
-    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "ciao", None)).unwrap().unwrap();
+    let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "ciao", None, &[])).unwrap().unwrap();
     assert!(context.system.contains("Active profile, version 1") && context.system.contains("- Firma sempre come Ada"));
-    let coach_context = db.read(|c| runtime::context_for(c, &training_id(&id), "ciao", None)).unwrap().unwrap();
+    let coach_context = db.read(|c| runtime::context_for(c, &training_id(&id), "ciao", None, &[])).unwrap().unwrap();
     assert!(coach_context.system.starts_with("You are AuraChat, training"));
 
     agents::set_state(&cx, &Actor::User, &Grant::User, &id, "paused", None).unwrap();
@@ -729,6 +762,78 @@ fn pm_timers_wait_for_a_paused_agent_and_die_with_a_deleted_one() {
     assert_eq!(count(), 0, "the timer of an unknown agent is dropped");
 }
 
+#[test]
+fn checks_run_once_or_periodically_and_stop() {
+    use super::checks::{cancel, schedule, take};
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Rodrigo", None);
+    let (db, chat) = (cx.db().unwrap(), direct_id(&a));
+    let asked = say(&cx, &chat, message("user", "Aggiornami ogni 5 minuti", None));
+    let check = |args: Value| schedule(&db, &a, &chat, &args, Some(&asked));
+    let id = |args: Value| check(args).unwrap()["check_id"].as_str().unwrap().to_string();
+    let timer = |id: &str| db.read(|c| super::timers::due(c, i64::MAX)).unwrap().into_iter().find(|t| t.id == id);
+    let run = |id: &str, busy: bool| take(&db, &timer(id).unwrap(), busy).unwrap();
+
+    let relayed = json!({"conversation_id": chat, "message_index": 0, "from_agent": a});
+    for request in [None, Some(&relayed)] {
+        assert_eq!(schedule(&db, &a, &chat, &json!({"instruction": "x", "in_minutes": 5}), request).unwrap_err(), "user_request_required");
+    }
+    assert_eq!(check(json!({"instruction": "x"})).unwrap_err(), "in_minutes_required");
+    assert_eq!(check(json!({"instruction": " ", "in_minutes": 5})).unwrap_err(), "instruction_required");
+    assert_eq!(check(json!({"instruction": "x", "every_minutes": 0})).unwrap_err(), "invalid_every_minutes");
+    assert_eq!(check(json!({"instruction": "x", "in_minutes": 5, "times": 2})).unwrap_err(), "times_needs_every_minutes");
+    assert_eq!(check(json!({"instruction": "x", "at": "25:00"})).unwrap_err(), "invalid_at");
+    assert_eq!(check(json!({"instruction": "x", "at": "13:30", "in_minutes": 5})).unwrap_err(), "at_or_in_minutes");
+    let timed = check(json!({"instruction": "Update generale", "at": "13:30"})).unwrap();
+    assert!(timed["first_local"].as_str().unwrap().ends_with(" 13:30"));
+    cancel(&db, &a, &chat, &json!({"check_id": timed["check_id"]})).unwrap();
+
+    let once = id(json!({"instruction": "Com'è la build?", "in_minutes": 30}));
+    assert_eq!(timer(&once).unwrap().spec, "once");
+    assert_eq!(run(&once, true), None);
+    assert!(timer(&once).is_some(), "a busy chat delays a one-shot check");
+    let (to, text) = run(&once, false).unwrap();
+    assert_eq!(to, chat);
+    assert!(text.contains("Com'è la build?") && text.contains(&once) && !text.contains("cancel_check"));
+    assert!(timer(&once).is_none(), "a one-shot check runs once");
+
+    let every = id(json!({"instruction": "Stato delle chat?", "every_minutes": 5, "times": 2}));
+    assert_eq!(timer(&every).unwrap().spec, "every:5");
+    agents::set_state(&cx, &Actor::User, &Grant::User, &a, "paused", None).unwrap();
+    assert_eq!(run(&every, false), None);
+    agents::set_state(&cx, &Actor::User, &Grant::User, &a, "active", None).unwrap();
+    assert!(timer(&every).is_some(), "a paused agent skips the round, the check stays");
+    assert!(run(&every, false).unwrap().1.contains("1/2 · ogni 5 min"));
+    assert_eq!(timer(&every).unwrap().payload["runs"], 1);
+    assert!(run(&every, false).unwrap().1.contains("È l'ultimo"));
+    assert!(timer(&every).is_none(), "a periodic check stops after its runs");
+
+    let open = id(json!({"instruction": "Stato?", "every_minutes": 5}));
+    assert!(run(&open, false).unwrap().1.contains("cancel_check"));
+    let mut payload = timer(&open).unwrap().payload;
+    payload["until"] = json!(1);
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", [&open, &payload.to_string()]))).unwrap();
+    assert_eq!(run(&open, false), None);
+    assert!(timer(&open).is_none(), "a periodic check stops after its span");
+
+    let ids: Vec<String> = (0..5).map(|_| id(json!({"instruction": "x", "every_minutes": 5}))).collect();
+    assert_eq!(check(json!({"instruction": "x", "in_minutes": 5})).unwrap_err(), "too_many_checks");
+    assert_eq!(cancel(&db, &a, &chat, &json!({"check_id": "nope"})).unwrap_err(), "check_not_found");
+    assert_eq!(cancel(&db, &a, &chat, &json!({"check_id": ids[0]})).unwrap(), json!({"cancelled": 1}));
+    let elsewhere = schedule(&db, &a, "other", &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
+    assert_eq!(cancel(&db, &a, &chat, &json!({})).unwrap(), json!({"cancelled": 4}), "without an id only this chat's checks stop");
+    assert_eq!(run(&elsewhere, false), None);
+    assert!(timer(&elsewhere).is_none(), "a chat the agent does not act in drops the check");
+
+    let gone = schedule(&db, "gone", &chat, &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
+    assert_eq!(run(&gone, false), None);
+    assert!(timer(&gone).is_none(), "the check of a deleted agent is dropped");
+    let last = id(json!({"instruction": "x", "in_minutes": 5}));
+    agents::delete(&cx, &Actor::User, &Grant::User, &a, None).unwrap();
+    assert!(timer(&last).is_none(), "deleting the agent deletes its checks");
+}
+
 // §12 — `@` mentions.
 
 #[test]
@@ -743,6 +848,12 @@ fn mentions_are_validated_and_deduplicated() {
     assert_eq!(parse_mentions(Some(json!("a_1"))).unwrap_err(), "invalid_mentions");
     let many: Vec<Value> = (0..=MAX_MENTIONS).map(|i| json!({"kind": "agent", "agent_id": format!("a_{i}")})).collect();
     assert_eq!(parse_mentions(Some(json!(many))).unwrap_err(), "too_many_mentions");
+    // `#` projects: validated on their own id, counted apart from agents.
+    let mixed = parse_mentions(Some(json!([{"kind": "project", "project_id": "p_1"}, {"kind": "agent", "agent_id": "p_1"}, {"kind": "project", "project_id": "p_1"}]))).unwrap();
+    assert_eq!(mixed, [crate::llm::Mention::project("p_1"), crate::llm::Mention::agent("p_1")]);
+    assert_eq!(parse_mentions(Some(json!([{"kind": "project", "agent_id": "a"}]))).unwrap_err(), "invalid_mentions");
+    let projects: Vec<Value> = (0..=crate::llm::MAX_PROJECT_MENTIONS).map(|i| json!({"kind": "project", "project_id": format!("p_{i}")})).collect();
+    assert_eq!(parse_mentions(Some(json!(projects))).unwrap_err(), "too_many_mentions");
 }
 
 #[test]
@@ -753,9 +864,11 @@ fn mentions_round_trip_and_unknown_kinds_are_dropped() {
     let stored = serde_json::to_value(&m).unwrap();
     assert_eq!(stored["mentions"], json!([{"kind": "agent", "agent_id": "a_1"}]));
     let mut newer = stored.clone();
-    newer["mentions"] = json!([{"kind": "team", "agent_id": "t"}, {"kind": "agent", "agent_id": "a_1"}]);
+    newer["mentions"] = json!([{"kind": "team", "agent_id": "t"}, {"kind": "project", "agent_id": "a_1"}, {"kind": "agent", "agent_id": "a_1"}]);
     let read: ChatMessage = serde_json::from_value(newer).unwrap();
     assert_eq!(read.mentions, m.mentions);
+    m.mentions.push(crate::llm::Mention::project("p_1"));
+    assert_eq!(serde_json::to_value(&m).unwrap()["mentions"][1], json!({"kind": "project", "project_id": "p_1"}));
     let mut broken = stored;
     broken["mentions"] = json!("x");
     assert!(serde_json::from_value::<ChatMessage>(broken).unwrap().mentions.is_empty());
@@ -823,4 +936,174 @@ fn mention_card_has_the_contract_shape() {
         "avatar_color": "#5b8def", "status": "answered", "text": "Ciao", "conversation_id": direct_id("a_1")}));
     assert_eq!(card("a_1", &who, "failed", "", Some("no_api_key"))["error"], "no_api_key");
     assert_eq!(tools::card_event(&shown)["id"], "mention:a_1");
+}
+
+fn project(id: &str, name: &str, chats: Vec<crate::data::Conversation>) -> crate::data::Project {
+    crate::data::Project { id: id.into(), name: name.into(), source_folders: vec![], folders_by_device: Default::default(), repo_origins: vec![], conversations: chats }
+}
+
+fn chat(id: &str, agent: Option<&str>) -> crate::data::Conversation {
+    let mut chat = crate::data::Conversation::new(id, "Fix");
+    chat.agent_id = agent.map(str::to_string);
+    chat
+}
+
+#[test]
+fn a_project_chat_is_handed_to_one_mentioned_agent() {
+    use super::assign::{candidate, followed};
+    use crate::llm::Mention;
+    let tree = crate::data::ChatData {
+        projects: vec![project("p", "Centro cinofilo", vec![chat("c", None), chat("f", Some("a")), chat(&direct_id("a"), Some("a"))]),
+            project("q", " centro CINOFILO ", vec![])],
+        conversations: vec![chat("free", None)],
+    };
+    let m = |a: &str| Mention::agent(a);
+    assert_eq!(candidate(&tree, "c", &[m("a")]).as_deref(), Some("a"));
+    assert_eq!(candidate(&tree, "c", &[m("a"), m("a")]).as_deref(), Some("a"));
+    assert_eq!(candidate(&tree, "c", &[m("a"), m("b")]), None);
+    assert_eq!(candidate(&tree, "c", &[Mention::project("q"), m("a")]).as_deref(), Some("a"), "a tagged project is not an agent");
+    assert_eq!(candidate(&tree, "c", &[Mention::project("q")]), None);
+    assert_eq!(candidate(&tree, "free", &[m("a")]), None);
+    assert_eq!(candidate(&tree, "f", &[m("b")]), None);
+    assert_eq!((followed(&tree, "f").as_deref(), followed(&tree, "c"), followed(&tree, &direct_id("a"))), (Some("a"), None, None));
+    assert_eq!(tools::find_project(&tree, " q ").unwrap(), "q");
+    assert_eq!(tools::find_project(&tree, "centro cinofilo").unwrap_err(), "project_ambiguous");
+    assert_eq!(tools::find_project(&tree, "Altro").unwrap_err(), "project_not_found");
+}
+
+#[test]
+fn review_verdict_and_pending_summary() {
+    use super::review::{forget, request, take, verdict};
+    assert_eq!(verdict("APPROVATO\nHo controllato i test."), (Some(true), "Ho controllato i test.".into()));
+    assert_eq!(verdict("**Da rivedere**: manca il caso vuoto\nPoi riprova."), (Some(false), "manca il caso vuoto\nPoi riprova.".into()));
+    assert_eq!(verdict("Approved."), (Some(true), String::new()));
+    assert_eq!(verdict("Mi sembra ok"), (None, "Mi sembra ok".into()));
+    request("review-owner", "chat", "a", "Fix fatto");
+    assert_eq!(take("review-owner", "chat", "b"), None);
+    assert_eq!(take("review-owner", "chat", "a").as_deref(), Some("Fix fatto"));
+    assert_eq!(take("review-owner", "chat", "a"), None);
+    request("review-owner", "chat", "a", "Di nuovo");
+    forget("review-owner", "chat");
+    assert_eq!(take("review-owner", "chat", "a"), None);
+}
+
+#[test]
+fn tasks_close_in_the_chat_where_they_run() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Boss", None);
+    let report = create(&cx, "Report", Some(&boss));
+    let db = cx.db().unwrap();
+    db.write(|tx| {
+        tx.execute("INSERT INTO agent_tasks(id,agent_id,from_agent,title,state,kind,conversation_id,created_at,updated_at) VALUES
+            ('direct',?1,?2,'A','running','delegate',NULL,1,1),('project',?1,?2,'B','running','delegate','pc',1,1)", rusqlite::params![report, boss]).unwrap();
+        Ok(())
+    }).unwrap();
+    let state = |id: &str| db.read(|c| Ok(c.query_row("SELECT state FROM agent_tasks WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap())).unwrap();
+    let sent = db.write(|tx| messages::close_tasks(tx, &report, &direct_id(&report), "done", "Fatto")).unwrap();
+    assert_eq!((sent.len(), state("direct"), state("project")), (1, "done".to_string(), "running".to_string()));
+    let sent = db.write(|tx| messages::close_tasks(tx, &report, "pc", "cancelled", "")).unwrap();
+    assert_eq!((sent.len(), state("project")), (1, "cancelled".to_string()));
+    assert!(sent[0].text.contains("non completato"));
+}
+
+#[test]
+fn a_followed_project_chat_asks_for_a_review() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Patrizio", None);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Centro cinofilo", vec![chat("pc", Some(&a))])); Ok(()) }).unwrap();
+    let db = cx.db().unwrap();
+    let followed = db.read(|c| Ok(runtime::context_for(c, "pc", "", None, &[]).unwrap().unwrap().system)).unwrap();
+    assert!(followed.contains("\"Fix\" in the project \"Centro cinofilo\"") && followed.contains("request_review"));
+    let direct = db.read(|c| Ok(runtime::context_for(c, &direct_id(&a), "", None, &[]).unwrap().unwrap().system)).unwrap();
+    assert!(direct.contains("Centro cinofilo (p)") && direct.contains("open_project_chat") && !direct.contains("request_review"));
+
+    // «Contesto di X» lists the handed chat with the chats it follows, once even when `follow_chat` follows it too.
+    let follows = || (db.read(|c| Ok(agents::detail(c, &a))).unwrap().unwrap()["follows"].clone(), agent(&cx, &a)["follows"].clone());
+    assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "following"}]), json!(1)));
+    db.write(|tx| crate::localdb::sql(tx.execute("INSERT INTO agent_follows(agent_id, conversation_id, state, updated_at) VALUES(?1, 'pc', 'active', 1)", [&a]))).unwrap();
+    assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "active"}]), json!(1)));
+}
+// `#` projects and the client registry.
+
+#[test]
+fn tagged_projects_reach_the_agent_context() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Rodrigo", None);
+    s.edit_tree(UID, |tree| {
+        tree.projects.push(project("p", "Centro cinofilo", vec![chat("pc", None)]));
+        tree.projects.push(project("q", "SP Tempio", vec![]));
+        Ok(())
+    }).unwrap();
+    let mut old = message("user", "#Centro cinofilo", None);
+    old.mentions = vec![crate::llm::Mention::project("p")];
+    let mut new = message("user", "#SP Tempio e #Centro cinofilo", None);
+    new.mentions = vec![crate::llm::Mention::project("q"), crate::llm::Mention::agent("x"), crate::llm::Mention::project("p")];
+    let tagged = runtime::tagged_projects(&[old, message("assistant", "ok", None), new]);
+    assert_eq!(tagged, ["q", "p"]);
+    let db = cx.db().unwrap();
+    let system = db.read(|c| Ok(runtime::context_for(c, &direct_id(&a), "", None, &tagged).unwrap().unwrap().system)).unwrap();
+    assert!(system.contains("- SP Tempio (id q)\n- Centro cinofilo (id p), latest chats: \"Fix\"") && system.contains("open_project_chat"));
+    let unknown = db.read(|c| Ok(runtime::context_for(c, &direct_id(&a), "", None, &["gone".into()]).unwrap().unwrap().system)).unwrap();
+    assert!(!unknown.contains("tagged with #"));
+}
+
+#[test]
+fn the_client_registry_records_behaviour_within_limits() {
+    use super::clients::{apply, context_text, delete, delete_trait, list, parse, unlink};
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Centro cinofilo", vec![chat("pc", None)])); Ok(()) }).unwrap();
+    let db = cx.db().unwrap();
+    let run = |output: Value| db.write(|tx| apply(tx, &output, "a_1", "pc")).unwrap();
+    let all = || db.read(list).unwrap();
+
+    // No trait, no client; unknown projects and aspects are ignored.
+    assert!(run(json!({"clients": [{"name": "Arianna", "projects": ["p"]}]})).is_empty());
+    let made = run(parse("Ecco: {\"clients\": [{\"name\": \" Arianna \", \"role\": \"titolare\", \"projects\": [\"p\", \"nope\"], \"traits\": [
+        {\"aspect\": \"decisions\", \"body\": \"Decide solo dopo aver visto tre alternative.\", \"example\": \"ha chiesto altre due proposte\"},
+        {\"aspect\": \"mood\", \"body\": \"x\"}, {\"aspect\": \"irritates\", \"body\": \"  \"}]}]} fine"));
+    assert_eq!(made.len(), 1);
+    let id = made[0].clone();
+    let client = &all()[0];
+    assert_eq!((client["name"].as_str(), client["role"].as_str(), client["projects"].clone()), (Some("Arianna"), Some("titolare"), json!(["p"])));
+    assert_eq!(client["traits"].as_array().unwrap().len(), 1);
+    let first = client["traits"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(client["traits"][0]["source_ref"], json!({"conversation_id": "pc"}));
+
+    // Same name, same trait: nothing changes; a correction replaces the old trait.
+    assert!(run(json!({"clients": [{"name": "arianna", "traits": [{"aspect": "decisions", "body": "decide solo dopo aver visto tre alternative"}]}]})).is_empty());
+    run(json!({"clients": [{"id": id, "traits": [{"aspect": "decisions", "body": "Vuole sempre due alternative.", "replaces": first}]}]}));
+    let traits = all()[0]["traits"].clone();
+    assert_eq!((traits.as_array().unwrap().len(), traits[0]["body"].as_str()), (1, Some("Vuole sempre due alternative.")));
+
+    // At most 6 traits per run and per aspect.
+    let many: Vec<Value> = (0..9).map(|i| json!({"aspect": "communication", "body": format!("Tratto {i}")})).collect();
+    run(json!({"clients": [{"id": id, "traits": many}]}));
+    let count = |aspect: &str| all()[0]["traits"].as_array().unwrap().iter().filter(|t| t["aspect"] == aspect).count();
+    assert_eq!(count("communication"), 6);
+    run(json!({"clients": [{"id": id, "traits": [{"aspect": "communication", "body": "Tratto nuovo"}]}]}));
+    assert_eq!(count("communication"), 6);
+
+    // The agent's context: by project in scope, or by name in the request.
+    let by_project = db.read(|c| context_text(c, &["p".into()], "")).unwrap().unwrap();
+    assert!(by_project.contains("- Arianna, titolare") && by_project.contains("decisions: Vuole sempre due alternative."));
+    assert!(db.read(|c| context_text(c, &[], "Cosa pensa ARIANNA del logo?")).unwrap().is_some());
+    assert!(db.read(|c| context_text(c, &[], "nessuno")).unwrap().is_none());
+
+    // What the user removes stays removed.
+    let current = all()[0]["traits"][0]["id"].as_str().unwrap().to_string();
+    let body = all()[0]["traits"][0]["body"].as_str().unwrap().to_string();
+    db.write(|tx| delete_trait(tx, &current)).unwrap();
+    run(json!({"clients": [{"id": id, "traits": [{"aspect": "communication", "body": body}]}]}));
+    assert!(all()[0]["traits"].as_array().unwrap().iter().all(|t| t["id"] != current.as_str() && t["body"] != body.as_str()));
+    db.write(|tx| unlink(tx, &id, "p")).unwrap();
+    run(json!({"clients": [{"id": id, "projects": ["p"]}]}));
+    assert_eq!(all()[0]["projects"], json!([]));
+    db.write(|tx| delete(tx, &id)).unwrap();
+    assert!(run(json!({"clients": [{"name": "Arianna", "traits": [{"aspect": "convinces", "body": "Le demo dal vivo"}]}]})).is_empty());
+    assert!(all().is_empty());
+    assert_eq!(parse("niente"), Value::Null);
 }

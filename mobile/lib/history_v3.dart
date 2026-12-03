@@ -120,7 +120,12 @@ ChatIndex buildIndex({
 /// Agent chats and the team chat open from the agents section, not from
 /// projects or recents (contracts §4.6).
 bool agentChat(Map<String, dynamic> chat) =>
-    chat['agent_id'] is String || chat['type'] == 'team_management';
+    chat['type'] == 'team_management' ||
+    chat['type'] == 'training' ||
+    chat['agent_id'] is String &&
+        (chat['project_id'] == null ||
+            chat['id'] == '${chat['agent_id']}-direct' ||
+            (chat['type'] ?? 'chat') != 'chat');
 
 /// What the phone may show of a chat: its messages, or keep what it has.
 sealed class ReadPlan {

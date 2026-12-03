@@ -735,6 +735,15 @@ async fn chat_inner(
     // Registra il turno prima della richiesta, per poterlo fermare dallo stop.
     let (turn, stop) = chat_runs::Turn::start(&state.chat_runs, &uid, &conversation_id, if retry {0} else {llm::image_data_len(&attachments)});
     let guidance = turn.guidance();
+    // v3:agents — `@agent` alone in a plain project chat hands the chat to that agent, which acts from this turn.
+    if !retry {
+        let models: Vec<String> = user.models.keys().cloned().collect();
+        match super_agents::assign::on_mention(&state, &uid, &conversation_id, &mentions, &models).await {
+            Ok(Some(_)) => super_agents::runtime::emit_chat(&app, &uid, &conversation_id),
+            Ok(None) => {}
+            Err(error) => eprintln!("Super agent chat assignment: {error}"),
+        }
+    }
     let effective_model = state.data.lock().unwrap().find_conversation(&conversation_id).and_then(|c| c.model.clone()).unwrap_or_else(|| user.active_model.clone());
     let super_agent = state.data.lock().unwrap().find_conversation(&conversation_id).filter(|c| c.kind != "training").and_then(|c| c.agent_id.clone()); // v3:agents: AuraChat, not the agent, acts in a training chat
     let mc = user.models.get(&effective_model).ok_or("model_not_found")?;
@@ -766,10 +775,13 @@ async fn chat_inner(
     };
     // v3:agents §12 — `@` mentions are stored with the message; a retry answers its stored mentions.
     if !retry {
+        let mut mentions=mentions;
+        // `#` tags only projects that still exist.
+        { let tree=state.data.lock().unwrap(); mentions.retain(|m|m.kind!=llm::MentionKind::Project || tree.projects.iter().any(|p|p.id==m.project_id)); }
         user_message.mentions=mentions;
         if let Some(last)=history.last_mut() { last.mentions=user_message.mentions.clone(); }
     }
-    let mentioned:Vec<String>=user_message.mentions.iter().map(|m|m.agent_id.clone()).filter(|id|super_agent.as_ref()!=Some(id)).collect();
+    let mentioned:Vec<String>=llm::agent_mentions(&user_message.mentions).map(str::to_string).filter(|id|super_agent.as_ref()!=Some(id)).collect();
     // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
     // Mentioned agents answer instead of the chat's own agent, which then does not act.
     let agent_turn = if mentioned.is_empty() { super_agents::runtime::begin_turn(&app, &uid, &conversation_id)? } else { None };
@@ -953,6 +965,7 @@ async fn chat_inner(
             if let Some(turn) = &agent_turn { turn.stamp(&mut message); } // v3:agents
             conv.messages.push(message);
         }
+        if let (Some(event),Some(last))=(super_agents::sessions::usage_event(&usage),conv.messages.last_mut()) { last.activity.push(event); }
         conv.updated_at = data::now_millis();
         if usage.total_tokens > 0 && mentioned.is_empty() { conv.context_tokens = usage.total_tokens; }
         conv.usage.add(&usage);
@@ -1852,7 +1865,7 @@ pub fn run() {
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
             // v3:agents
-            ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject
+            ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agent_release_chat, super_agents::commands::agent_close_session, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject, super_agents::commands::clients_list, super_agents::commands::client_update, super_agents::commands::client_delete, super_agents::commands::client_trait_delete, super_agents::commands::client_unlink
             // v3:grill
             ,grill::grill_nodes, grill::grill_node_update
             // v3:registry

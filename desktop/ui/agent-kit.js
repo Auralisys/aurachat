@@ -78,6 +78,18 @@ function agentAvatar(agent, {size = '', presence = true, tag = 'span'} = {}) {
   avatar.dataset.agentAvatar = agent?.id || '';
   avatar.setAttribute('aria-hidden', 'true');
   avatar.textContent = agent?.avatar_text ? agentMonogram(agent.avatar_text) : agentDefaultMonogram(agent?.name);
+  // The image covers the monogram; if it fails to load the monogram on its colour shows again.
+  if (/^https?:\/\//i.test(agent?.avatar_url || '')) {
+    const img = document.createElement('img');
+    img.className = 'agent-avatar__img';
+    img.alt = '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', () => img.remove(), {once:true});
+    img.src = agent.avatar_url;
+    avatar.classList.add('has-img');
+    avatar.append(img);
+  }
   const dot = presence && agent?.state === 'active' ? agentPresence(agent.activity) : '';
   if (dot) {
     const mark = document.createElement('i');

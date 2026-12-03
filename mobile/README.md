@@ -113,10 +113,22 @@ bloccato e i tre esiti del turno; i test sintetici non verificano la consegna Ap
 
 ## Interfaccia mobile — 18 ottobre 2026
 
-### Controlli glass — 2 dicembre 2026
+### Controlli glass e navigazione — 3 dicembre 2026
 
-`GlassSurface` e `RoundButton` in `lib/ui.dart` condividono sfocatura del solo
-sfondo (12 dp), tinta scura traslucida, riflesso diagonale e bordo leggero.
+`GlassSurface` e `RoundButton` in `lib/ui.dart` condividono il materiale dei
+riferimenti ChatGPT per iPhone: sfondo sfocato (sigma 30), saturato ×1,8 e attenuato
+(`ColorFilter`), sotto una tinta systemGray3 #48484A al 50%. Sul nero risulta
+circa #242424 come il composer ChatGPT, mentre sopra una bolla ne prende il colore.
+Il bordo speculare da 1 dp è appena visibile e un po' più chiaro in alto. Nessun
+gradiente di riempimento né ombre, che il blur catturerebbe. A tastiera chiusa il
+composer è una capsula a una riga
+(+, campo, microfono) e si espande quando c'è testo. Nella chat l'intestazione è
+trasparente: `ScrollEdges` (in `ConversationList`) sfoca e attenua progressivamente
+i messaggi solo nelle fasce dell'intestazione e del composer, come lo scroll edge
+effect di iOS; sotto la barra il testo torna nitido. Con errori, caricamento o
+tastiera l'intestazione torna opaca. Nella conversazione i messaggi scorrono dietro il composer a tastiera chiusa;
+in fondo alla lista rimane lo spazio per leggere l'ultima riga. Con tastiera,
+domande o richieste di consenso il composer occupa il proprio spazio.
 Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
 chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
 Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,
@@ -130,9 +142,39 @@ livello reale del microfono (statica con movimento ridotto), X e ✓: X
 anche il timeout di 60 s finisce nella bozza. Il login
 mostra il logo ufficiale (`assets/logo.svg` = `desktop/ui/assets/logo-auralisys.svg`).
 I medaglioni degli allegati e i badge dei commenti usano il glass. Pannelli e
-bolle restano opachi. Il drawer riunisce chat e progetti, Skill e conversazioni
-recenti. La ricerca è a schermo intero: filtra l’indice per Tutti, Chat,
+bolle restano opachi. Nel menu laterale **Super agents**, **Progetti** e
+**Recenti** si aprono e chiudono separatamente. Recenti parte chiusa e include
+le ultime 12 chat libere o di progetto. Una chat di progetto seguita da un
+agente resta nel progetto; dirette, training e team hanno una sezione propria.
+Anche la home ha sezioni richiudibili: home e menu ricordano le proprie scelte
+durante la sessione. La ricerca è indipendente dalle sezioni chiuse:
+filtra l’indice per Tutti, Chat,
 Progetti o Super agents, senza cercare nel contenuto dei messaggi.
+
+Durante un aggiornamento live o della cronologia, la chat segue il fondo solo
+se il contenuto cresce e la lista era vicina al fondo e ferma. Un dito sullo
+schermo, un trascinamento o lo scorrimento per inerzia hanno la precedenza.
+
+La chat diretta di un Super agent (`agent_id`, id `{agent_id}-direct`) resta
+una sola chat divisa in sessioni (`lib/agent_sessions.dart`), con le stesse
+regole di `desktop/src-tauri/src/super_agents/sessions.rs` nel fuso del
+telefono. Una sessione nuova inizia dopo «Chiudi sessione», oppure al cambio
+di giorno se scrive l'utente o se sono passati almeno 30 minuti. Si vede solo
+la sessione corrente. Ogni sessione precedente è una card nel flusso dei
+messaggi, non fissata in alto. La card mostra «Oggi» o la data, con l'orario
+se il giorno ha più sessioni, messaggi, token, costo e la prima richiesta.
+Toccando la card si vede solo quella sessione, con la barra «Torna alla chat»
+e il suo consumo, senza risposte live, guide o messaggi in coda della sessione
+corrente. Il ritorno ripristina la card anche nelle cronologie lunghe.
+Il chip dell'intestazione mostra il consumo anche prima della prima divisione
+in giorni: è la somma degli eventi `usage` della sessione mostrata. Un nuovo
+messaggio dell'utente chiude la vista. «Chiudi sessione» (menu ⋯, azione
+`close_session`) compare solo a chat ferma, non come voce disabilitata durante
+un turno o con messaggi in coda. La chiusura locale segue la conferma del PC;
+un errore non chiude nulla e una conferma tardiva non chiude messaggi più recenti.
+Le etichette delle sessioni e i numeri seguono la lingua del telefono
+(inglese per `en`, italiano altrimenti). Un PC non aggiornato risponde
+`unsupported_remote_action` e il telefono invita ad aggiornare AuraChat.
 
 La distinzione tra superficie e strumenti segue il confronto diretto con le
 [immagini ufficiali ChatGPT per iPhone](https://apps.apple.com/us/app/chatgpt/id6448311069),
@@ -173,11 +215,25 @@ $env:AURACHAT_TEST_SHOTS = 'C:\temp\aurachat-glass'
 flutter drive --driver=test_driver\skills_ui.dart --target=integration_test\glass_controls_test.dart -d emulator-5554
 ```
 
-Il driver salva cinque PNG nativi: controlli della chat, cerchi degli allegati,
-azioni della sidebar e varianti di chat/sidebar con contrasto elevato e testo 200%.
+Il driver salva sette PNG della fixture: chat a riposo, chat con testo, dettatura,
+allegati, menu laterale e varianti di chat/menu con contrasto elevato e testo 200%.
 Le prove widget coprono anche 320 dp, testo al 200%, tastiera, coda/stop,
 accessibilita e contrasto su sfondi bianchi/neri. L'emulatore non certifica
 fluidita o consumo GPU su telefono reale; build e resa iOS richiedono macOS/device.
+
+Le sessioni della chat diretta hanno un percorso proprio, con una chat fittizia
+di quattro sessioni in ora locale:
+
+```powershell
+flutter drive --driver=test_driver\skills_ui.dart --target=integration_test\agent_sessions_test.dart -d emulator-5554
+```
+
+Salva nove PNG: prima sessione, sessione corrente, card, sessione aperta, consumo,
+ritorno, menu, chiusura e storico isolato da guida/coda live.
+I test usano il vero `Workspace`, con trasporto companion e notifiche fittizi:
+nessun collegamento Firebase o gateway. Gli stessi percorsi si eseguono come
+widget test in `test/workspace_sessions_test.dart`, includendo errori di chiusura,
+ritorno a card lontane e testi IT/EN.
 
 Le chat avviate da Android usano gli stessi tool MCP del PC: discovery delle
 configurazioni globali di altri client, importazione della singola integrazione

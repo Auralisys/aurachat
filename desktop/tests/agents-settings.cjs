@@ -1,4 +1,5 @@
-// Super agent settings panel: monogram (max 2 graphemes), hex field + swatches + in-app picker, per-field saves
+// Super agent settings panel: monogram (max 2 graphemes), hex field + swatches + in-app picker, image URL with monogram
+// fallback, per-field saves
 // with backend error codes shown as errors.<code>, pause/stop/resume, delete with preview, and create.
 const assert = require('node:assert/strict');
 const {openAgentsApp} = require('./fixtures/agents-app.cjs');
@@ -56,6 +57,28 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   await waitCall(page, 'agent_update', '"avatar_color":"#AABBCC"');
   assert.doesNotMatch(await hexWrap.getAttribute('class'), /is-bad/);
   assert.equal(await page.locator('#sa-set-hex-err').isHidden(), true);
+
+  // Image URL: http(s) only, saved on blur, drawn over the monogram; a broken image falls back to the monogram.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await page.route('https://img.test/**', route => route.request().url().endsWith('/ok.png')
+    ? route.fulfill({status:200, contentType:'image/png', body:png}) : route.fulfill({status:404, body:''}));
+  await page.fill('#sa-set-url', 'ftp://img.test/ok.png');
+  await page.press('#sa-set-url', 'Tab');
+  assert.equal(await page.locator('#sa-set-url-err').textContent(), locales['errors.invalid_avatar_url']);
+  assert.equal((await updates()).filter(patch => 'avatar_url' in patch).length, 0);
+  await page.fill('#sa-set-url', 'https://img.test/ok.png');
+  await page.press('#sa-set-url', 'Tab');
+  await waitCall(page, 'agent_update', '"avatar_url":"https://img.test/ok.png"');
+  assert.equal(await page.locator('#sa-set-url-err').isHidden(), true);
+  await page.waitForFunction(() => document.querySelector('[data-sa-key="row-greta"] .agent-avatar__img')?.naturalWidth === 1);
+  await page.waitForFunction(() => document.querySelector('#sa-side .sa-avatar-edit .agent-avatar__img')?.naturalWidth === 1);
+  await page.fill('#sa-set-url', 'https://img.test/broken.png');
+  await page.press('#sa-set-url', 'Tab');
+  await waitCall(page, 'agent_update', '"avatar_url":"https://img.test/broken.png"');
+  await page.waitForFunction(() => {const av = document.querySelector('[data-sa-key="row-greta"] .agent-avatar');return av && !av.querySelector('img') && av.textContent.trim() !== '';});
+  await page.fill('#sa-set-url', '');
+  await page.press('#sa-set-url', 'Tab');
+  await waitCall(page, 'agent_update', '"avatar_url":null');
 
   // Swatches: used colours name their agents; a click saves.
   const bruno = side.locator('.sa-swatches button[data-hex="#E0813F"]');
@@ -173,7 +196,8 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   assert.deepEqual((await calls(page, 'agent_open_chat')).at(-1), {id:'a_6', kind:'training'});
   assert.equal(await page.locator('#sa-agent-list .sa-agent .sa-agent__name').first().textContent(), 'Nadia');
 
-  assert.deepEqual(errors, []);
+  // Only the deliberately broken avatar image may log a 404.
+  assert.deepEqual(errors.filter(e => !/status of 404/.test(e)), []);
   await browser.close();
-  console.log('PASS: Super agent settings save per field, validate monogram/hex/picker, map backend codes, pause/stop/resume, delete with preview and create.');
+  console.log('PASS: Super agent settings save per field, validate monogram/hex/picker/image URL with fallback, map backend codes, pause/stop/resume, delete with preview and create.');
 })().catch(error => {console.error(error);process.exit(1);});

@@ -18,8 +18,9 @@ function progressLabel(item) {
   if (item.kind === 'agent') return item.title || t('activity.agent');
   if (item.kind === 'reasoning') return t('progress.reasoned');
   if (item.action === 'compact_context') {
-    if (item.status === 'running') return t('progress.compact_context');
+    if (item.status === 'running') return t(item.reason === 'session' ? 'progress.session_summary_running' : 'progress.compact_context');
     if (item.status !== 'completed') return t('progress.compact_failed');
+    if (item.reason === 'session') return t('progress.session_summary');
     return t('progress.compacted').replace('{count}', item.removed ?? 0).replace('{tokens}', Math.max(1, Math.round((item.tokens ?? 0) / 1000)));
   }
   if (item.action === 'create_chat' && typeof item.arguments?.title === 'string') return `${t('progress.create_chat')} · ${item.arguments.title}`;

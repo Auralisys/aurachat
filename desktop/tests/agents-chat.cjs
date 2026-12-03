@@ -31,13 +31,17 @@ const now = at(11, 1, 11, 52) + 14_000;
 
   assert.equal(await page.locator('#activity-dock').isHidden(), true, 'no summary dock in an agent chat');
 
+  // Earlier days fold into session cards that scroll with the text (sessions.rs); today's session shows in full.
+  assert.deepEqual(await box.locator(':scope > .sa-session strong').allTextContents(), ['26 novembre', '30 novembre']);
+  assert.equal(await box.locator(':scope > article.sa-folded').count(), 2);
+
   // Day pills where a new day starts, the time under every message of yours, ticks only on the unanswered tail.
-  assert.deepEqual(await box.locator('.sa-day').allTextContents(), ['26 novembre', '30 novembre', 'Oggi']);
-  assert.deepEqual(await box.locator('.sa-umeta time').allTextContents(), ['08:14', '22:12', '11:50', '11:52']);
-  assert.deepEqual(await box.locator('article.msg--user').evaluateAll(rows => rows.map(row => {
+  assert.deepEqual(await box.locator('.sa-day:visible').allTextContents(), ['Oggi']);
+  assert.deepEqual(await box.locator('.sa-umeta time:visible').allTextContents(), ['11:50', '11:52']);
+  assert.deepEqual(await box.locator('article.msg--user:not(.sa-folded)').evaluateAll(rows => rows.map(row => {
     const ticks = row.querySelector('.sa-umeta .sa-ticks');
     return ticks ? (ticks.classList.contains('is-done') ? 'done' : 'taken') : '';
-  })), ['', '', 'done', 'taken'], 'the earlier unanswered message was taken and done, the last one is being handled');
+  })), ['done', 'taken'], 'the earlier unanswered message was taken and done, the last one is being handled');
 
   // The running task draws one row right after the message that started it, before later messages.
   assert.equal(await work.count(), 1);

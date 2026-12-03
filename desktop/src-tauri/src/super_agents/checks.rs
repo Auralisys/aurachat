@@ -1,0 +1,197 @@
+//! Scheduled checks (`schedule_check` / `cancel_check`): when the user asks an agent to look again
+//! later ("tra mezz'ora dimmi com'è") or every N minutes, a `check` row of `agent_timers` wakes the
+//! agent with a real turn in the chat where it was asked. One-shot checks run once; periodic ones run
+//! until cancelled, their runs end or their span passes.
+use super::runtime::{self, Seat};
+use super::timers::AgentTimer;
+use super::{new_id, now, running_state};
+use crate::localdb::{sql, LocalDb};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+
+pub const KIND: &str = "check";
+/// Active checks one agent may have at once.
+pub const MAX_PER_AGENT: usize = 5;
+const MINUTE: i64 = 60_000;
+const MAX_MINUTES: i64 = 1440;
+/// Span of a periodic check when the user names none.
+const DEFAULT_SPAN_MINUTES: i64 = 240;
+const MAX_RUNS: i64 = 500;
+const MAX_INSTRUCTION: usize = 2000;
+
+fn function(name: &str, description: &str, parameters: Value) -> Value {
+    json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
+}
+
+pub(crate) fn definitions() -> Vec<Value> {
+    vec![
+        function("schedule_check", "Wake yourself later to check something again, when the user asks for it (\"tra mezz'ora dimmi com'è\", \
+            \"alle 13:30 mandami un aggiornamento\", \"aggiornami ogni 5 minuti\"). One-shot: in_minutes, or at for a clock time. Periodic: \
+            every_minutes (first run after in_minutes or at, default every_minutes), optionally times or for_minutes (default 240, at most 1440). \
+            Each run starts a new turn of yours in this chat with the instruction: do the check then and report briefly. Call it at once when \
+            asked: never promise a later or periodic check without it.",
+            json!({"type": "object", "properties": {
+                "instruction": {"type": "string", "description": "What to check and report at each run, self-contained."},
+                "in_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "First run after these minutes."},
+                "at": {"type": "string", "description": "First run at this local time instead of in_minutes: \"HH:MM\" (today, or tomorrow once past) or \"YYYY-MM-DD HH:MM\", within 24 hours."},
+                "every_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "Repeat every these minutes; omit for one check."},
+                "times": {"type": "integer", "minimum": 1, "maximum": MAX_RUNS, "description": "Periodic: at most this many runs."},
+                "for_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "Periodic: stop after these minutes."}
+            }, "required": ["instruction"], "additionalProperties": false})),
+        function("cancel_check", "Stop scheduled checks: the one named, otherwise all of yours in this chat. Call it when the user asks to stop or \
+            when a periodic check reached its goal.",
+            json!({"type": "object", "properties": {"check_id": {"type": "string"}}, "additionalProperties": false})),
+    ]
+}
+
+fn minutes(args: &Value, key: &str) -> Result<Option<i64>, String> {
+    match &args[key] {
+        Value::Null => Ok(None),
+        value => value.as_i64().filter(|m| (1..=MAX_MINUTES).contains(m)).map(Some).ok_or_else(|| format!("invalid_{key}")),
+    }
+}
+
+/// `at` as epoch milliseconds: "HH:MM" today (tomorrow once past) or "YYYY-MM-DD HH:MM", in the future and within a day.
+fn first_run_at<Tz: chrono::TimeZone>(text: &str, now: &chrono::DateTime<Tz>) -> Option<i64> {
+    use chrono::{Duration, NaiveDateTime, NaiveTime};
+    let text = text.trim();
+    let naive = match NaiveTime::parse_from_str(text, "%H:%M") {
+        Ok(time) => {
+            let today = now.date_naive().and_time(time);
+            if today <= now.naive_local() { today + Duration::days(1) } else { today }
+        }
+        Err(_) => NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").ok()?,
+    };
+    let at = now.timezone().from_local_datetime(&naive).earliest()?.timestamp_millis();
+    let delay = at - now.timestamp_millis();
+    (delay > 0 && delay <= MAX_MINUTES * MINUTE).then_some(at)
+}
+
+/// `schedule_check` in `conversation`, only for a turn that answers the user (not another agent, nor
+/// a check: checks never schedule more checks).
+pub(crate) fn schedule(db: &LocalDb, agent: &str, conversation: &str, args: &Value, request: Option<&Value>) -> Result<Value, String> {
+    request.filter(|r| r["from_agent"].is_null()).ok_or("user_request_required")?;
+    let instruction = args["instruction"].as_str().unwrap_or_default().trim();
+    if instruction.is_empty() { return Err("instruction_required".into()); }
+    if instruction.chars().count() > MAX_INSTRUCTION { return Err("instruction_too_long".into()); }
+    let every = minutes(args, "every_minutes")?;
+    let clock = chrono::Local::now();
+    let at = match &args["at"] {
+        Value::Null => None,
+        value => Some(value.as_str().and_then(|text| first_run_at(text, &clock)).ok_or("invalid_at")?),
+    };
+    if at.is_some() && !args["in_minutes"].is_null() { return Err("at_or_in_minutes".into()); }
+    let max_runs = match (&args["times"], every) {
+        (Value::Null, Some(_)) => None,
+        (Value::Null, None) => Some(1),
+        (_, None) => return Err("times_needs_every_minutes".into()),
+        (times, Some(_)) => Some(times.as_i64().filter(|n| (1..=MAX_RUNS).contains(n)).ok_or("invalid_times")?),
+    };
+    let t = now();
+    let first_at = match at {
+        Some(at) => at,
+        None => t + minutes(args, "in_minutes")?.or(every).ok_or("in_minutes_required")? * MINUTE,
+    };
+    let until = match every {
+        Some(_) => first_at + minutes(args, "for_minutes")?.unwrap_or(DEFAULT_SPAN_MINUTES) * MINUTE,
+        None => first_at,
+    };
+    let id = new_id("check_");
+    let payload = json!({"conversation_id": conversation, "instruction": instruction, "every_minutes": every, "until": until, "runs": 0, "max_runs": max_runs});
+    db.write(|tx| {
+        let active: i64 = sql(tx.query_row("SELECT count(*) FROM agent_timers WHERE agent_id=?1 AND kind=?2", [agent, KIND], |r| r.get(0)))?;
+        if active as usize >= MAX_PER_AGENT { return Err("too_many_checks".into()); }
+        sql(tx.execute("INSERT INTO agent_timers(id,agent_id,kind,spec,next_run_at,payload,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            rusqlite::params![id, agent, KIND, every.map_or("once".into(), |m| format!("every:{m}")), first_at, payload.to_string(), t]))?;
+        Ok(())
+    })?;
+    let first_local = chrono::DateTime::from_timestamp_millis(first_at).map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
+    Ok(json!({"check_id": id, "status": "scheduled", "first_at": first_at, "first_local": first_local, "every_minutes": every, "until": until, "max_runs": max_runs,
+        "note": "Tell the user briefly when you will check and, if periodic, that they can ask you to stop."}))
+}
+
+/// `(id, payload)` of the agent's checks.
+fn rows(c: &Connection, agent: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    c.prepare("SELECT id, payload FROM agent_timers WHERE agent_id=?1 AND kind=?2")?.query_map([agent, KIND], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+}
+
+/// `cancel_check`: the named check of the agent, otherwise all its checks in `conversation`.
+pub(crate) fn cancel(db: &LocalDb, agent: &str, conversation: &str, args: &Value) -> Result<Value, String> {
+    let named = args["check_id"].as_str().map(str::trim).filter(|id| !id.is_empty());
+    let cancelled = db.write(|tx| {
+        let rows = sql(rows(tx, agent))?;
+        let mut n = 0;
+        for (id, payload) in rows {
+            let hit = match named { Some(named) => id == named, None => super::parse_json(&payload)["conversation_id"] == conversation };
+            if hit { n += sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&id]))?; }
+        }
+        Ok(n)
+    })?;
+    if named.is_some() && cancelled == 0 { return Err("check_not_found".into()); }
+    Ok(json!({"cancelled": cancelled}))
+}
+
+/// A due check: moves or removes the timer and returns the chat and the text of the run, or `None`
+/// when nothing runs now. A deleted agent or a chat it no longer acts in drops the check; a paused,
+/// stopped or over-budget agent, or a busy chat, skips the round: a one-shot check retries every
+/// minute for up to a day, a periodic one waits for its next run.
+pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Option<(String, String)>, String> {
+    let remove = || db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&timer.id])).map(|_| ()));
+    let move_to = |next: i64, payload: &Value| db.write(|tx| sql(tx.execute("UPDATE agent_timers SET next_run_at=?2, payload=?3 WHERE id=?1",
+        rusqlite::params![timer.id, next, payload.to_string()])).map(|_| ()));
+    let p = &timer.payload;
+    let chat = p["conversation_id"].as_str().unwrap_or_default().to_string();
+    let state = running_state(db, &timer.agent_id);
+    let seat = db.read(|c| runtime::seat(c, &chat))?;
+    if matches!(&state, Err(e) if e == "agent_not_found") || seat != Some(Seat::Agent(timer.agent_id.clone())) {
+        remove()?;
+        return Ok(None);
+    }
+    let t = now();
+    let until = p["until"].as_i64().unwrap_or(t);
+    let every = p["every_minutes"].as_i64().filter(|m| (1..=MAX_MINUTES).contains(m));
+    let next = t + every.unwrap_or(1) * MINUTE;
+    let end = until + if every.is_some() { 0 } else { MAX_MINUTES * MINUTE };
+    if t > end { remove()?; return Ok(None); }
+    if busy || state.is_err() || runtime::check_budget(db, &timer.agent_id).is_err() {
+        if next > end { remove()?; } else { move_to(next, p)?; }
+        return Ok(None);
+    }
+    let runs = p["runs"].as_i64().unwrap_or(0) + 1;
+    let max_runs = p["max_runs"].as_i64().filter(|_| every.is_some());
+    let last = every.is_none() || max_runs.is_some_and(|max| runs >= max) || next > until;
+    if last { remove()?; } else {
+        let mut payload = p.clone();
+        payload["runs"] = json!(runs);
+        move_to(next, &payload)?;
+    }
+    let head = match (every, max_runs) {
+        (None, _) => "Controllo programmato".to_string(),
+        (Some(m), Some(max)) => format!("Controllo programmato {runs}/{max} · ogni {m} min"),
+        (Some(m), None) => format!("Controllo programmato n. {runs} · ogni {m} min"),
+    };
+    let tail = if every.is_none() { "Fai il controllo adesso e riferisci in breve." }
+        else if last { "Fai il controllo adesso e riferisci in breve. È l'ultimo: dillo all'utente." }
+        else { "Fai il controllo adesso e riferisci in breve. Se l'obiettivo è raggiunto o non serve più, chiama cancel_check." };
+    let instruction = p["instruction"].as_str().unwrap_or_default();
+    Ok(Some((chat, format!("[{head} · {}, impostato su richiesta dell'utente, non scritto dall'utente]\n\n{instruction}\n\n{tail}", timer.id))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn at_is_the_next_such_time_within_a_day() {
+        let zone = chrono::FixedOffset::east_opt(3600).unwrap();
+        let now = zone.with_ymd_and_hms(2026, 12, 3, 12, 11, 0).unwrap();
+        let ms = |d, h, m| zone.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap().timestamp_millis();
+        assert_eq!(first_run_at("13:30", &now), Some(ms(3, 13, 30)));
+        assert_eq!(first_run_at(" 09:00 ", &now), Some(ms(4, 9, 0)), "a time already past today is tomorrow");
+        assert_eq!(first_run_at("2026-12-04 12:00", &now), Some(ms(4, 12, 0)));
+        for wrong in ["2026-12-04 12:12", "2026-12-03 12:00", "25:00", "1:30pm", ""] {
+            assert_eq!(first_run_at(wrong, &now), None, "{wrong}");
+        }
+    }
+}

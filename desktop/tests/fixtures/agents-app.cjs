@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const ui = resolve(__dirname, '..', '..', 'ui');
 const locales = JSON.parse(readFileSync(resolve(ui, 'locales', 'it.json'), 'utf8'));
 
-async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, browserWidth = null, reducedMotion = 'no-preference', messages = {}, setup = null, align = false, ready = true, now = Date.UTC(2026, 11, 1, 11, 52)} = {}) {
+async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, browserWidth = null, reducedMotion = 'no-preference', messages = {}, projectChats = [], setup = null, align = false, ready = true, now = Date.UTC(2026, 11, 1, 11, 52)} = {}) {
   const browser = await chromium.launch({channel:'msedge', headless:true});
   const context = await browser.newContext({viewport:{width, height}, deviceScaleFactor:1, timezoneId:'UTC', locale:'it-IT', reducedMotion});
   const page = await context.newPage();
@@ -17,7 +17,7 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
   page.on('console', message => {if (message.type() === 'error' && !/favicon|ERR_FILE_NOT_FOUND/.test(message.text())) errors.push(message.text());});
   await page.clock.setFixedTime(new Date(now));
   await page.addInitScript({path:resolve(__dirname, 'agents-fixture.js')});
-  await page.addInitScript(({locales, messages, sidebarWidth, browserWidth, setup, align}) => {
+  await page.addInitScript(({locales, messages, projectChats, sidebarWidth, browserWidth, setup, align}) => {
     if (sidebarWidth) localStorage.setItem('aurachat.sidebarWidth', String(sidebarWidth));
     if (browserWidth) localStorage.setItem('aurachat.browserWidth', String(browserWidth));
     const fixture = window.__agentsFixture;
@@ -32,7 +32,7 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
     }
     chats.push({id:'team-chat', title:'Gestione squadra', type:'team_management', agent_id:null, updated_at:fixture.now, messages:messages['team-chat'] || []});
     chats.push({id:'recent-1', title:'Prezzi annuali', updated_at:fixture.now - 3_600_000, messages:messages['recent-1'] || []});
-    const data = {projects:[{id:'p', name:'AuraChat', source_folders:['C:\\fixture'], conversations:[{id:'proj-1', title:'Correggi la struttura Firestore', updated_at:fixture.now - 7_200_000, messages:[]}]}], conversations:chats};
+    const data = {projects:[{id:'p', name:'AuraChat', source_folders:['C:\\fixture'], conversations:[{id:'proj-1', title:'Correggi la struttura Firestore', updated_at:fixture.now - 7_200_000, messages:[]}, ...projectChats]}], conversations:chats};
     window.__agentsData = data;
     const config = {firebase_auth_set:true, api_key_set:true, models:['demo', 'claude-sonnet'], active_model:'demo'};
     window.__TAURI__ = {
@@ -51,7 +51,7 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
         return null;
       }},
     };
-  }, {locales, messages, sidebarWidth, browserWidth, align, setup:setup ? `(${setup})()` : null});
+  }, {locales, messages, projectChats, sidebarWidth, browserWidth, align, setup:setup ? `(${setup})()` : null});
   await page.goto(pathToFileURL(resolve(ui, 'index.html')).href);
   await page.locator('#boot-splash').waitFor({state:'hidden'});
   if (ready === true) await page.locator('#sa-agent-list .sa-agent').first().waitFor();

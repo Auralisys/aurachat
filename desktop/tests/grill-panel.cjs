@@ -1,6 +1,7 @@
 // v3:grill — the Super agents tabs of the side panel (piano §11): «Super agents», «Contesto di X», «Decisioni di X».
-// Agent tabs open by chat type on the first visit, stay open across chat switches, never duplicate, and answer to
-// Ctrl+Shift+U (Super agents) and Ctrl+Shift+T (reopen the last closed tab). «Decisioni» lists the saved grill nodes.
+// Agent tabs open by chat type; left untouched they close when the chat changes, once opened or used they stay, never
+// duplicate, and answer to Ctrl+Shift+U (Super agents) and Ctrl+Shift+T (reopen the last closed tab). «Decisioni» lists
+// the saved grill nodes.
 const {chromium} = require('playwright');
 const {readFileSync, mkdirSync} = require('node:fs');
 const {resolve} = require('node:path');
@@ -56,16 +57,15 @@ const assert = require('node:assert/strict');
     await open('c1');
     assert.deepEqual(await sections(), []);
 
-    // A Super agent's direct chat opens «Contesto di X» and «Super agents» the first time.
+    // A Super agent's direct chat opens only «Contesto di X»: «Super agents» would be one tab too many.
     await open('chat-rodrigo');
     await pane('ctx:rodrigo').locator('.who-card').waitFor();
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo']);
     assert.equal(await active(), 'ctx:rodrigo');
     const ctxTab = tab('Contesto di Rodrigo');
     assert.equal(await ctxTab.locator('.panel-tab__label').textContent(), 'Rodrigo');
     assert.equal(await ctxTab.evaluate(node => node.classList.contains('is-grill')), true);
     assert.equal(await ctxTab.locator('.panel-tab__icon .agent-avatar.xs').textContent(), 'R');
-    assert.equal(await tab('Super agents').locator('.panel-tab__icon .ui-icon').count(), 1);
     const ctx = pane('ctx:rodrigo');
     assert.equal(await ctx.locator('.who-card__t b').textContent(), 'Rodrigo');
     assert.equal(await ctx.locator('.who-card__t span').textContent(), 'Project Manager · riporta a Olga · 14 regole');
@@ -86,19 +86,38 @@ const assert = require('node:assert/strict');
     await page.evaluate(() => {window.__agentsFixture.grill.follows.rodrigo[0].state = 'failed';window.__emit('ext-sessions-changed', {ids:['codex:spalletta']});});
     await page.waitForFunction(() => document.querySelector('[data-pane="ctx:rodrigo"] .rows .row > :last-child')?.className === 'sdot err');
 
-    // Agent tabs belong to the agent: they stay through a normal chat and never duplicate.
+    // Left untouched, the tab opened for the chat closes with it and the panel goes back to closed.
     await open('c1');
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
+    assert.deepEqual(await sections(), []);
+    assert.equal(await page.evaluate(() => browserPage.open), false);
+
+    // Closing it with × in a chat keeps it closed there, even when you come back.
+    await open('chat-greta');
+    assert.deepEqual(await sections(), ['ctx:greta']);
+    await tab('Contesto di Greta').locator('.panel-tab__close').click();
+    await settle();
+    assert.deepEqual(await sections(), []);
+    await open('c1');
+    await open('chat-greta');
+    assert.deepEqual(await sections(), []);
+    assert.equal(await page.evaluate(() => browserPage.open), false);
+
+    // A tab you use belongs to you: it stays through a normal chat and never duplicates.
+    await open('chat-rodrigo');
+    assert.deepEqual(await sections(), ['ctx:rodrigo']);
+    await ctx.locator('.pane-note').click();
+    await open('c1');
+    assert.deepEqual(await sections(), ['ctx:rodrigo']);
     await ctx.locator('h4', {hasText:'Adesso'}).waitFor();
     assert.deepEqual(await ctx.locator('h4').allTextContents(), ['Adesso', 'Chat che segue4', 'Attività in coda2'], 'in another chat «Adesso» replaces the permissions, as in screen-07');
     await open('chat-rodrigo');
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo']);
 
     // His training chat opens «Decisioni» first, beside the existing context tab.
     await open('train-rodrigo');
     const dec = pane('dec:rodrigo');
     await dec.locator('.map').waitFor();
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo']);
     assert.equal(await active(), 'dec:rodrigo');
     assert.equal(await tab('Decisioni di Rodrigo').locator('.panel-tab__label').textContent(), 'Decisioni');
     assert.deepEqual(await dec.locator('.legend > span').allTextContents(), ['decisa', 'aperta', 'rimandata', "aspetta un'altra"]);
@@ -135,7 +154,8 @@ const assert = require('node:assert/strict');
     const team = pane('team');
     await team.locator('.clist').waitFor();
     assert.equal(await active(), 'team');
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team']);
+    assert.equal(await tab('Super agents').locator('.panel-tab__icon .ui-icon').count(), 1);
     assert.equal(await team.locator('.team-head span').textContent(), '6 agenti · 5 attivi');
     assert.equal(await team.locator('.clist').evaluate(list => list.classList.contains('is-org')), true);
     assert.equal(await team.locator('.cm.me').isVisible(), true);
@@ -206,7 +226,7 @@ const assert = require('node:assert/strict');
     await team.locator('.cm[data-id="greta"] .cm__open').click();
     const greta = pane('ctx:greta');
     await greta.locator('.box').first().waitFor();
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo', 'ctx:greta']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team', 'ctx:greta']);
     assert.deepEqual(await greta.locator('.actions .btn').allTextContents(), ['Apri chat', 'Decisioni']);
     assert.equal(await greta.locator('h4').first().textContent(), 'Adesso');
     assert.equal(await greta.locator('.box strong').first().textContent(), 'Tu: Controlla la PR #214 prima di stasera');
@@ -216,14 +236,14 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => state.activeConversationId === 'chat-greta');
     await settle();
     assert.equal(await active(), 'ctx:greta');
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo', 'ctx:greta'], 'Opening the chat reuses the context tab');
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team', 'ctx:greta'], 'Opening the chat reuses the context tab');
     assert.equal(await greta.locator('.actions').count(), 0);
     assert.deepEqual(await calls('agent_open_chat'), [{id:'greta', kind:'direct'}]);
 
     // Shortcuts: Ctrl+Shift+U shows «Super agents», Ctrl+Shift+T reopens the last closed tab.
     await page.evaluate(() => closePanelTab(browserPage.tabs.find(tab => tab.section === 'ctx:greta')));
     await settle();
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team']);
     await page.locator('#composer-input').focus();
     await page.keyboard.press('Control+Shift+U');
     await settle();
@@ -231,7 +251,7 @@ const assert = require('node:assert/strict');
     await page.keyboard.press('Control+Shift+T');
     await settle();
     assert.equal(await active(), 'ctx:greta');
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo', 'ctx:greta']);
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team', 'ctx:greta']);
 
     // «Nuova scheda» offers the Super agents tool and the avatars; the six standard tools stay as they are.
     await page.evaluate(() => newPanelTab());
@@ -248,7 +268,7 @@ const assert = require('node:assert/strict');
     await page.screenshot({path:resolve(shots, 'new-tab.png')});
     await page.locator('#panel-team-section [title="Contesto di Bruno"]').click();
     await pane('ctx:bruno').locator('.who-card').waitFor();
-    assert.deepEqual(await sections(), ['ctx:rodrigo', 'team', 'dec:rodrigo', 'ctx:greta', 'ctx:bruno'], 'The blank tab becomes the context tab');
+    assert.deepEqual(await sections(), ['ctx:rodrigo', 'dec:rodrigo', 'team', 'ctx:greta', 'ctx:bruno'], 'The blank tab becomes the context tab');
 
     // A tab whose agent no longer exists says so and offers to close it.
     await page.evaluate(() => openPanelSection('ctx:ghost'));
@@ -292,8 +312,17 @@ const assert = require('node:assert/strict');
     assert.equal(await active(), 'ctx:bruno');
     assert.equal((await sections()).filter(section => section === 'ctx:bruno').length, 1);
 
+    // An untouched tab opened for a chat hands the panel back on the tab you were using.
+    await page.evaluate(() => closePanelTab(browserPage.tabs.find(tab => tab.section === 'ctx:rodrigo')));
+    await page.evaluate(() => openPanelSection('team'));
+    await open('chat-rodrigo');
+    assert.equal(await active(), 'ctx:rodrigo');
+    await open('c1');
+    assert.equal(await active(), 'team');
+    assert.equal((await sections()).includes('ctx:rodrigo'), false);
+
     assert.deepEqual(errors, []);
-    console.log('PASS: Super agents tabs open per chat type, persist, dedup, answer to shortcuts and show context and decisions.');
+    console.log('PASS: Super agents tabs open per chat type, close when untouched, persist once used, dedup, answer to shortcuts and show context and decisions.');
   } finally {
     await browser.close();
   }

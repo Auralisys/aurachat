@@ -32,6 +32,16 @@ pub fn color(value: &str) -> Result<String, String> {
     Ok(format!("#{}", full.to_ascii_uppercase()))
 }
 
+/// Image shown instead of the monogram: an `http(s)` URL of at most 2048 characters; empty clears it.
+pub fn avatar_url(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() { return Ok(String::new()); }
+    let lower = value.to_ascii_lowercase();
+    let ok = value.len() <= 2048 && (lower.starts_with("https://") || lower.starts_with("http://"))
+        && value.len() > lower.find("://").unwrap_or(0) + 3 && !value.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok { Ok(value.into()) } else { Err("invalid_avatar_url".into()) }
+}
+
 /// `on_task`, `on_decision` or `daily@HH:MM` (24h).
 pub fn cadence(value: &str) -> Result<String, String> {
     let value = value.trim();

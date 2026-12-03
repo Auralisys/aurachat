@@ -253,10 +253,14 @@ a opacità 0:
 3. salta lì e mostra la lista; senza ancora o con ancora non costruita (scambio
    oltre ~30000 px) resta in fondo.
 
-Dopo l'atterraggio `ConversationList` non muove più lo scroll. Le snapshot
-successive seguono il fondo solo se `extentAfter < 100` (e `scrollToBottom` non
-parte se era il primo caricamento); i turni live restano a `< 120`; `send()`
-porta in fondo dopo l'invio, diretto o in coda. Non c'è paginazione della
+Dopo l'atterraggio `ConversationList` non muove più lo scroll. Se la lista cresce,
+`ChatScrollController.followAfterLayout` segue le snapshot della cronologia a
+`extentAfter < 100` e quelle live della chat aperta a `< 120`, solo a lista ferma
+sia prima sia dopo il layout. Con la vecchia logica, uno snapshot nei primi
+120 px di un trascinamento chiamava `jumpTo`: annullava il gesto Flutter e
+riportava al fondo anche il dito ancora premuto. La fixture di `chat_scroll_test`
+riproduce il caso senza gateway; tocco, trascinamento e inerzia ora hanno la
+precedenza. `send()` porta in fondo dopo l'invio, diretto o in coda. Non c'è paginazione della
 cronologia sul telefono (`Companion.messages` legge tutto), quindi nessun
 caricamento di messaggi vecchi può far saltare la vista.
 
@@ -287,6 +291,27 @@ installato si sono riallineati anche `matcher`, `meta`, `test_api`,
 `vector_math`). Serve una nuova build mobile.
 
 ## v3, Super agents e notifiche come conversazioni — 2 dicembre 2026
+
+**Navigazione e materiale (3 dicembre).** Il drawer usa la stessa `ChatLibrary`
+della home, non più una lista separata di otto chat. Le sezioni Super agents,
+Progetti e Recenti hanno comandi accessibili indipendenti. Il drawer apre
+Super agents e Progetti, non Recenti; conserva le scelte e i progetti aperti
+durante la sessione. Recenti mostra le ultime 12 chat non riservate agli agenti,
+comprese quelle di progetto seguite dopo una menzione. Le chiusure della home
+e del drawer non filtrano i risultati della ricerca. Restano sul desktop la
+creazione dei progetti, la gestione degli agenti e l'albero delle chat collegate.
+
+`GlassSurface` sfoca il contenuto retrostante (sigma 30), lo satura e lo attenua,
+poi lo copre con una tinta #48484A al 50%. Il bordo speculare da 1 dp si vede appena
+ed è più chiaro in alto; non ci sono gradienti di riempimento né ombre. Il vetro prende
+il colore di ciò che scorre sotto. Nella chat l'intestazione è trasparente;
+`ScrollEdges` sfoca e attenua i messaggi solo sotto intestazione e composer.
+Il composer a riposo è una capsula a una riga.
+Il composer può
+sovrapporsi ai messaggi; l'altezza effettiva del composer diventa spazio
+di fondo della lista. Tastiera, domande e consensi mantengono aree separate;
+contrasto elevato e navigazione assistita disattivano trasparenza e blur.
+È un materiale Flutter, non il renderer Liquid Glass di UIKit.
 
 Parte mobile di AuraChat v3 (piano, sezioni 1, 5 e 9). Provata con
 `flutter test` e su emulatore Android; **iOS e telefoni fisici non verificati**.
@@ -351,3 +376,56 @@ Limiti noti: gli intervalli `pastes` non sono disegnati; una bolla con menzioni
 è testo semplice con pillole (senza markdown e selezione); misure di chip ed
 elenco approssimate rispetto alla proposta. Verifica: `flutter analyze` senza
 problemi, `flutter test` 137 passati. Non verificati iOS e telefoni fisici.
+
+## Sessioni della chat diretta di un Super agent — 3 dicembre 2026
+
+Porta sul telefono le sessioni già presenti su PC e backend
+(`lib/agent_sessions.dart`).
+
+- **Ambito.** Solo la chat diretta: `agent_id` presente e id
+  `{agent_id}-direct`. Training, team e chat di progetto seguite restano intere.
+- **Divisione.** Le regole di `super_agents/sessions.rs` (`starts_in`) si
+  applicano nel fuso del telefono. Una nuova sessione inizia:
+  - dopo un messaggio con l'evento `session`/`close`;
+  - al cambio di giorno, se il messaggio è dell'utente o se sono passati
+    almeno 30 minuti.
+
+  Se l'ultimo messaggio chiude la sessione, si apre una sessione vuota. La chat
+  si divide solo da due sessioni in su.
+- **Una sola chat.** Si vede solo la sessione corrente. Le precedenti sono card
+  inline che scorrono con il testo. Ogni card mostra:
+  - «Oggi» o la data, con l'anno se è diverso;
+  - l'orario, se lo stesso giorno ha più sessioni;
+  - messaggi, token, costo e prima richiesta dell'utente.
+
+  Toccare la card mostra solo quella sessione, dall'inizio, con la barra fissa
+  «Torna alla chat», titolo e consumo. Il ritorno riporta la card in vista; un
+  nuovo messaggio dell'utente chiude la vista. Guide, coda e risposte live non
+  compaiono nello storico aperto. Il ritorno conserva il punto di lettura anche
+  quando la card è lontana dalla prima schermata di cronologia.
+- **Consumo.** È la somma degli eventi `usage` della sessione; durante un turno
+  si ignorano quelli con data uguale o successiva al suo inizio. Il chip
+  dell'intestazione è presente anche con una sola sessione, prima di qualsiasi
+  divisione, e apre un foglio con ingresso, uscita, richieste e costo.
+- **Chiudi sessione.** È nel menu ⋯ e invia l'azione companion `close_session`.
+  Dopo la conferma del PC il telefono aggiunge l'evento di chiusura, finché la
+  cronologia non si aggiorna. Rifiuti ed errori non chiudono la sessione; una
+  conferma tardiva non aggiunge la chiusura a un messaggio più recente.
+  L'azione si vede solo nella chat diretta, a chat ferma, con messaggi e
+  nessuna sessione aperta; durante il turno o con una coda è nascosta, non
+  disabilitata. Un PC vecchio risponde
+  `unsupported_remote_action`: il telefono chiede di aggiornare AuraChat.
+- **Lingua.** Testi delle sessioni e formattazione dei numeri in inglese se la
+  lingua del telefono è `en`, altrimenti in italiano. Le stringhe corrispondono
+  a quelle del desktop.
+
+Test: `test/agent_sessions_test.dart`, `test/chat_actions_test.dart`,
+`test/workspace_sessions_test.dart` e `integration_test/agent_sessions_test.dart`.
+Widget e integration test eseguono la schermata `Workspace` reale, sostituendo
+solo companion e notifiche con fixture (`test/support/session_workspace.dart`),
+senza Firebase o gateway. Coprono consumo della prima sessione, raggruppamento,
+storico isolato, ritorno alla card, IT/EN, azione close e rifiuto del PC.
+Verifica del 3 dicembre 2026: `flutter analyze --no-pub` pulito,
+`flutter test --no-pub` 171 test superati; 8 scenari della schermata reale
+superati anche sull'emulatore Android, con nove screenshot di fixture.
+Non verificati: `close_session` contro un PC reale, iOS e telefoni fisici.

@@ -92,7 +92,7 @@ const chatRail = (() => {
   }
 
   function collect() {
-    const next = [...box.querySelectorAll(':scope > .msg--user[data-message-index]:not(.msg--queued)')];
+    const next = [...box.querySelectorAll(':scope > .msg--user[data-message-index]:not(.msg--queued):not(.sa-folded)')];
     if (next.length === nodes.length && next.every((node, index) => node === nodes[index])) return;
     nodes = next;pinned = -1;key = '';travel = null;shown = '';
   }

@@ -1958,11 +1958,17 @@ Grafica del prototipo approvato (piano, sezioni 8, 9 e 11).
   comune con due card in più, proposta di profilo (diff, applica, rifiuta) ed
   esercitazione, e i comandi «Interrogami» ed «Esercitazione» nel composer.
 - **Schede del pannello laterale** (`grill-panel.js`, dentro `browser.js`):
-  «Super agents», «Contesto di X» e «Decisioni di X». Le schede di un agente
-  appartengono all'agente e restano aperte quando si cambia chat; non vengono
-  duplicate, e Ctrl+Shift+T riapre l'ultima chiusa. Le chat normali non aprono
-  il pannello da sole. La barra di navigazione dei messaggi (`chat-rail.js`)
-  non è stata toccata.
+  «Super agents», «Contesto di X» e «Decisioni di X». La chat di un agente
+  apre da sola solo «Contesto di X» (in addestramento prima «Decisioni di X»);
+  «Super agents» si apre da solo solo nella chat della squadra. Una scheda
+  aperta automaticamente e mai usata si chiude quando si passa a un'altra chat,
+  e il pannello torna alla scheda e allo stato lasciati prima. Clic, tasti o
+  scorrimento dentro la scheda, oppure sceglierla nella barra, la rendono
+  dell'utente e la fanno restare. Le schede aperte dall'utente restano sempre.
+  Chiuderne una in una chat impedisce che si riapra lì. Nessun duplicato;
+  Ctrl+Shift+T riapre l'ultima chiusa. Le chat normali non aprono il pannello
+  da sole. Nel contesto, «Apri chat» e «Addestramento» sono distanziati di 8 px.
+  La barra di navigazione dei messaggi (`chat-rail.js`) non è stata toccata.
 
 Scostamenti noti dal prototipo: la card delle domande sta sopra il composer e
 non dentro il messaggio dell'agente. Il riquadro «Notifiche sul telefono» del contesto
@@ -2119,3 +2125,224 @@ già dato. Le altre azioni accettano solo `once`.
 Il companion inoltra `mentions` con l'invio dal telefono e ha l'azione in sola
 lettura `project_paths` (`{project_id?, query}`), che restituisce i percorsi
 per `@` dentro le cartelle autorizzate del progetto.
+
+### Chat di progetto seguite da un agente e revisione dei capi — 3 dicembre 2026
+
+Due percorsi per far lavorare un Super agent su una chat di progetto
+(`super_agents/assign.rs`, `review.rs`).
+
+- **Dal progetto (A).** In una chat di un progetto, ancora senza agente, un
+  messaggio che menziona un solo agente gli affida la chat da quel turno:
+  `agent_id` viene scritto sulla chat e l'agente risponde lì, con il suo
+  profilo, modello, budget e permessi. Più agenti diversi nello stesso
+  messaggio restano risposte rapide `@` (sezione precedente). Le chat fuori dai
+  progetti o già affidate non cambiano; un agente in pausa od oltre il budget
+  non riceve la chat.
+- **Dall'alto (B).** Si parte dalla chat diretta del capo (es. Rodrigo), che
+  delega lungo l'organigramma. L'ultimo agente apre una chat nel progetto con
+  `open_project_chat` e la segue; l'attività delegata si sposta su quella chat
+  e si chiude alla fine del primo turno. `open_project_chat` non imposta
+  `linked_from`.
+- **Revisione.** Quando l'agente chiude il lavoro, ogni capo sopra di lui
+  rilegge la chat in ordine, mostrato come «sta scrivendo». Approvato: un
+  messaggio del capo con la card `review` «Approvato». Da rivedere (al massimo
+  3 giri): un messaggio del capo con ruolo utente, «[Revisione di X · giro
+  n/3] Da rivedere.» e le correzioni, che l'agente riprende. Esito non chiaro,
+  errore o giri esauriti: card «bloccata» con il motivo e una notifica. Un capo
+  in pausa od oltre il budget viene saltato e citato. Alla fine l'agente scrive
+  la card «Revisione completata» con chi ha approvato e chi è stato saltato, e
+  arriva una notifica. Lo stato della revisione è solo in memoria e si perde
+  al riavvio dell'app.
+- **Rilascio.** `agent_release_chat` toglie l'agente dalla chat, annulla le
+  sue attività in corso lì e lo segnala ai capi; con una chat non seguita
+  risponde `chat_not_followed`.
+- **Interfaccia.** La chat seguita resta nel progetto e in Recenti, con il suo
+  titolo, accanto a «Seguita da X · Rilascia». Le intestazioni dei messaggi
+  mostrano l'agente e i capi (anche le richieste di correzione), non i
+  messaggi dell'utente; dopo il rilascio restano sui messaggi già scritti.
+  Il dock del riepilogo resta visibile, il piano non mostra l'intera coda
+  dell'agente, e «Contesto di X» si apre come scheda automatica con «Apri
+  chat» e «Addestramento». La riga dell'agente nella barra laterale non si
+  evidenzia.
+- **Contesto dell'agente.** «Chat che segue» e il conteggio dell'agente
+  (`agents::detail`, `agent_json`) includono le chat di progetto a lui
+  affidate (`conversations.agent_id`), una sola volta anche se le segue pure
+  con `follow_chat`; dopo il rilascio spariscono.
+
+Verifiche: suite Rust nativa 337 passati, 0 falliti, 18 ignorati; test
+dell'interfaccia `agents-follow`, `agents-chat`, `agents-sidebar`,
+`agents-cards`, `agents-org`, `agents-roster`, `agents-settings`,
+`grill-panel`, `plan-grouping`, `plan`, `activity-panel`,
+`sidebar-selection`, `chat-cards`, `mentions` e `usage-panel` passati.
+
+### Tag `#progetto` e anagrafica clienti — 3 dicembre 2026
+
+**Tag `#progetto`.** Nella chat diretta e nell'addestramento di un Super
+agent `#` apre l'elenco dei progetti (`mentions.js`), filtrato per qualunque
+parola del nome. La scelta diventa un chip `.project-mention`: il testo resta
+«#Nome», mentre `mentions` riceve `{kind:"project", project_id}`, al massimo
+`MAX_PROJECT_MENTIONS` (3) per messaggio. Il backend (`lib.rs`) scarta i
+progetti inesistenti. Nelle chat di progetto e nella chat della squadra `#`
+resta testo normale. `runtime::tagged_projects` raccoglie i tag dei messaggi
+dell'utente, dal più recente, e `tagged_text` aggiunge al contesto dell'agente
+nome, id e ultime 5 chat di ciascun progetto, con l'indicazione di lavorarci
+tramite `open_project_chat`. Il primo progetto taggato orienta anche la
+ricerca nelle memorie. Un messaggio con tag non viene inserito nel turno in
+corso: va in coda.
+
+**Anagrafica clienti** (`super_agents/clients.rs`, tabelle `clients`,
+`client_projects`, `client_traits`, `client_watch` in `aurachat.db`). Registra
+come si comportano e decidono i clienti, non le singole decisioni né i fatti
+dei progetti. Gli aspetti sono quattro: come decide, come comunica, cosa lo
+convince, cosa lo irrita. I dati restano locali e non vanno sul cloud.
+
+- **Osservatore.** Alla fine di ogni turno operativo di un agente (non
+  nell'addestramento) `clients::after_turn` attende 90 secondi di silenzio
+  nella chat; un nuovo turno fa ripartire l'attesa. Poi lo stesso agente, con
+  il suo modello e il suo budget e in parallelo al lavoro, legge i messaggi
+  nuovi oltre il segnalibro `client_watch`. Se tra questi non c'è un
+  messaggio dell'utente non fa niente. Ha il prompt `OBSERVER`, che esclude
+  l'utente, i colleghi, gli agenti, i dati sensibili e le decisioni, e
+  risponde in JSON. `apply` scrive al massimo 5 clienti e 6 osservazioni per
+  passaggio e tiene 6 osservazioni attive per aspetto: la più nuova manda in
+  pensione la più vecchia, `replaces` corregge una osservazione precisa.
+  Collega i clienti solo a progetti esistenti. Un cliente eliminato
+  dall'utente non viene ricreato; un collegamento o un testo rimosso non
+  ritorna uguale. Alla fine emette `clients-changed`.
+- **Contesto.** `clients::context_text` dà all'agente, nel blocco memorie,
+  fino a 4 profili (12 osservazioni ciascuno). Prima vengono i clienti dei
+  progetti in gioco (quello della chat, poi quelli taggati), poi quelli
+  nominati nel messaggio (parole di almeno 4 lettere). Serve a impostare
+  proposte e messaggi; l'agente non lo cita al cliente.
+- **Comandi.** `clients_list`, `client_update` (nome e ruolo;
+  `invalid_name`, `client_exists`), `client_delete`, `client_trait_delete`,
+  `client_unlink`. Non esiste la creazione manuale.
+- **Interfaccia.** Pagina Super agents, terza vista «Clienti» (`agents.js`,
+  icona `contact`). La barra mostra una nota al posto dei filtri e nasconde
+  «Nuovo agente». La ricerca trova nome, ruolo e nome del progetto. Ogni riga
+  mostra iniziali, nome, ruolo, l'osservazione più recente, i progetti, il
+  numero di osservazioni e l'ultimo aggiornamento. «N nuove» conta le
+  osservazioni arrivate dopo l'ultima uscita dalla vista
+  (`aurachat.clientsSeenAt`). Il pannello «Profilo cliente» permette di
+  modificare nome e ruolo, salvati a ogni modifica o con Invio. Mostra le
+  osservazioni per aspetto, con esempio, autore ed eliminazione singola, i
+  progetti con «Scollega» e «Elimina cliente» con conferma. Esc chiude la
+  conferma e poi il pannello. `clients-changed` aggiorna la lista senza
+  chiudere il profilo aperto.
+
+Verifiche: test Rust `super_agents` 35/35, suite nativa 339 passati; test
+dell'interfaccia `agents-clients` (nuovo), `agents-project-tag` (nuovo),
+`agents-cards`, `agents-chat`, `agents-follow`, `agents-org`, `agents-roster`,
+`agents-settings`, `agents-sidebar`, `mentions`, `composer-paste`,
+`grill-panel` e `ui-smoke` passati.
+
+### Controlli programmati e immagine dell'avatar — 3 dicembre 2026
+
+**Perché Rodrigo si fermava.** Il `set_timer` del PM (`pm_wait`) scatta una
+volta sola e pubblica un promemoria fisso: non risveglia l'agente, quindi un
+«aggiornami ogni 5 minuti» si fermava dopo il primo giro.
+
+**Controlli programmati** (`super_agents/checks.rs`, tabella dei timer
+esistente con `kind = "check"`). Ogni Super agent ha due tool:
+
+- `schedule_check {instruction, in_minutes | every_minutes, times?,
+  for_minutes?}`. Con solo `in_minutes` il controllo è unico («dimmi com'è tra
+  mezz'ora»). Con `every_minutes` è periodico e si ferma dopo `times` giri
+  (1–500) o dopo `for_minutes` (predefinito 240 minuti). Ogni valore in minuti
+  va da 1 a 1440 e l'istruzione è lunga al massimo 2000 caratteri.
+- `cancel_check {check_id?}` ferma il controllo indicato; senza id ferma
+  tutti i controlli dell'agente in quella chat.
+
+Solo una richiesta dell'utente può creare controlli: un controllo, o un
+messaggio di un altro agente, non ne crea altri. Ogni agente ne ha al massimo
+5 attivi. Allo scatto (`timers::fire`) l'agente esegue davvero un turno con
+l'istruzione e risponde nella sua chat. Se l'agente è occupato, in pausa o
+fuori budget, un controllo unico riprova ogni minuto per al massimo 24 ore;
+uno periodico salta al giro successivo. Lo scheduler gira ogni 30 secondi
+anche con la finestra ridotta a icona. Manca un pulsante di stop: si chiede
+all'agente di fermarlo o lo si mette in pausa.
+
+**Immagine dell'avatar.** Il campo «Immagine (URL)» nelle impostazioni
+dell'agente salva `avatar_url` (`agent_update` / `agent_create`).
+`validate::avatar_url` accetta solo `http(s)://` con un host, al massimo 2048
+byte, senza spazi né caratteri di controllo; altrimenti l'errore è
+`invalid_avatar_url`. Un valore vuoto o null lo cancella. Nei database esistenti
+la colonna viene aggiunta all'avvio da `localdb::ADDED_COLUMNS` (`ALTER TABLE
+… ADD COLUMN` se manca). `agentAvatar` (`agent-kit.js`) disegna un `<img>`
+sopra la sigla: se l'immagine non si carica viene rimosso e torna la sigla sul
+colore. `identity_doc` porta `avatar_url` ai telefoni, dove `AgentAvatar`
+(`mobile/lib/agent_avatar.dart`) fa lo stesso con `Image.network`. Restano con
+la sigla le notifiche native, le icone PNG delle notifiche e le schede di
+agenti eliminati.
+
+Verifiche: test Rust `super_agents` 37/37, suite nativa 341 passati senza
+warning; test dell'interfaccia `agents-settings` (URL non valido, immagine,
+ripiego sulla sigla, cancellazione) e le altre suite agenti, `grill-panel` e
+`ui-smoke` passati; mobile `flutter analyze` pulito e 151 test passati.
+
+### Orario per i Super agent — 3 dicembre 2026
+
+Un Super agent cercava l'ora con computer use e screenshot. Ora ogni turno con
+runtime riceve accanto alla richiesta una nota di sistema (`llm::clock_note`)
+con data, ora e fuso del PC all'inizio del turno, per esempio «Thursday 3
+December 2026, 09:05 (UTC+01:00)», e l'indicazione di non leggere l'ora dallo
+schermo. La nota sta vicino all'ultimo messaggio dell'utente e non in cima,
+così il prefisso in cache del prompt resta uguale da un turno all'altro.
+`schedule_check` accetta anche `at`: «HH:MM» (oggi, o domani se l'ora è già
+passata) oppure «YYYY-MM-DD HH:MM», entro 24 ore, al posto di `in_minutes`.
+
+### Sessioni giornaliere della chat diretta — 3 dicembre 2026
+
+La chat diretta di un Super agent (`{agent}-direct`) resta una sola chat, ma
+viene divisa in sessioni (`super_agents/sessions.rs`). Le chat di
+addestramento, di team e di progetto seguite non vengono divise. Una sessione
+nuova inizia:
+
+- quando cambia il giorno locale, se il messaggio è dell'utente o arriva almeno
+  30 minuti dopo il precedente (una risposta che supera la mezzanotte resta nel
+  suo turno);
+- dopo un messaggio che porta `{kind:"session", action:"close"}` in
+  `activity`.
+
+**Chiudi sessione.** Il chip nell'intestazione chiama `agent_close_session`.
+Dal telefono si usa l'azione companion `close_session`. Il comando aggiunge
+l'evento di chiusura all'ultimo messaggio e rifiuta `chat_in_progress`.
+Chiudere due volte non cambia nulla. Quando la colonna dell'agente è aperta e
+l'intestazione è stretta, il chip mostra solo l'icona.
+
+**Al modello.** Le sessioni precedenti arrivano come un unico riassunto
+(`compaction::session_history`, `reason:"session"`), salvato come una
+compattazione; seguono i messaggi della sessione corrente. Così la richiesta
+non cresce con la chat. Il costo del riassunto è contato nel turno
+(`summary_usage`).
+
+**Consumo per sessione.** Ogni turno salva sull'ultimo messaggio l'evento
+`{kind:"usage", at, prompt_tokens, completion_tokens, total_tokens, cost_usd,
+requests}` (`sessions::usage_event`, senza le righe per modello). L'interfaccia
+somma gli eventi della sessione mostrata. Durante un turno in corso salta gli
+eventi successivi al suo inizio, perché li copre già il consumo live.
+
+**Interfaccia desktop** (`agents.js`, `foldSessions`):
+
+- **Card delle sessioni precedenti.** Ogni sessione precedente diventa una
+  card nel testo, posta dove la sessione inizia, che scorre con i messaggi:
+  per vedere i giorni prima si torna indietro con lo scroll.
+- **Contenuto della card.** Titolo con il giorno («29 novembre»; «Oggi»), con
+  « · 10:00–10:04» se nello stesso giorno ci sono più sessioni. Poi il numero di
+  messaggi, il consumo e la prima frase dell'utente.
+- **Apertura.** Un clic mostra solo quella sessione, dall'inizio, con una
+  barra fissa in alto: «Torna alla chat», il titolo e il consumo.
+- **Indicatore consumi.** In alto mostra sempre la sessione visibile («Questa
+  sessione · titolo», poi «Questa chat»).
+- **Chiusura della vista.** Un nuovo messaggio dell'utente chiude la vista
+  della sessione aperta.
+- **Cosa resta fuori dalla vista aperta.** Card di lavoro, coda e
+  streaming della sessione corrente; il rail delle chat lunghe ignora i
+  messaggi piegati.
+
+Verifiche: test Rust `sessions` (divisione per giorno, fuso, chiusura, evento
+consumo), nuova suite `agents-sessions.cjs` (card in linea, apertura, consumo,
+ritorno, chiusura, nuovo messaggio, chat normale non divisa) e
+`agents-chat.cjs` adattata. Regressione completa: suite Rust nativa 346
+passati, 0 falliti, 18 ignorati; 62 suite UI su 62 passate (`terminal.cjs`
+gira solo tramite `browser_terminal_fixture`).

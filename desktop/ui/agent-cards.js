@@ -159,7 +159,7 @@
     const node = shell(existing, 'report');
     const card = event.card || {};
     const rows = Array.isArray(card.rows) ? card.rows : [];
-    const who = [card.agent_id, card.to_agent, ...rows.map(row => row.agent_id)].map(id => {const a = byId(id);return a ? [a.id, a.name, a.avatar_text, a.avatar_color, a.state] : id;});
+    const who = [card.agent_id, card.to_agent, ...rows.map(row => row.agent_id)].map(id => {const a = byId(id);return a ? [a.id, a.name, a.avatar_text, a.avatar_color, a.avatar_url, a.state] : id;});
     const sig = JSON.stringify([card, event.at, who, loc()]);
     return paint(node, sig, () => {
       const to = card.to_agent ? nameOf(card.to_agent) || card.to_agent : '';
@@ -201,7 +201,7 @@
         .finally(() => {st.loading = false;node._saSig = '';rerender(node);});
     }
     const from = byId(card.from), to = byId(card.to);
-    const sig = JSON.stringify([card, st.open, st.loading, st.messages, st.error, [from, to].map(a => a && [a.name, a.avatar_text, a.avatar_color, a.reports_to]), loc()]);
+    const sig = JSON.stringify([card, st.open, st.loading, st.messages, st.error, [from, to].map(a => a && [a.name, a.avatar_text, a.avatar_color, a.avatar_url, a.reports_to]), loc()]);
     return paint(node, sig, () => {
       const listId = `sa-th-${safeId(event.id || `${card.from}-${card.to}`)}`;
       const total = Array.isArray(st.messages) ? st.messages.length : card.count || 0;
@@ -337,7 +337,7 @@
     const expires = live?.expires_at ?? limits.expires_at ?? null;
     const state = live?.revoked_at ? 'revoked' : expires && expires < Date.now() ? 'expired' : live ? 'active' : card.state || 'active';
     const grantee = byId(card.grantee);
-    const sig = JSON.stringify([card, scope, limits, state, st.busy, st.error, grantee && [grantee.name, grantee.avatar_text, grantee.avatar_color], (scope.agents || []).map(nameOf), loc()]);
+    const sig = JSON.stringify([card, scope, limits, state, st.busy, st.error, grantee && [grantee.name, grantee.avatar_text, grantee.avatar_color, grantee.avatar_url], (scope.agents || []).map(nameOf), loc()]);
     return paint(node, sig, () => {
       const actions = (scope.actions || []).map(action => tx(`agents.card.mandate.action.${action}`));
       const targets = [];
@@ -386,7 +386,7 @@
     const live = byId(card.agent_id);
     const agent = live || {id:card.agent_id, name:card.name || card.agent_id || '?', role:card.role || '', avatar_text:card.avatar_text, avatar_color:card.avatar_color, state:'active'};
     const status = String(card.status || 'answered');
-    const sig = JSON.stringify([card, live && [live.name, live.role, live.avatar_text, live.avatar_color], loc()]);
+    const sig = JSON.stringify([card, live && [live.name, live.role, live.avatar_text, live.avatar_color, live.avatar_url], loc()]);
     node.setAttribute('aria-busy', status === 'running' ? 'true' : 'false');
     return paint(node, sig, () => {
       const name = agent.name;
@@ -411,10 +411,37 @@
     });
   }
 
+  // ===== review: a boss's verdict on a followed chat, then «ready for you» at the top of the chain =====
+  // The message already carries the comment or the summary: the card only states the outcome, in one strip.
+  function review(event, existing) {
+    const node = shell(existing, 'review');
+    node.classList.add('sa-review');
+    const card = event.card || {};
+    const status = String(card.status || 'approved');
+    return paint(node, JSON.stringify([card, loc()]), () => {
+      const meta = text => h('span', {class:'sa-review__meta', text});
+      const names = list => (Array.isArray(list) ? list : []).filter(Boolean);
+      const round = Number(card.round) || 0, max = Number(card.max_rounds) || 0;
+      const rounds = round > 1 && max ? meta(tx('agents.card.review.round', {n:round, max})) : null;
+      if (status === 'ready') {
+        const by = names(card.approved_by), skipped = names(card.skipped);
+        return [pill('ok', 'checks', tx('agents.card.review.ready')),
+          by.length ? meta(tx('agents.card.review.approved_by', {names:listJoin(by)})) : null,
+          skipped.length ? meta(tx('agents.card.review.skipped', {names:listJoin(skipped)})) : null, rounds];
+      }
+      if (status === 'stuck') {
+        const reason = ['failed', 'unclear', 'rounds'].includes(card.reason) ? card.reason : 'unclear';
+        return [pill('wait', 'alert', tx(`agents.card.review.reason.${reason}`)), reason === 'rounds' ? null : rounds];
+      }
+      return [pill('ok', 'check', tx('agents.card.review.approved')), rounds];
+    });
+  }
+
   agentCards.register('dossier', dossier);
   agentCards.register('report', report);
   agentCards.register('agent_thread', thread);
   agentCards.register('team_package', teamPackage);
   agentCards.register('mandate', mandate);
   agentCards.register('agent_reply', agentReply);
+  agentCards.register('review', review);
 })();

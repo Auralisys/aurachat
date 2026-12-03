@@ -200,19 +200,85 @@ void main() {
       expect(pixel(60, 20), Colors.black); // Outside the rounded clip.
       expect(pixel(100, 50), Colors.white); // Foreground is not blurred.
       expect(pixel(80, 40), isNot(pixel(120, 40))); // Backdrop still shows.
+      expect(
+        pixel(80, 40),
+        pixel(80, 60),
+        reason: 'no painted diagonal highlight',
+      );
+      // Hairline specular rim: lit at the top edge, dimmer at the bottom.
+      expect(pixel(92, 20).r, greaterThan(pixel(92, 40).r));
+      expect(pixel(92, 20).r, greaterThan(pixel(92, 79).r));
       final transition = (pixel(98, 40).r - pixel(102, 40).r).abs();
       final distant = (pixel(80, 40).r - pixel(120, 40).r).abs();
       expect(transition, lessThan(distant / 2));
-      for (final foreground in [textColor, orchid]) {
+      for (final foreground in [textColor, muted, orchid]) {
         final contrast =
             (foreground.computeLuminance() + .05) /
             (pixel(120, 40).computeLuminance() + .05);
-        expect(
-          contrast,
-          greaterThanOrEqualTo(foreground == textColor ? 4.5 : 3),
-        );
+        expect(contrast, greaterThanOrEqualTo(foreground == orchid ? 3 : 4.5));
       }
     }
+  });
+
+  testWidgets('glass takes the colour of what passes under it', (tester) async {
+    const key = ValueKey('glass-tint');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: auraTheme(),
+        home: Scaffold(
+          body: RepaintBoundary(
+            key: key,
+            child: const SizedBox(
+              width: 100,
+              height: 100,
+              child: ColoredBox(
+                color: Color(0xff1a1a9a),
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: GlassSurface(child: SizedBox.expand()),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(key),
+    );
+    final pixels = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      } finally {
+        image.dispose();
+      }
+    });
+    final centre = (50 * 100 + 50) * 4;
+    final red = pixels!.getUint8(centre), blue = pixels.getUint8(centre + 2);
+    expect(blue - red, greaterThan(12), reason: 'not a flat grey cover');
+  });
+
+  testWidgets('scroll edges blur only under floating chrome', (tester) async {
+    Future<int> layers({double top = 0, bool highContrast = false}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              padding: EdgeInsets.only(top: top),
+              highContrast: highContrast,
+            ),
+            child: const ScrollEdges(child: SizedBox.expand()),
+          ),
+        ),
+      );
+      return find.byType(BackdropFilter).evaluate().length;
+    }
+
+    expect(await layers(top: 88), 2);
+    expect(await layers(), 0);
+    expect(await layers(top: 88, highContrast: true), 0);
   });
 
   testWidgets('navigation controls stay circular in a wide leading slot', (
@@ -314,6 +380,71 @@ void main() {
     expect(find.text('Ferma'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'drawer disclosures survive reopening and keep each chat in the right section',
+    (tester) async {
+      final folds = LibraryFolds(recentsOpen: false);
+      String? selected;
+      Widget drawer() => MaterialApp(
+        theme: auraTheme(),
+        home: Scaffold(
+          body: ChatLibrary(
+            drawerHeader: const SizedBox.shrink(),
+            folds: folds,
+            projects: const {
+              'p': {'name': 'Progetto di prova'},
+            },
+            agents: const {
+              'a': {'id': 'a', 'name': 'Ada'},
+            },
+            chats: const [
+              {'id': 'a-direct', 'agent_id': 'a', 'title': 'Diretta'},
+              {
+                'id': 'f',
+                'agent_id': 'a',
+                'project_id': 'p',
+                'title': 'Seguita',
+              },
+              {'id': 'c', 'title': 'Libera'},
+            ],
+            onSelect: (chat) => selected = chat['id'],
+            onNew: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(drawer());
+      expect(find.text('Libera'), findsNothing);
+      expect(
+        find.text('Seguita'),
+        findsNothing,
+        reason: 'not an agent-only chat',
+      );
+      await tester.tap(find.text('Progetto di prova'));
+      await tester.pumpAndSettle();
+      expect(find.text('Seguita'), findsOneWidget);
+      await tester.tap(find.text('Super agents'));
+      await tester.tap(find.text('Progetti'));
+      await tester.tap(find.text('Recenti'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(drawer());
+      expect(find.text('Ada'), findsNothing);
+      expect(find.text('Diretta'), findsNothing);
+      expect(find.text('Progetto di prova'), findsNothing);
+      expect(find.text('Libera'), findsOneWidget);
+      await tester.tap(find.text('Seguita'));
+      expect(selected, 'f');
+      await tester.tap(find.text('Recenti'));
+      await tester.tap(find.text('Progetti'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Seguita'),
+        findsOneWidget,
+        reason: 'the project stayed expanded',
+      );
+    },
+  );
 
   testWidgets(
     'search finds project conversations without opening each project',

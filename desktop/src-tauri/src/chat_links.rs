@@ -136,7 +136,7 @@ pub fn has_links(runtime: &Runtime) -> bool {
     linked
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!("chat-{}-{}", data::now_millis(), SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
@@ -244,7 +244,7 @@ pub async fn consult(runtime: &Runtime, arguments: &Value) -> Result<Consult, St
 }
 
 /// Runs a turn started by the model in the background and tells the UI when it ends.
-fn start(app: tauri::AppHandle, owner: String, id: String, message: String) {
+pub(crate) fn start(app: tauri::AppHandle, owner: String, id: String, message: String) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let result = crate::run_chat(app.clone(), state, id.clone(), message, None, vec![], Some(false), None, Some(owner), vec![]).await;

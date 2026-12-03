@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'attachment_views.dart';
 import 'agent_avatar.dart';
+import 'agent_sessions.dart';
 import 'companion.dart';
 import 'composer_attachments.dart';
 import 'consent_card.dart';
@@ -24,18 +25,18 @@ import 'ui.dart';
 import 'turn_history.dart';
 import 'turn_activity.dart';
 import 'skill_picker.dart';
-import 'aura_icons.dart';
 import 'message_queue.dart';
 import 'queued_bubble.dart';
 import 'skills_page.dart';
 import 'chat_actions.dart';
 import 'chat_recap.dart';
 import 'chat_scroll.dart';
+import 'library_drawer.dart';
 import 'question_card.dart';
 import 'message_images.dart';
 import 'prompt_edit.dart';
 
-final push = PushNotifications();
+final appPush = PushNotifications();
 void startAuraChat() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const AuraChat());
@@ -60,7 +61,7 @@ class _AuraChatState extends State<AuraChat> with WidgetsBindingObserver {
   Future<bool> didPushRouteInformation(RouteInformation route) async {
     final target = NotificationTarget.fromActivityLink(route.uri);
     if (target == null) return false;
-    push.open(target);
+    appPush.open(target);
     return true;
   }
 
@@ -84,9 +85,9 @@ class _AuraChatState extends State<AuraChat> with WidgetsBindingObserver {
       persistenceEnabled: false,
     );
     try {
-      await push.initialize();
+      await appPush.initialize();
     } catch (error) {
-      push.warning.value = 'Notifiche: ${friendlyError(error)}';
+      appPush.warning.value = 'Notifiche: ${friendlyError(error)}';
     }
   }
 
@@ -286,14 +287,22 @@ class _LoginState extends State<Login> {
 }
 
 class Workspace extends StatefulWidget {
-  const Workspace({super.key, required this.user});
+  const Workspace({
+    super.key,
+    required this.user,
+    this.companion,
+    this.notifications,
+  });
   final User user;
+  final Companion? companion;
+  final PushNotifications? notifications;
   @override
   State<Workspace> createState() => _WorkspaceState();
 }
 
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   late final Companion api;
+  late final push = widget.notifications ?? appPush;
   // Session-only: queued drafts are not persisted across app restarts.
   final outbox = <(String, String), ConversationQueue>{};
   final queueSubscriptions = <StreamSubscription<dynamic>>[];
@@ -343,10 +352,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   String? micPath;
   Timer? micTimer;
   bool libraryVisible = true;
+  final homeFolds = LibraryFolds();
+  final drawerFolds = LibraryFolds(recentsOpen: false);
   bool changingPermission = false;
-  final scroll = ScrollController();
+  final scroll = ChatScrollController();
   // Prompt the chat opened on, frozen when its messages first arrive.
   int? landingAnchor;
+  // Earlier session of a Super agent's direct chat opened from its card.
+  OpenSession? sessionOpen;
+  double sessionReturnOffset = 0;
+  bool closingSession = false;
+  // Contexts of the session cards built last, to bring one back into view;
+  // not GlobalKeys, which two lists crossfading in the switcher would share.
+  final sessionCards = <int, BuildContext>{};
   late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>>
   deviceSubscription,
   projectSubscription,
@@ -441,6 +459,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       : null;
   bool get liveRunning => activeLive != null;
   bool get turnBusy => busy || liveRunning;
+  bool get canCloseSession =>
+      isDirectAgentChat(currentChat) &&
+      online &&
+      !loading &&
+      !loadingMessages &&
+      !turnBusy &&
+      !closingSession &&
+      sessionOpen == null &&
+      messages.isNotEmpty &&
+      !closesSession(messages.last) &&
+      (currentQueue?.drafts.isEmpty ?? true) &&
+      (currentGuides?.items.isEmpty ?? true);
   int? get chatUpdatedAt {
     final time = chats
         .where((c) => c['id'] == conversationId)
@@ -548,7 +578,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         setState(() => libraryVisible = false);
       }
     });
-    api = Companion(widget.user.uid);
+    api = widget.companion ?? Companion(widget.user.uid);
     turnActivity.bind();
     push.bind(widget.user.uid);
     push.target.addListener(openNotification);
@@ -825,10 +855,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     liveSubscription = api.liveTurns(watchedDevice).listen((snapshot) {
       if (!mounted || deviceId != watchedDevice) return;
-      final follow =
-          !scroll.hasClients ||
-          scroll.positions.length != 1 ||
-          scroll.position.extentAfter < 120;
       setState(() {
         liveConfirmed = !snapshot.metadata.isFromCache;
         liveTurns = {for (final doc in snapshot.docs) doc.id: doc.data()};
@@ -841,11 +867,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       });
       syncTurnActivity();
       flushQueues();
-      if (follow) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !liveRunning || !scroll.hasClients) return;
-          scroll.jumpTo(scroll.position.maxScrollExtent);
-        });
+      if (liveRunning &&
+          snapshot.docChanges.any((c) => c.doc.id == conversationId)) {
+        scroll.followAfterLayout(within: 120);
       }
     }, onError: fail);
   }
@@ -941,25 +965,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     await prefs.setString('device_${widget.user.uid}', id);
   }
 
-  void scrollToBottom({bool animated = true}) {
+  void scrollToBottom() {
+    final version = loadVersion;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !scroll.hasClients || scroll.positions.length != 1) {
+      if (!mounted || version != loadVersion || scroll.positions.length != 1) {
         return;
       }
       final target = scroll.position.maxScrollExtent;
-      if (!animated || MediaQuery.disableAnimationsOf(context)) {
+      if (MediaQuery.disableAnimationsOf(context)) {
         scroll.jumpTo(target);
-        // A lazy ListView can report a partial maxScrollExtent on the first
-        // frame; re-check after layout settles so a freshly opened chat lands
-        // at the very end.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !scroll.hasClients || scroll.positions.length != 1) {
-            return;
-          }
-          if (scroll.position.pixels < scroll.position.maxScrollExtent) {
-            scroll.jumpTo(scroll.position.maxScrollExtent);
-          }
-        });
+        scroll.followAfterLayout(within: 100);
       } else {
         scroll.animateTo(
           target,
@@ -967,6 +982,39 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           curve: Curves.easeOut,
         );
       }
+    });
+  }
+
+  /// Shows only [session], from its start, under a pinned bar.
+  void openSession(AgentSession session) {
+    final id = conversationId;
+    if (id == null) return;
+    sessionReturnOffset = scroll.positions.length == 1 ? scroll.offset : 0;
+    setState(
+      () => sessionOpen = (
+        conversation: id,
+        start: session.start,
+        users: ownMessages(messages),
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && scroll.positions.length == 1) scroll.jumpTo(0);
+    });
+  }
+
+  /// Back to the whole chat, with the card of the session just read in view.
+  void backToChat() {
+    final start = sessionOpen?.start;
+    setState(() => sessionOpen = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || scroll.positions.length != 1) return;
+      // Rebuild near the card, even when years of cards precede it.
+      scroll.jumpTo(sessionReturnOffset);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final card = sessionCards[start];
+        if (mounted && card != null && card.mounted) scroll.reveal(card);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
   }
 
@@ -989,6 +1037,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       messages = [];
       editHistoryReady = false;
       landingAnchor = null;
+      sessionOpen = null;
+      sessionCards.clear();
       loadingMessages = chat != null;
       error = null;
     });
@@ -1021,11 +1071,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               return;
             }
             final wasLoading = loadingMessages;
-            final follow =
-                wasLoading ||
-                !scroll.hasClients ||
-                scroll.positions.length == 1 &&
-                    scroll.position.extentAfter < 100;
             // A chat at rest opens on its last exchange; one with a turn running,
             // waiting or queued opens at the bottom, where it is moving.
             final atRest =
@@ -1033,8 +1078,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 !liveRunning &&
                 (currentQueue?.drafts.isEmpty ?? true) &&
                 (currentGuides?.items.isEmpty ?? true);
+            // A new prompt or rewritten history can invalidate the open session.
+            final leaveSession =
+                sessionOpen != null &&
+                openedSession(
+                      sessionOpen,
+                      agentSessions(decoded),
+                      conversationId,
+                      decoded,
+                    ) ==
+                    null;
             setState(() {
               messages = decoded;
+              if (leaveSession) sessionOpen = null;
               editHistoryReady =
                   update.confirmed &&
                   decoded.indexed.every(
@@ -1047,8 +1103,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             });
             // The list lands by itself when it is built; later snapshots only
             // follow the bottom if the user is already there.
-            if (follow && !wasLoading) {
-              scrollToBottom(animated: scroll.hasClients);
+            if (leaveSession) {
+              scrollToBottom();
+            } else if (!wasLoading) {
+              scroll.followAfterLayout(within: 100);
             }
           },
           onError: (Object e) {
@@ -1148,6 +1206,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           }
         }
         lane.drafts.add(draft);
+        sessionOpen = null;
         composer.clear();
         mentionPool.clear();
       });
@@ -1226,6 +1285,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       pendingEditIndex = edit?.prompt.index;
       pendingAttachments = payloads;
       requestConversation = id;
+      sessionOpen = null;
     });
     scrollToBottom();
     var sent = false;
@@ -1799,6 +1859,47 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       }
       return;
     }
+    if (action == ChatAction.closeSession) {
+      final target = deviceId;
+      if (target == null || !canCloseSession) return;
+      final last = messages.last;
+      setState(() => closingSession = true);
+      try {
+        await api.control(target, id, 'close_session', const {});
+        // Never attach a delayed receipt to a newer message or chat.
+        if (mounted &&
+            conversationId == id &&
+            identical(messages.lastOrNull, last) &&
+            !closesSession(last)) {
+          setState(
+            () => messages = [
+              ...messages.take(messages.length - 1),
+              {
+                ...last,
+                'activity': [
+                  ...(last['activity'] as List? ?? const []),
+                  {
+                    'kind': 'session',
+                    'action': 'close',
+                    'at': DateTime.now().millisecondsSinceEpoch,
+                  },
+                ],
+              },
+            ],
+          );
+        }
+      } on StateError catch (e) {
+        final code = RegExp(r'^[a-z_]+$').hasMatch(e.message);
+        if (mounted) {
+          setState(() => error = code ? remoteError(e.message) : e.message);
+        }
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      } finally {
+        if (mounted) setState(() => closingSession = false);
+      }
+      return;
+    }
     final target = deviceId;
     if (target == null ||
         !online ||
@@ -2180,6 +2281,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   Widget library() => ChatLibrary(
+    key: const PageStorageKey('library-home'),
+    folds: homeFolds,
     projects: projects,
     chats: chats,
     agents: agents,
@@ -2448,8 +2551,46 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         : messages;
     final canEdit = !sending && editContextReady;
     final activeLiveTurn = activeLive;
+    // A Super agent's direct chat shows one session at a time: the earlier
+    // ones fold into cards that scroll with it, a card opens only its own.
+    final sessions = !libraryVisible && isDirectAgentChat(activeChat)
+        ? agentSessions(
+            visibleMessages.toList(),
+            since: (activeLiveTurn?['started_at'] as num?)?.toInt() ?? 0,
+            english: englishSessions(context),
+          )
+        : const <AgentSession>[];
+    final openedView = openedSession(
+      sessionOpen,
+      sessions,
+      conversationId,
+      messages,
+    );
+    final shownSession = openedView ?? sessions.lastOrNull;
+    final sessionCardsShown = openedView == null && sessions.isNotEmpty
+        ? sessions.sublist(0, sessions.length - 1)
+        : const <AgentSession>[];
+    final anchor = landingAnchor;
+    final messageAnchor = shownSession == null
+        ? anchor
+        : anchor != null &&
+              anchor >= shownSession.start &&
+              anchor < shownSession.end
+        ? sessionCardsShown.length + anchor - shownSession.start
+        : null;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final floatComposer =
+        !libraryVisible &&
+        !keyboard &&
+        messages.isNotEmpty &&
+        !approvals.any((a) => a['conversation_id'] == conversationId) &&
+        !questions.any((q) => q['conversation_id'] == conversationId) &&
+        !MediaQuery.highContrastOf(context) &&
+        !MediaQuery.accessibleNavigationOf(context);
+    // Messages scroll under the header too; only the push warning can sit
+    // above the list then, so it alone needs the header inset.
+    final floatHeader = floatComposer && online && error == null && !loading;
     return PopScope(
       canPop: libraryVisible,
       onPopInvokedWithResult: (didPop, result) {
@@ -2457,8 +2598,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       },
       child: Scaffold(
         key: scaffoldKey,
+        extendBody: floatComposer,
+        extendBodyBehindAppBar: floatHeader,
         appBar: AppBar(
+          backgroundColor: floatHeader ? Colors.transparent : null,
           toolbarHeight: 64,
+          bottom: openedView == null
+              ? null
+              : SessionBar(session: openedView, onBack: backToChat),
           centerTitle: libraryVisible,
           leadingWidth: 72,
           leading: Padding(
@@ -2496,14 +2643,25 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 2),
-                ChatContextLabel(
-                  project: libraryVisible ? null : projectName,
-                  pc: device?['name']?.toString(),
-                  online: online,
-                  tooltip: !libraryVisible && conversationId == null
-                      ? 'Cambia PC o progetto'
-                      : 'Cambia PC',
-                  onTap: busy ? null : chooseContext,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: ChatContextLabel(
+                        project: libraryVisible ? null : projectName,
+                        pc: device?['name']?.toString(),
+                        online: online,
+                        tooltip: !libraryVisible && conversationId == null
+                            ? 'Cambia PC o progetto'
+                            : 'Cambia PC',
+                        onTap: busy ? null : chooseContext,
+                      ),
+                    ),
+                    if (shownSession != null) ...[
+                      const SizedBox(width: 4),
+                      SessionUsageLabel(session: shownSession),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -2528,177 +2686,38 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       !workingChats.contains(conversationId) &&
                       !(currentQueue?.drafts.isNotEmpty ?? false),
                   canCopy: messages.isNotEmpty,
+                  canCloseSession: canCloseSession,
                   onSelected: chatAction,
                 ),
               ),
           ],
         ),
-        drawer: Drawer(
-          width: (MediaQuery.sizeOf(context).width * .82).clamp(0, 390),
-          backgroundColor: sidebar,
-          surfaceTintColor: Colors.transparent,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.horizontal(right: Radius.circular(28)),
-          ),
-          child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 16, 12),
-                  child: Row(
-                    children: [
-                      SvgPicture.asset(
-                        'assets/logo.svg',
-                        width: 26,
-                        height: 26,
-                      ),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: Text(
-                          'AuraChat',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      RoundButton(
-                        icon: Icons.search_rounded,
-                        label: 'Cerca chat',
-                        onPressed: () {
-                          Navigator.pop(context);
-                          searchChats();
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.folder_open_outlined),
-                        title: const Text('Chat e progetti'),
-                        selected: libraryVisible,
-                        selectedColor: textColor,
-                        selectedTileColor: panel,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        onTap: () {
-                          Navigator.pop(context);
-                          openLibrary();
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.description_outlined),
-                        title: const Text('Skill'),
-                        onTap: () {
-                          Navigator.pop(context);
-                          openSkills();
-                        },
-                      ),
-                      const Divider(height: 32, indent: 16, endIndent: 16),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: Text(
-                          'Conversazioni recenti',
-                          style: TextStyle(color: muted),
-                        ),
-                      ),
-                      for (final chat in chats.take(8))
-                        ListTile(
-                          title: Text(
-                            chat['title'] ?? 'Chat',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          selected: chat['id'] == conversationId,
-                          selectedColor: textColor,
-                          trailing: workingChats.contains(chat['id'])
-                              ? const SizedBox.square(
-                                  dimension: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : null,
-                          onTap: () {
-                            Navigator.pop(context);
-                            composerFocus.unfocus();
-                            selectChat(chat);
-                          },
-                        ),
-                      if (chats.length > 8)
-                        ListTile(
-                          title: const Text('Vedi tutte le chat'),
-                          onTap: () {
-                            Navigator.pop(context);
-                            searchChats();
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              heightFactor: 1,
-                              child: GlassSurface(
-                                emphasized: !busy,
-                                child: TextButton.icon(
-                                  style: glassButtonStyle(),
-                                  onPressed: busy
-                                      ? null
-                                      : () {
-                                          Navigator.pop(context);
-                                          newChat();
-                                        },
-                                  icon: const AuraGlyph('new_chat', size: 20),
-                                  label: const Text('Nuova chat'),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          RoundButton(
-                            icon: Icons.logout_rounded,
-                            label: 'Esci dall’account',
-                            onPressed: () async {
-                              try {
-                                await push.signOut();
-                              } catch (e) {
-                                fail(e);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        widget.user.email ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: muted, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+        drawer: LibraryDrawer(
+          index: index,
+          folds: drawerFolds,
+          email: widget.user.email ?? '',
+          selectedId: conversationId,
+          working: workingChats,
+          libraryVisible: libraryVisible,
+          onLibrary: openLibrary,
+          onSearch: searchChats,
+          onSkills: openSkills,
+          onSelect: (chat) {
+            composerFocus.unfocus();
+            selectChat(chat);
+          },
+          onNew: busy ? null : newChat,
+          onSignOut: () async {
+            try {
+              await push.signOut();
+            } catch (e) {
+              fail(e);
+            }
+          },
         ),
         body: SafeArea(
           top: false,
+          bottom: !floatComposer,
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
@@ -2709,10 +2728,17 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                     valueListenable: push.warning,
                     builder: (context, warning, _) => warning == null
                         ? const SizedBox.shrink()
-                        : notice(
-                            warning,
-                            'Riprova',
-                            () => push.bind(widget.user.uid),
+                        : Padding(
+                            padding: EdgeInsets.only(
+                              top: floatHeader
+                                  ? MediaQuery.paddingOf(context).top
+                                  : 0,
+                            ),
+                            child: notice(
+                              warning,
+                              'Riprova',
+                              () => push.bind(widget.user.uid),
+                            ),
                           ),
                   ),
                   if (!online && !loading)
@@ -2732,253 +2758,304 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       () => setState(() => error = null),
                     ),
                   Expanded(
-                    child: AnimatedSwitcher(
-                      duration: reduceMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      switchInCurve: Curves.easeOutCubic,
-                      child: loading || loadingMessages
-                          ? const Center(
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : libraryVisible
-                          ? library()
-                          : messages.isEmpty &&
-                                !activeRequest &&
-                                activeLiveTurn == null &&
-                                (currentQueue?.drafts.isEmpty ?? true) &&
-                                (currentGuides?.items.isEmpty ?? true)
-                          ? const Center(
-                              child: Padding(
-                                padding: EdgeInsets.all(32),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'Da dove iniziamo?',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: -.5,
-                                      ),
-                                    ),
-                                    SizedBox(height: 10),
-                                    Text(
-                                      'Scrivi un messaggio per iniziare.',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: muted,
-                                        fontSize: 14,
-                                        height: 1.5,
-                                      ),
-                                    ),
-                                  ],
+                    child: ValueListenableBuilder<String?>(
+                      valueListenable: push.warning,
+                      builder: (context, warning, child) =>
+                          MediaQuery.removePadding(
+                            context: context,
+                            removeTop: warning != null,
+                            child: child!,
+                          ),
+                      child: AnimatedSwitcher(
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        switchInCurve: Curves.easeOutCubic,
+                        child: loading || loadingMessages
+                            ? const Center(
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                              ),
-                            )
-                          : ConversationList(
-                              key: const ValueKey('conversation-messages'),
-                              controller: scroll,
-                              anchorIndex: landingAnchor,
-                              children: [
-                                for (final (index, message)
-                                    in visibleMessages.indexed)
-                                  MessageView(
-                                    message: message,
-                                    agents: agents,
-                                    onOpenAgentChat: openAgentChat,
-                                    byline: AgentByline.of(
-                                      message,
-                                      chat: currentChat,
-                                      agents: agents,
-                                    ),
-                                    onEdit:
-                                        canEdit &&
-                                            SavedPromptEdit.answered(
-                                              messages,
-                                              index,
-                                            )
-                                        ? () => editPrompt(index, message)
-                                        : null,
+                              )
+                            : libraryVisible
+                            ? library()
+                            : messages.isEmpty &&
+                                  !activeRequest &&
+                                  activeLiveTurn == null &&
+                                  (currentQueue?.drafts.isEmpty ?? true) &&
+                                  (currentGuides?.items.isEmpty ?? true)
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Da dove iniziamo?',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 24,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: -.5,
+                                        ),
+                                      ),
+                                      SizedBox(height: 10),
+                                      Text(
+                                        'Scrivi un messaggio per iniziare.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: muted,
+                                          fontSize: 14,
+                                          height: 1.5,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                if (activeRequest &&
-                                    pendingText != null &&
-                                    (pendingText!.isNotEmpty ||
-                                        pendingAttachments.isNotEmpty) &&
-                                    (pendingEditIndex != null ||
-                                        !messages.any(
-                                          (m) =>
-                                              m['role'] == 'user' &&
-                                              m['content'] == pendingText &&
-                                              m == messages.last,
-                                        )))
-                                  MessageView(
-                                    agents: agents,
-                                    message: {
-                                      'role': 'user',
-                                      'content': pendingText,
-                                      'attachments': pendingAttachments,
-                                      'mentions': [
-                                        for (final id in pendingMentions)
-                                          {'kind': 'agent', 'agent_id': id},
-                                      ],
-                                    },
-                                  ),
-                                if (liveUserBubble(
-                                      activeLiveTurn,
-                                      messages,
-                                      requested: activeRequest,
-                                      pending: pendingText,
-                                    )
-                                    case final bubble?)
-                                  MessageView(message: bubble, agents: agents),
-                                if (activeLiveTurn != null)
-                                  ...((activeLiveTurn['segments'] as List?) ??
-                                          const [])
-                                      .whereType<Map>()
-                                      .map(
-                                        (segment) => MessageView(
-                                          message: Map<String, dynamic>.from(
-                                            segment,
+                                ),
+                              )
+                            : ConversationList(
+                                key: const ValueKey('conversation-messages'),
+                                controller: scroll,
+                                anchorIndex: messageAnchor,
+                                children: [
+                                  for (final (i, session)
+                                      in sessionCardsShown.indexed)
+                                    Builder(
+                                      key: ValueKey('session-${session.start}'),
+                                      builder: (context) {
+                                        sessionCards[session.start] = context;
+                                        return Padding(
+                                          padding: EdgeInsets.only(
+                                            bottom:
+                                                i ==
+                                                    sessionCardsShown.length - 1
+                                                ? 20
+                                                : 8,
                                           ),
-                                          live: true,
+                                          child: SessionCard(
+                                            session: session,
+                                            onOpen: () => openSession(session),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  for (final (index, message)
+                                      in visibleMessages.indexed)
+                                    if (shownSession == null ||
+                                        (index >= shownSession.start &&
+                                            index < shownSession.end))
+                                      MessageView(
+                                        key: shownSession == null
+                                            ? null
+                                            : ValueKey('message-$index'),
+                                        message: message,
+                                        agents: agents,
+                                        onOpenAgentChat: openAgentChat,
+                                        byline: AgentByline.of(
+                                          message,
+                                          chat: currentChat,
                                           agents: agents,
-                                          onOpenAgentChat: openAgentChat,
                                         ),
+                                        onEdit:
+                                            canEdit &&
+                                                SavedPromptEdit.answered(
+                                                  messages,
+                                                  index,
+                                                )
+                                            ? () => editPrompt(index, message)
+                                            : null,
                                       ),
-                                if (activeLiveTurn != null &&
-                                    ((activeLiveTurn['content'] as String? ??
-                                                '')
-                                            .trim()
-                                            .isNotEmpty ||
-                                        (activeLiveTurn['reasoning']
-                                                    as String? ??
-                                                '')
-                                            .trim()
-                                            .isNotEmpty ||
-                                        ((activeLiveTurn['activity']
-                                                    as List?) ??
-                                                [])
-                                            .isNotEmpty))
-                                  MessageView(
-                                    live: true,
-                                    agents: agents,
-                                    onOpenAgentChat: openAgentChat,
-                                    byline: AgentByline.of(
-                                      const {'role': 'assistant'},
-                                      chat: currentChat,
+                                  if (openedView == null &&
+                                      activeRequest &&
+                                      pendingText != null &&
+                                      (pendingText!.isNotEmpty ||
+                                          pendingAttachments.isNotEmpty) &&
+                                      (pendingEditIndex != null ||
+                                          !messages.any(
+                                            (m) =>
+                                                m['role'] == 'user' &&
+                                                m['content'] == pendingText &&
+                                                m == messages.last,
+                                          )))
+                                    MessageView(
                                       agents: agents,
+                                      message: {
+                                        'role': 'user',
+                                        'content': pendingText,
+                                        'attachments': pendingAttachments,
+                                        'mentions': [
+                                          for (final id in pendingMentions)
+                                            {'kind': 'agent', 'agent_id': id},
+                                        ],
+                                      },
                                     ),
-                                    onStopAgent: (id) => action(
-                                      'stop_agent',
-                                      extra: {'agent_id': id},
-                                    ),
-                                    onStopShell: (id) => action(
-                                      'stop_shell',
-                                      extra: {'shell_id': id},
-                                    ),
-                                    message: {
-                                      'role': 'assistant',
-                                      'content':
-                                          activeLiveTurn['content'] ?? '',
-                                      'reasoning':
-                                          activeLiveTurn['reasoning'] ?? '',
-                                      'activity':
-                                          activeLiveTurn['activity'] ??
-                                          const [],
-                                      'truncated':
-                                          activeLiveTurn['truncated'] == true,
-                                    },
-                                  ),
-                                if (currentGuides case final tracker?)
-                                  for (final guide in tracker.items)
-                                    QueuedMessageBubble(
-                                      key: ValueKey('guide-${guide.id}'),
-                                      text: guide.text,
-                                      attachments: [
-                                        for (final file in guide.attachments)
-                                          file.payload,
-                                      ],
-                                      locked: guide.withdrawing || !online,
-                                      status: guide.withdrawing
-                                          ? 'Annullamento…'
-                                          : 'Guida · in attesa',
-                                      sendNowAction: false,
-                                      deleteLabel: 'Annulla invio',
-                                      onEdit: () => withdrawGuide(
-                                        tracker,
-                                        guide,
-                                        edit: true,
+                                  if (openedView == null)
+                                    if (liveUserBubble(
+                                          activeLiveTurn,
+                                          messages,
+                                          requested: activeRequest,
+                                          pending: pendingText,
+                                        )
+                                        case final bubble?)
+                                      MessageView(
+                                        message: bubble,
+                                        agents: agents,
                                       ),
-                                      onDelete: () =>
-                                          withdrawGuide(tracker, guide),
-                                    ),
-                                if (currentQueue case final lane?)
-                                  for (final draft in lane.drafts)
-                                    QueuedMessageBubble(
-                                      key: ValueKey(draft.id),
-                                      text: draft.text,
-                                      attachments: [
-                                        for (final file in draft.attachments)
-                                          file.payload,
-                                      ],
-                                      locked: lane.operation != null,
-                                      status: lane.operation == draft
-                                          ? (lane.paused ??
-                                                (lane.steering
-                                                    ? 'Invio guida…'
-                                                    : 'Invio…'))
-                                          : 'In coda',
-                                      warning: lane.paused,
-                                      onEdit: () => editQueued(lane, draft),
-                                      onDelete: () =>
-                                          setState(() => lane.remove(draft)),
-                                      onSendNow:
-                                          online && lane.device == deviceId
-                                          ? () => sendQueuedNow(lane, draft)
-                                          : null,
-                                      onResume:
-                                          lane.paused != null &&
-                                              !lane.running &&
-                                              !busy &&
-                                              online
-                                          ? () => resumeQueue(lane)
-                                          : null,
-                                    ),
-                                if (activeRequest || activeLiveTurn != null)
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 16,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const SizedBox(
-                                          width: 12,
-                                          height: 12,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 1.5,
+                                  if (openedView == null &&
+                                      activeLiveTurn != null)
+                                    ...((activeLiveTurn['segments'] as List?) ??
+                                            const [])
+                                        .whereType<Map>()
+                                        .map(
+                                          (segment) => MessageView(
+                                            message: Map<String, dynamic>.from(
+                                              segment,
+                                            ),
+                                            live: true,
+                                            agents: agents,
+                                            onOpenAgentChat: openAgentChat,
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Text(
-                                            activeRequest &&
-                                                    requestStatus == 'pending'
-                                                ? 'In attesa del PC…'
-                                                : livePhase ??
-                                                      'AuraChat sta lavorando…',
-                                            style: const TextStyle(
-                                              color: muted,
-                                              fontSize: 14,
+                                  if (openedView == null &&
+                                      activeLiveTurn != null &&
+                                      ((activeLiveTurn['content'] as String? ??
+                                                  '')
+                                              .trim()
+                                              .isNotEmpty ||
+                                          (activeLiveTurn['reasoning']
+                                                      as String? ??
+                                                  '')
+                                              .trim()
+                                              .isNotEmpty ||
+                                          ((activeLiveTurn['activity']
+                                                      as List?) ??
+                                                  [])
+                                              .isNotEmpty))
+                                    MessageView(
+                                      live: true,
+                                      agents: agents,
+                                      onOpenAgentChat: openAgentChat,
+                                      byline: AgentByline.of(
+                                        const {'role': 'assistant'},
+                                        chat: currentChat,
+                                        agents: agents,
+                                      ),
+                                      onStopAgent: (id) => action(
+                                        'stop_agent',
+                                        extra: {'agent_id': id},
+                                      ),
+                                      onStopShell: (id) => action(
+                                        'stop_shell',
+                                        extra: {'shell_id': id},
+                                      ),
+                                      message: {
+                                        'role': 'assistant',
+                                        'content':
+                                            activeLiveTurn['content'] ?? '',
+                                        'reasoning':
+                                            activeLiveTurn['reasoning'] ?? '',
+                                        'activity':
+                                            activeLiveTurn['activity'] ??
+                                            const [],
+                                        'truncated':
+                                            activeLiveTurn['truncated'] == true,
+                                      },
+                                    ),
+                                  if (openedView == null)
+                                    if (currentGuides case final tracker?)
+                                      for (final guide in tracker.items)
+                                        QueuedMessageBubble(
+                                          key: ValueKey('guide-${guide.id}'),
+                                          text: guide.text,
+                                          attachments: [
+                                            for (final file
+                                                in guide.attachments)
+                                              file.payload,
+                                          ],
+                                          locked: guide.withdrawing || !online,
+                                          status: guide.withdrawing
+                                              ? 'Annullamento…'
+                                              : 'Guida · in attesa',
+                                          sendNowAction: false,
+                                          deleteLabel: 'Annulla invio',
+                                          onEdit: () => withdrawGuide(
+                                            tracker,
+                                            guide,
+                                            edit: true,
+                                          ),
+                                          onDelete: () =>
+                                              withdrawGuide(tracker, guide),
+                                        ),
+                                  if (openedView == null)
+                                    if (currentQueue case final lane?)
+                                      for (final draft in lane.drafts)
+                                        QueuedMessageBubble(
+                                          key: ValueKey(draft.id),
+                                          text: draft.text,
+                                          attachments: [
+                                            for (final file
+                                                in draft.attachments)
+                                              file.payload,
+                                          ],
+                                          locked: lane.operation != null,
+                                          status: lane.operation == draft
+                                              ? (lane.paused ??
+                                                    (lane.steering
+                                                        ? 'Invio guida…'
+                                                        : 'Invio…'))
+                                              : 'In coda',
+                                          warning: lane.paused,
+                                          onEdit: () => editQueued(lane, draft),
+                                          onDelete: () => setState(
+                                            () => lane.remove(draft),
+                                          ),
+                                          onSendNow:
+                                              online && lane.device == deviceId
+                                              ? () => sendQueuedNow(lane, draft)
+                                              : null,
+                                          onResume:
+                                              lane.paused != null &&
+                                                  !lane.running &&
+                                                  !busy &&
+                                                  online
+                                              ? () => resumeQueue(lane)
+                                              : null,
+                                        ),
+                                  if (openedView == null &&
+                                      (activeRequest || activeLiveTurn != null))
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 16,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const SizedBox(
+                                            width: 12,
+                                            height: 12,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.5,
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              activeRequest &&
+                                                      requestStatus == 'pending'
+                                                  ? 'In attesa del PC…'
+                                                  : livePhase ??
+                                                        'AuraChat sta lavorando…',
+                                              style: const TextStyle(
+                                                color: muted,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                              ],
-                            ),
+                                ],
+                              ),
+                      ),
                     ),
                   ),
                   if (approvals.any(
@@ -3043,91 +3120,103 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                  Padding(
-                    key: const ValueKey('composer-area'),
-                    padding: EdgeInsets.fromLTRB(12, 8, 12, keyboard ? 8 : 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SkillPicker(
-                          controller: composer,
-                          focus: composerFocus,
-                          enabled: !turnBusy && online,
-                          hasProject: projectId != null,
-                          skills: availableSkills,
-                        ),
-                        MentionPicker(
-                          controller: composer,
-                          focus: composerFocus,
-                          agents: agents,
-                          search: pathSearch,
-                          enabled: online,
-                          projectName: projectId == null
-                              ? null
-                              : projectName ?? 'progetto',
-                          onPick: pickMention,
-                        ),
-                        if (keyboard && !micActive) composerOptions(),
-                        ListenableBuilder(
-                          listenable: attachments,
-                          builder: (context, _) => AuraComposer(
-                            compact: !keyboard,
-                            micLevels: micLevels,
-                            controller: composer,
-                            focusNode: composerFocus,
-                            online: online,
-                            busy: turnBusy,
-                            showControls: false,
-                            allowQueue:
-                                conversationId != null &&
-                                pendingEditIndex == null,
-                            onSend: send,
-                            onStop: () => action('stop'),
-                            onAttach: attachFiles,
-                            attachments: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                ListenableBuilder(
-                                  listenable: composer,
-                                  builder: (context, _) => MentionChips(
-                                    mentions: activeMentions(
-                                      composer.text,
-                                      mentionPool,
-                                    ),
-                                    agents: agents,
-                                    onRemove: (m) => removeMention(composer, m),
-                                  ),
-                                ),
-                                ComposerAttachmentStrip(
-                                  files: attachments.items,
-                                  preparing: attachments.preparing,
-                                  onRemove: attachments.remove,
-                                ),
-                              ],
-                            ),
-                            hasAttachments: attachments.isNotEmpty,
-                            preparing: attachments.preparing > 0,
-                            modelName: modelName,
-                            permissionLabel: permissionLabel,
-                            models: modelChoices,
-                            selectedModel: selectedModelId,
-                            onModelSelected: selectModel,
-                            permissions: permissionChoices,
-                            selectedPermission: permissionMode,
-                            onPermissionSelected: applyPermission,
-                            micActive: micActive,
-                            micBusy: micTranscribing,
-                            onMic: online && !micTranscribing
-                                ? toggleMic
-                                : null,
-                            onMicCancel: cancelDictation,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
+              ),
+            ),
+          ),
+        ),
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Align(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Padding(
+                  key: const ValueKey('composer-area'),
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, keyboard ? 8 : 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SkillPicker(
+                        controller: composer,
+                        focus: composerFocus,
+                        enabled: !turnBusy && online,
+                        hasProject: projectId != null,
+                        skills: availableSkills,
+                      ),
+                      MentionPicker(
+                        controller: composer,
+                        focus: composerFocus,
+                        agents: agents,
+                        search: pathSearch,
+                        enabled: online,
+                        projectName: projectId == null
+                            ? null
+                            : projectName ?? 'progetto',
+                        onPick: pickMention,
+                      ),
+                      if (keyboard && !micActive) composerOptions(),
+                      ListenableBuilder(
+                        listenable: attachments,
+                        builder: (context, _) => AuraComposer(
+                          compact: !keyboard,
+                          micLevels: micLevels,
+                          controller: composer,
+                          focusNode: composerFocus,
+                          online: online,
+                          busy: turnBusy,
+                          showControls: false,
+                          allowQueue:
+                              conversationId != null &&
+                              pendingEditIndex == null,
+                          onSend: send,
+                          onStop: () => action('stop'),
+                          onAttach: attachFiles,
+                          attachments: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ListenableBuilder(
+                                listenable: composer,
+                                builder: (context, _) => MentionChips(
+                                  mentions: activeMentions(
+                                    composer.text,
+                                    mentionPool,
+                                  ),
+                                  agents: agents,
+                                  onRemove: (m) => removeMention(composer, m),
+                                ),
+                              ),
+                              ComposerAttachmentStrip(
+                                files: attachments.items,
+                                preparing: attachments.preparing,
+                                onRemove: attachments.remove,
+                              ),
+                            ],
+                          ),
+                          hasAttachments: attachments.isNotEmpty,
+                          preparing: attachments.preparing > 0,
+                          modelName: modelName,
+                          permissionLabel: permissionLabel,
+                          models: modelChoices,
+                          selectedModel: selectedModelId,
+                          onModelSelected: selectModel,
+                          permissions: permissionChoices,
+                          selectedPermission: permissionMode,
+                          onPermissionSelected: applyPermission,
+                          micActive: micActive,
+                          micBusy: micTranscribing,
+                          onMic: online && !micTranscribing ? toggleMic : null,
+                          onMicCancel: cancelDictation,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -3148,6 +3237,8 @@ String remoteError(String? error) => switch (error) {
     'Il messaggio è scaduto mentre il PC era offline. Invialo di nuovo.',
   'chat_in_progress' =>
     'Questa chat è già in uso sul desktop. Attendi che termini.',
+  'unsupported_remote_action' =>
+    'Aggiorna AuraChat sul PC per usare questa funzione dal telefono.',
   'conversation_conflict' =>
     'La chat è cambiata su un altro dispositivo. Riaprila prima di riprovare.',
   'invalid_message_index' => EditUnavailable.message,

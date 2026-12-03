@@ -241,6 +241,38 @@ terminato con codice `0`: eseguibile e registro indicano `0.1.8`, `DirectML.dll`
 Solo installazione locale: nessuna release pubblicata sull’updater e nessuna
 distribuzione mobile.
 
+### Super agents: sessioni, clienti e controlli — Windows 0.1.9 — 3 dicembre 2026
+
+Aggiornata su questo PC la **0.1.8 alla 0.1.9**. Novità dei Super agents:
+- tag `#progetto` nelle chat;
+- anagrafica clienti aggiornata in automatico;
+- chat di progetto seguite da un agente e revisione dei capi;
+- controlli programmati una tantum o periodici, anche a un orario preciso;
+- orario corrente sempre fornito al modello;
+- immagine dell’avatar da URL;
+- chat diretta divisa in sessioni giornaliere, con consumo per sessione e «Chiudi sessione».
+
+Dettagli in [[Desktop gateway - Tauri]] e, per il telefono, in
+[[Companion mobile - Flutter]].
+
+Verifiche prima della build: suite Rust nativa 346 passati, 0 falliti, 18
+ignorati; 62 suite UI desktop su 62; mobile `flutter analyze` pulito e 171 test.
+
+Installer x64 e firma updater sono sul Desktop. Prima dell’aggiornamento è
+stato terminato il processo dell’app. L’aggiornamento NSIS silenzioso è
+terminato con codice `0`. Dopo l’aggiornamento:
+- eseguibile e registro indicano `0.1.9`;
+- `DirectML.dll` è presente;
+- la finestra riaperta risponde.
+
+- SHA-256 di `AuraChat_0.1.9_x64-setup.exe` (uguale alla ricevuta di build):
+  `0a521b9a028806f2042a0942186d1ea5db00772278b6c3ec570a4ce01970bf8c`.
+- SHA-256 di `%LOCALAPPDATA%\AuraChat\aurachat.exe` installato:
+  `ba0ef307c384cf861a3ae6b8d47f1ae5c6e017194eb43aa8edd602739ec72f4b`.
+
+Solo installazione locale: nessuna release pubblicata sull’updater. Le modifiche
+mobile sono nel repository ma non distribuite sui telefoni.
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows

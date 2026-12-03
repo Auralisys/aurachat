@@ -249,8 +249,9 @@ input,textarea { caret-color:var(--c-glow); }
 .mention-token:hover { background:rgba(187,147,251,.26); }
 .mention-token .ui-icon { color:currentColor; }
 .message-paste.mention-token { border-color:rgba(187,147,251,.35); }
-/* Super agent mentions (plan §12): composer chip, list rows and the highlighted name in a sent message. */
+/* Super agent mentions (plan §12) and `#` project tags: composer chip, list rows and the highlighted name in a sent message. */
 .agent-mention { cursor:default; padding-inline-start:2px; }
+.project-mention { cursor:default; }
 .agent-mention.is-paused { background:var(--c-hover); color:var(--c-text-muted); }
 .agent-mention.is-paused .agent-avatar { filter:saturate(.3); opacity:.6; }
 .agent-mention__note { color:var(--c-text-muted); }

@@ -1174,6 +1174,15 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
             let _=app.emit("companion-updated",json!({"conversation_id":id}));
             return Ok(Value::Null);
         },
+        "close_session"=>{
+            let _save=state.history_save_lock.lock().await;
+            if state.running_chats.lock().unwrap().contains(id) {return Err("chat_in_progress".into());}
+            let saved=crate::super_agents::sessions::close(&state.store,uid,id)?;
+            crate::super_agents::runtime::refresh_cache(&state,uid,Some(saved));
+            crate::super_agents::runtime::emit_chat(app,uid,id);
+            let _=app.emit("companion-updated",json!({"conversation_id":id}));
+            return Ok(Value::Null);
+        },
         "permission"=>{
             let mode=remote_permission_mode(request)?;
             let project=request["project_id"].as_str().ok_or("project_not_found")?;

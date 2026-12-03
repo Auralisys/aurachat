@@ -17,7 +17,7 @@ function composerTail(el = composerEl()) {
 function* composerNodes(root = composerEl()) {
   for (const node of root?.childNodes || []) {
     if (node.nodeType === Node.TEXT_NODE) yield {node, text:node.textContent};
-    else if (node.classList?.contains('paste-token')) yield {node, text:JSON.parse(node.dataset.pasteText), pasted:true, kind:node.dataset.mention, agent_id:node.dataset.agentId};
+    else if (node.classList?.contains('paste-token')) yield {node, text:JSON.parse(node.dataset.pasteText), pasted:true, kind:node.dataset.mention, agent_id:node.dataset.agentId, project_id:node.dataset.projectId};
     else if (node.nodeName === 'BR') {
       // The final BR supplies the empty caret line, not another logical newline.
       if (root !== composerEl() || node !== composerTail(root)) yield {node, text:'\n'};
@@ -31,7 +31,8 @@ function composerText(root = composerEl()) {
 }
 
 function composerParts() {
-  return [...composerNodes()].map(({text, pasted, kind, agent_id}) => pasted ? {text, pasted:true, ...(kind ? {kind} : {}), ...(kind === 'agent' && agent_id ? {agent_id} : {})} : {text});
+  return [...composerNodes()].map(({text, pasted, kind, agent_id, project_id}) => pasted ? {text, pasted:true, ...(kind ? {kind} : {}),
+    ...(kind === 'agent' && agent_id ? {agent_id} : {}), ...(kind === 'project' && project_id ? {project_id} : {})} : {text});
 }
 
 function composerPastedAt(offset) {
@@ -50,6 +51,7 @@ function setComposerParts(parts) {
   el.replaceChildren(...parts.map(part => !part.pasted ? document.createTextNode(part.text)
     : part.kind === 'file' ? mentionToken(part.text)
     : part.kind === 'agent' ? agentMentionToken(window.saAgents?.ui?.byId(part.agent_id) || {id:part.agent_id, name:part.text.replace(/^@/, '')}, part.text)
+    : part.kind === 'project' ? projectMentionToken({id:part.project_id, name:part.text.replace(/^#/, '')}, part.text)
     : pastedTextToken(part.text)));
   if (el.lastChild?.nodeType === Node.TEXT_NODE && /\r?\n$/.test(el.lastChild.textContent)) el.append(document.createElement('br'));
   placeCaretAtEnd(el);
@@ -297,6 +299,19 @@ function agentMentionToken(agent, text = `@${agent.name}`) {
   return token;
 }
 
+// A `#` project tag in a Super agent chat: the message keeps «#Name» as text and the project id travels in `mentions`.
+function projectMentionToken(project, text = `#${project.name}`) {
+  const token = document.createElement('span');
+  token.className = 'paste-token mention-token project-mention';token.contentEditable = 'false';token.tabIndex = 0;
+  token.dataset.pasteId = crypto.randomUUID();token.dataset.pasteText = JSON.stringify(text);
+  token.dataset.mention = 'project';token.dataset.projectId = project.id;
+  token.setAttribute('role', 'img');
+  const label = `${t('mentions.project')}: ${project.name}`;
+  token.setAttribute('aria-label', label);token.title = label;
+  token.append(icon('project'), document.createTextNode(project.name));
+  return token;
+}
+
 function insertPastedNode(node) {
   const input = composerEl(), selection = window.getSelection();
   if (!selection?.rangeCount || !input.contains(selection.getRangeAt(0).commonAncestorContainer)) placeCaretAtEnd(input);
@@ -371,7 +386,7 @@ function openPastedText(token) {
 function setupComposerPastes() {
   const input = composerEl();
   input.addEventListener('keydown', armLiteralPaste);
-  const openToken = token => token.dataset.mention === 'agent' ? undefined
+  const openToken = token => ['agent', 'project'].includes(token.dataset.mention) ? undefined
     : token.dataset.mention ? openMentionedPath(JSON.parse(token.dataset.pasteText)) : openPastedText(token);
   input.addEventListener('click', event => {
     const token = event.target.closest('.paste-token');

@@ -14,6 +14,11 @@ mod memory;
 mod mandates;
 mod messages;
 pub(crate) mod mentions;
+pub(crate) mod assign;
+mod review;
+mod checks;
+pub(crate) mod clients;
+pub(crate) mod sessions;
 mod packages;
 pub mod runtime;
 pub mod tools;
@@ -30,7 +35,7 @@ pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS agents(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   avatar_text TEXT NOT NULL DEFAULT '', avatar_color TEXT NOT NULL DEFAULT '#8B5CF6',
-  intro TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '', intro TEXT NOT NULL DEFAULT '',
   model TEXT, reports_to TEXT, report_cadence TEXT NOT NULL DEFAULT 'on_task',
   active_profile_version_id TEXT, budget TEXT NOT NULL DEFAULT '{}',
   state TEXT NOT NULL DEFAULT 'active', activity TEXT NOT NULL DEFAULT '{"kind":"idle"}',
@@ -95,6 +100,18 @@ CREATE TABLE IF NOT EXISTS grill_nodes(
   round INTEGER NOT NULL DEFAULT 1, source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS grill_nodes_chat ON grill_nodes(chat_id, round);
 CREATE INDEX IF NOT EXISTS grill_nodes_agent ON grill_nodes(agent_id);
+CREATE TABLE IF NOT EXISTS clients(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', created_by TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);
+CREATE TABLE IF NOT EXISTS client_projects(
+  client_id TEXT NOT NULL, project_id TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+  PRIMARY KEY(client_id, project_id));
+CREATE INDEX IF NOT EXISTS client_projects_project ON client_projects(project_id);
+CREATE TABLE IF NOT EXISTS client_traits(
+  id TEXT PRIMARY KEY, client_id TEXT NOT NULL, aspect TEXT NOT NULL, body TEXT NOT NULL, example TEXT NOT NULL DEFAULT '',
+  source_ref TEXT, agent_id TEXT, observed_at INTEGER NOT NULL, superseded_by TEXT, removed INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS client_traits_client ON client_traits(client_id, aspect);
+CREATE TABLE IF NOT EXISTS client_watch(conversation_id TEXT PRIMARY KEY, seen INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
 "#;
 
 /// Deepest level of the org chart: an agent directly under the user has depth 1.
@@ -225,11 +242,11 @@ pub fn syncs(kind: &str) -> bool { kind == "agent" }
 /// Identity document of an agent as phones see it (never profile, memory or journal content), and
 /// whether the agent was deleted.
 pub(crate) fn identity_doc(db: &crate::localdb::LocalDb, id: &str) -> Result<Option<(serde_json::Value, bool)>, String> {
-    db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at, activity
+    db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at, activity, avatar_url
         FROM agents WHERE id=?1", [id], |r| {
         let activity = parse_json(&r.get::<_, String>(11)?);
         Ok((serde_json::json!({"name":r.get::<_, String>(0)?,"role":r.get::<_, String>(1)?,
-        "avatar_text":r.get::<_, String>(2)?,"avatar_color":r.get::<_, String>(3)?,"reports_to":r.get::<_, Option<String>>(4)?,
+        "avatar_text":r.get::<_, String>(2)?,"avatar_color":r.get::<_, String>(3)?,"avatar_url":r.get::<_, String>(12)?,"reports_to":r.get::<_, Option<String>>(4)?,
         "state":r.get::<_, String>(5)?,"position":r.get::<_, i64>(6)?,"last_used_at":r.get::<_, i64>(7)?,"created_at":r.get::<_, i64>(8)?,
         "updated_at":r.get::<_, i64>(9)?,"activity":runtime::activity_summary(&activity)}), r.get::<_, Option<i64>>(10)?.is_some()))
     }).optional())

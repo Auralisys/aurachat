@@ -87,8 +87,9 @@
   // ===== State =====
   const S = {
     agents:[], loaded:false, loading:false, error:'', owner:undefined, seq:0, listening:false, reloadTimer:0, frame:0,
-    page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined,
-    details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(),
+    page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined, clientSel:null, clientsSeen:0,
+    details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(), clients:new Map(),
+    sessionOpen:null, sessionCards:new Map(), sessionCardsFor:null, sessionBar:null, sessionFocus:null, closingSession:false,
   };
   const byId = id => S.agents.find(agent => agent.id === id) || null;
   const lastAt = agent => Math.max(agent.last_used_at || 0, agent.last_message?.at || 0);
@@ -163,6 +164,7 @@
     on('agent-message', ({payload}) => {invalidate(payload?.id ? [payload.id] : null);scheduleReload();});
     // External sessions count among a PM's followed chats.
     on('ext-sessions-changed', scheduleReload);
+    on('clients-changed', reloadClients);
   }
 
   // ===== Status line (sidebar row, «Tutti» member, org node) =====
@@ -275,7 +277,7 @@
   function isOpenChatOf(agent) {
     if (S.page) return false;
     const conv = activeConv();
-    return !!conv && (conv.agent_id === agent.id || conv.id === agent.direct_chat_id || conv.id === agent.training_chat_id);
+    return !!conv && (conv.agent_id === agent.id && !followed(conv) || conv.id === agent.direct_chat_id || conv.id === agent.training_chat_id);
   }
 
   function agentRow(agent) {
@@ -326,11 +328,36 @@
     return findConversation(st.activeConversationId)?.conversation || null;
   }
 
+  // A project chat an agent follows after your `@` (assign.rs `followed`): direct, training and team chats live outside projects.
+  const followed = conv => !!conv?.agent_id && (conv.type || 'chat') === 'chat' && conv.id !== `${conv.agent_id}-direct`
+    && !!findConversation(conv.id)?.project;
+
   function chatAgent(conv) {
     if (!conv) return null;
     const agent = (conv.agent_id && byId(conv.agent_id)) || S.agents.find(a => a.direct_chat_id === conv.id || a.training_chat_id === conv.id);
     if (!agent) return null;
-    return {agent, kind:conv.type === 'training' || agent.training_chat_id === conv.id ? 'training' : 'direct'};
+    if (conv.type === 'training' || agent.training_chat_id === conv.id) return {agent, kind:'training'};
+    return {agent, kind:followed(conv) && agent.direct_chat_id !== conv.id ? 'assigned' : 'direct'};
+  }
+
+  // «Rilascia»: the chat is yours again; the agent's open tasks there are cancelled and reported to its bosses.
+  async function releaseChat(cid) {
+    if (!cid || S.releasing) return;
+    const refocus = !!document.activeElement?.closest('.sa-follow');
+    S.releasing = cid;
+    afterRender();
+    try {
+      await call('agent_release_chat', {conversation_id:cid});
+      const conv = findConversation(cid)?.conversation;
+      if (conv) conv.agent_id = null;
+      window.renderSidebar?.();
+    } catch (error) {
+      notify(errMsg(error));
+    } finally {
+      S.releasing = null;
+      afterRender();
+      if (refocus && !document.querySelector('.sa-follow')) $id('composer-input')?.focus({preventScroll:true});
+    }
   }
 
   async function ensureConversation(cid) {
@@ -377,7 +404,8 @@
     if (!view) return;
     const conv = activeConv();
     const owner = chatAgent(conv);
-    view.classList.toggle('sa-agent-chat', !!owner);
+    view.classList.toggle('sa-agent-chat', !!owner && owner.kind !== 'assigned');
+    foldSessions(owner, conv);
     renderChatHead(owner);
     decorateMessages(owner);
     decorateTimeline(owner, conv);
@@ -394,6 +422,7 @@
     const current = header.querySelector('.sa-chat-head');
     if (!owner) {current?.remove();return;}
     const {agent, kind} = owner;
+    if (kind === 'assigned') {renderFollowHead(header, current, agent);return;}
     const info = kind === 'direct' ? detail(agent.id) : null;
     const queued = info ? (info.tasks || []).filter(task => task.state === 'queued').length
       : agent.activity?.kind === 'queued' ? agent.activity.queued || 0 : 0;
@@ -401,7 +430,10 @@
       ? [agent.role, agent.profile_version ? tx('agents.chat.profile', {v:agent.profile_version}) : '', count('agents.meta.rules', agent.rules || 0)].filter(Boolean)
       : [agent.role, agent.follows ? count('agents.chat.follows', agent.follows) : '', queued ? count('agents.chat.queued', queued) : ''].filter(Boolean);
     const heading = kind === 'training' ? tx('agents.chat.training_title', {name:agent.name}) : agent.name;
-    const sig = JSON.stringify([agent.id, kind, heading, agent.avatar_text, agent.avatar_color, agent.state, parts]);
+    const messages = app()?.messages || [];
+    // «Chiudi sessione» ends the current session of the direct chat; hidden while a turn runs or an earlier one is open.
+    const closable = kind === 'direct' && !app()?.busy && messages.length > 0 && !closesSession(messages.at(-1)) && !S.sessionOpen;
+    const sig = JSON.stringify([agent.id, kind, heading, agent.avatar_text, agent.avatar_color, agent.avatar_url, agent.state, parts, closable]);
     const anchor = $id('conversation-link') || $id('conversation-title');
     if (current?.dataset.sig === sig) {
       if (anchor && current.previousElementSibling !== anchor) anchor.after(current);
@@ -413,6 +445,8 @@
     const next = h('div', {class:'sa-chat-head', dataset:{sig}},
       agentAvatar(agent, {size:'md', presence:false}),
       h('div', {class:'sa-who'}, h('strong', {role:'heading', 'aria-level':'1', text:heading}), h('span', {text:parts.join(' · ')})),
+      closable ? h('button', {type:'button', class:'sa-chip ghost', dataset:{saKey:'session-close'}, title:tx('agents.session.close_hint'),
+        'aria-label':tx('agents.session.close'), onclick:() => closeCurrentSession()}, ic('check'), h('span', {class:'sa-chip__label', text:tx('agents.session.close')})) : null,
       chip);
     if (current) {
       const focused = current.contains(document.activeElement);
@@ -422,24 +456,50 @@
     else header.prepend(next);
   }
 
-  // Assistant messages show who wrote them: the chat's agent in its own chats, `author` elsewhere.
+  // A followed project chat keeps its title: a compact «Seguita da Patrizio · Rilascia» sits beside it.
+  function renderFollowHead(header, current, agent) {
+    const cid = activeConv()?.id;
+    const busy = S.releasing === cid;
+    const text = tx('agents.follow.by', {name:agent.name});
+    const sig = JSON.stringify(['assigned', cid, busy, text, tx('agents.follow.release'), agent.id, agent.avatar_text, agent.avatar_color, agent.avatar_url, agent.state]);
+    const anchor = $id('conversation-link') || $id('conversation-title');
+    if (current?.dataset.sig === sig) {
+      if (anchor && current.previousElementSibling !== anchor) anchor.after(current);
+      return;
+    }
+    const next = h('div', {class:'sa-chat-head sa-follow', dataset:{sig}},
+      agentAvatar(agent, {size:'xs', presence:false}),
+      h('span', {class:'sa-follow__who', text}),
+      h('button', {type:'button', class:`sa-chip ghost${busy ? ' is-busy' : ''}`, dataset:{saKey:'head-chip'}, disabled:busy, 'aria-busy':busy ? 'true' : null,
+        title:tx('agents.follow.release_hint', {name:agent.name}), onclick:() => releaseChat(cid)}, ic('undo'), tx('agents.follow.release')));
+    if (current) {
+      const focused = current.contains(document.activeElement);
+      current.replaceWith(next);
+      if (focused) next.querySelector('button')?.focus({preventScroll:true});
+    } else if (anchor) anchor.after(next);
+    else header.prepend(next);
+  }
+
+  // Messages show who wrote them: the chat's agent in its own chats, `author` elsewhere (also a boss's
+  // request for changes, which reaches a followed chat as a user message).
   function decorateMessages(owner) {
     const box = $id('messages');
     const st = app();
     if (!box || !st) return;
-    for (const article of box.querySelectorAll(':scope > article.msg--assistant')) {
+    for (const article of box.querySelectorAll(':scope > article.msg--assistant, :scope > article.msg--user')) {
+      const user = article.classList.contains('msg--user');
       const message = st.messages?.[Number(article.dataset.messageIndex)];
-      const authorId = message?.author?.agent_id || owner?.agent.id || null;
+      const authorId = message?.author?.agent_id || (user || owner?.kind === 'assigned' ? null : owner?.agent.id) || null;
       const agent = authorId ? byId(authorId) : null;
       const head = article.querySelector(':scope > .sa-mhead');
       if (!agent) {
         head?.remove();
-        if (article.dataset.saAuthor) {article.setAttribute('aria-label', t('chat.assistant'));delete article.dataset.saAuthor;}
+        if (article.dataset.saAuthor) {article.setAttribute('aria-label', t(user ? 'chat.you' : 'chat.assistant'));delete article.dataset.saAuthor;}
         continue;
       }
       const via = (message?.author?.via || []).map(id => byId(id)?.name).filter(Boolean);
-      const at = message?.created_at || 0;
-      const sig = JSON.stringify([agent.id, agent.name, agent.avatar_text, agent.avatar_color, agent.state, via, at]);
+      const at = user ? 0 : message?.created_at || 0; // your messages already show their time underneath
+      const sig = JSON.stringify([agent.id, agent.name, agent.avatar_text, agent.avatar_color, agent.avatar_url, agent.state, via, at]);
       if (head?.dataset.sig === sig) continue;
       const next = h('div', {class:'sa-mhead', dataset:{sig}},
         agentAvatar(agent, {size:'sm', presence:false}),
@@ -450,6 +510,198 @@
       article.setAttribute('aria-label', agent.name);
       article.dataset.saAuthor = agent.id;
     }
+  }
+
+  // ===== Sessions of a direct chat (super_agents/sessions.rs) =====
+  // One chat, split where the local day changes or where you closed a session. Earlier sessions fold into cards
+  // that scroll with the text; a card opens only its session, and the usage chip follows the session on screen.
+  const TURN_GAP_MS = 30 * 60 * 1000;
+  const closesSession = message => (message?.activity || []).some(event => event?.kind === 'session' && event.action === 'close');
+  const typedAt = message => typeof message?.created_at === 'number' ? message.created_at : null;
+  const ownMessages = messages => messages.filter(message => message?.role === 'user' && !message.author).length;
+  const runSince = conv => {const run = app()?.runs?.get(conv?.id);return run?.pending ? run.since || 0 : 0;};
+  const usageText = usage => !usage ? ''
+    : usage.cost_usd != null ? `${formatTokens(usage.total_tokens)} · ${formatUsd(usage.cost_usd)}` : `${formatTokens(usage.total_tokens)} ${tx('chat.tokens')}`;
+
+  // Same split as `sessions::starts`; a closed last session adds an empty current one, so the closed one folds too.
+  function sessionStarts(messages) {
+    const out = [];
+    let day = null, last = 0, closed = false;
+    messages.forEach((message, index) => {
+      const at = typedAt(message), date = at == null ? null : dayKey(at);
+      const newDay = day != null && date != null && date !== day && (message.role === 'user' || at - last >= TURN_GAP_MS);
+      if (!index || closed || newDay) {out.push(index);day = date;} else if (day == null) day = date;
+      if (at != null) last = at;
+      closed = closesSession(message);
+    });
+    if (closed) out.push(messages.length);
+    return out;
+  }
+
+  // The sessions of the chat on screen and the one shown. An open session is dropped when it no longer exists,
+  // belongs to another chat or a new message of yours left it behind.
+  function sessionView(owner, conv) {
+    const messages = app()?.messages || [];
+    const starts = owner?.kind === 'direct' ? sessionStarts(messages) : [];
+    const sessions = starts.length < 2 ? [] : starts.map((start, i) => ({start, end:starts[i + 1] ?? messages.length}));
+    let open = S.sessionOpen && sessions.slice(0, -1).find(session => session.start === S.sessionOpen.start) || null;
+    if (S.sessionOpen && (!open || S.sessionOpen.conv !== conv?.id || ownMessages(messages) > S.sessionOpen.users)) {S.sessionOpen = null;open = null;}
+    return {messages, sessions, open, shown:open || sessions.at(-1) || null};
+  }
+
+  // What a session cost: the `usage` events its turns saved (`sessions::usage_event`). Events of the turn still
+  // running can already be saved: they are skipped, its live usage covers them.
+  function sessionUsage(slice, since) {
+    let sum = null;
+    for (const message of slice) for (const event of message?.activity || []) {
+      if (event?.kind !== 'usage' || since && event.at >= since) continue;
+      sum = addUsage(sum, usageTotals({...event, models:[]}));
+    }
+    return sum;
+  }
+
+  function describeSessions(messages, sessions, since) {
+    const firsts = sessions.map(session => messages.slice(session.start, session.end).map(typedAt).find(at => at != null) ?? null);
+    return sessions.map((session, i) => {
+      const slice = messages.slice(session.start, session.end);
+      const at = firsts[i];
+      let title = at == null ? tx(session.start >= messages.length ? 'agents.session.new' : 'agents.session.earlier') : dayLabel(at);
+      // Several sessions on one day tell themselves apart by their hours.
+      if (at != null && firsts.filter(other => other != null && dayKey(other) === dayKey(at)).length > 1) {
+        const end = slice.map(typedAt).filter(value => value != null).at(-1);
+        title += ` · ${hm(at) === hm(end) ? hm(at) : `${hm(at)}–${hm(end)}`}`;
+      }
+      const first = slice.find(message => message?.role === 'user' && !message.author && typeof message.content === 'string' && message.content.trim());
+      return {title, count:slice.length, usage:sessionUsage(slice, since), snippet:first ? first.content.replace(/\s+/g, ' ').trim().slice(0, 160) : ''};
+    });
+  }
+
+  const sessionMeta = info => [count('agents.session.messages', info.count), usageText(info.usage)].filter(Boolean).join(' · ');
+
+  // renderMessages reconciles #messages by position: cards and bar leave first, so no message node moves.
+  function beforeRender() {
+    const box = $id('messages');
+    if (!box) return;
+    const focused = document.activeElement?.closest?.('#messages > .sa-session, #messages > .sa-session-bar');
+    S.sessionFocus = focused ? focused.dataset.start ?? 'bar' : null;
+    box.querySelectorAll(':scope > .sa-session, :scope > .sa-session-bar').forEach(node => node.remove());
+  }
+
+  function foldSessions(owner, conv) {
+    const box = $id('messages');
+    if (!box) return;
+    const {messages, sessions, open, shown} = sessionView(owner, conv);
+    box.classList.toggle('sa-sessions', !!shown);
+    box.classList.toggle('sa-session-open', !!open);
+    if (S.sessionCardsFor !== conv?.id) {S.sessionCards = new Map();S.sessionCardsFor = conv?.id;}
+    if (!shown) {
+      box.querySelectorAll(':scope > .sa-folded').forEach(node => node.classList.remove('sa-folded'));
+      box.querySelectorAll(':scope > .sa-session, :scope > .sa-session-bar').forEach(node => node.remove());
+      return;
+    }
+    for (const article of box.querySelectorAll(':scope > article.msg[data-message-index]')) {
+      const index = Number(article.dataset.messageIndex);
+      const folded = !article.classList.contains('msg--queued') && (index < shown.start || !!open && index >= shown.end);
+      if (article.classList.contains('sa-folded') !== folded) article.classList.toggle('sa-folded', folded);
+    }
+    const info = describeSessions(messages, sessions, runSince(conv));
+    const keep = new Set();
+    if (!open) sessions.slice(0, -1).forEach((session, i) => {
+      const meta = sessionMeta(info[i]);
+      const sig = JSON.stringify([session.end, info[i].title, meta, info[i].snippet, loc()]);
+      let card = S.sessionCards.get(session.start);
+      if (card?.dataset.sig !== sig) {
+        const next = h('button', {type:'button', class:'sa-session', title:tx('agents.session.open_hint'), dataset:{start:String(session.start), sig},
+          onclick:() => openSession(session.start)},
+          h('span', {class:'sa-session__head'}, h('strong', {text:info[i].title}), h('span', {class:'sa-session__meta', text:meta})),
+          info[i].snippet ? h('span', {class:'sa-session__text', text:info[i].snippet}) : null,
+          ic('right'));
+        if (card?.isConnected) card.replaceWith(next);
+        card = next;
+        S.sessionCards.set(session.start, card);
+      }
+      keep.add(card);
+      const before = box.querySelector(`:scope > article.msg[data-message-index="${session.start}"]`);
+      if (before) {if (before.previousElementSibling !== card) box.insertBefore(card, before);}
+      else if (!card.isConnected) box.prepend(card);
+    });
+    box.querySelectorAll(':scope > .sa-session').forEach(node => {if (!keep.has(node)) node.remove();});
+    let bar = box.querySelector(':scope > .sa-session-bar');
+    if (!open) bar?.remove();
+    else {
+      const current = info[sessions.indexOf(open)];
+      const sig = JSON.stringify([open.start, current.title, sessionMeta(current), loc()]);
+      if (bar?.dataset.sig !== sig) {
+        bar?.remove();
+        bar = S.sessionBar?.dataset.sig === sig ? S.sessionBar : h('div', {class:'sa-session-bar', role:'group', 'aria-label':current.title, dataset:{sig}},
+          h('button', {type:'button', class:'sa-chip ghost', onclick:() => closeSessionView()}, ic('left'), tx('agents.session.back')),
+          h('div', {class:'sa-session-bar__who'}, h('strong', {text:current.title}), h('span', {text:sessionMeta(current)})));
+        S.sessionBar = bar;
+      }
+      if (box.firstElementChild !== bar) box.prepend(bar);
+    }
+    if (S.sessionFocus != null) {
+      const target = S.sessionFocus === 'bar' ? bar?.querySelector('button') : S.sessionCards.get(Number(S.sessionFocus));
+      S.sessionFocus = null;
+      if (target?.isConnected) target.focus({preventScroll:true});
+    }
+  }
+
+  function sessionsChanged() {
+    afterRender();
+    if (typeof chatRail === 'object') chatRail.refresh();
+    if (typeof updateContextInfo === 'function') updateContextInfo();
+  }
+
+  // Only that session stays in the chat, read from its start; the usage chip shows what it cost.
+  function openSession(start) {
+    const conv = activeConv();
+    S.sessionOpen = {conv:conv?.id, start, users:ownMessages(app()?.messages || [])};
+    sessionsChanged();
+    if (typeof chatScroll === 'object') chatScroll.follower?.restore(false, 0);
+    $id('messages')?.querySelector(':scope > .sa-session-bar button')?.focus({preventScroll:true});
+  }
+
+  function closeSessionView() {
+    const start = S.sessionOpen?.start;
+    S.sessionOpen = null;
+    sessionsChanged();
+    const box = $id('messages');
+    const card = S.sessionCards?.get(start);
+    if (!box || !card?.isConnected) return;
+    const top = box.scrollTop + card.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
+    if (typeof chatScroll === 'object') chatScroll.follower?.restore(false, Math.max(0, top));
+    card.focus({preventScroll:true});
+  }
+
+  // «Chiudi sessione»: the next message starts a new session (`agent_close_session`).
+  async function closeCurrentSession() {
+    const conv = activeConv();
+    if (!conv || S.closingSession) return;
+    S.closingSession = true;
+    try {
+      await call('agent_close_session', {conversation_id:conv.id});
+      const event = {kind:'session', action:'close', at:Date.now()};
+      for (const list of new Set([app()?.messages, findConversation(conv.id)?.conversation?.messages])) {
+        const last = list?.at(-1);
+        if (last && !closesSession(last)) (last.activity ||= []).push(event);
+      }
+      if (typeof renderMessages === 'function') renderMessages();
+      if (typeof updateContextInfo === 'function') updateContextInfo();
+    } catch (error) {
+      notify(errMsg(error));
+    } finally {
+      S.closingSession = false;
+    }
+  }
+
+  // For the usage chip (app.js `conversationUsage`): the session on screen, or null outside split direct chats.
+  function sessionScope() {
+    const conv = activeConv();
+    const {messages, sessions, open, shown} = sessionView(chatAgent(conv), conv);
+    if (!shown) return null;
+    const info = describeSessions(messages, sessions, runSince(conv))[sessions.indexOf(shown)];
+    return {start:shown.start, end:shown.end, title:info.title, current:!open, usage:info.usage};
   }
 
   // Your unanswered messages in an agent's direct chat: ✓ queued, ✓✓ grey taken, ✓✓ violet done.
@@ -479,7 +731,7 @@
     const messages = st.messages || [];
     const ticks = owner?.kind === 'direct' ? tailTicks(owner.agent, conv, messages) : new Map();
     let previous = null;
-    for (const article of box.querySelectorAll(':scope > article.msg[data-message-index]:not(.msg--queued)')) {
+    for (const article of box.querySelectorAll(':scope > article.msg[data-message-index]:not(.msg--queued):not(.sa-folded)')) {
       const index = Number(article.dataset.messageIndex);
       const at = typeof messages[index]?.created_at === 'number' ? messages[index].created_at : 0;
       const label = at && dayKey(at) !== previous ? dayLabel(at) : '';
@@ -504,44 +756,49 @@
     }
   }
 
-  // «Rodrigo sta scrivendo» under the last message while the agent composes in this very chat.
+  // «Rodrigo sta scrivendo» under the last message while the agent composes in this very chat; in a followed
+  // chat also a boss writing its review there.
   function typingRow(owner, conv) {
     const box = $id('messages');
     if (!box) return;
-    const act = owner?.agent.activity;
+    const typist = owner?.kind === 'assigned'
+      ? [owner.agent, ...S.agents].find(agent => agent.activity?.kind === 'typing' && agent.activity.conversation_id === conv?.id)
+      : owner?.agent;
+    const act = typist?.activity;
     const show = act?.kind === 'typing' && (!act.conversation_id || act.conversation_id === conv?.id)
       && !app()?.busy && !box.querySelector(':scope > .empty');
     let row = box.querySelector(':scope > .sa-typing');
     if (!show) {if (row) {row.remove();S.typingMoved = true;}return;}
-    const text = tx('agents.chat.typing', {name:owner.agent.name});
-    const sig = JSON.stringify([owner.agent.id, text, owner.agent.avatar_text, owner.agent.avatar_color]);
+    const text = tx('agents.chat.typing', {name:typist.name});
+    const sig = JSON.stringify([typist.id, text, typist.avatar_text, typist.avatar_color, typist.avatar_url]);
     if (row?.dataset.sig !== sig) {
       row?.remove();
-      row = h('div', {class:'sa-typing', role:'status', dataset:{sig}}, agentAvatar(owner.agent, {size:'sm', presence:false}), h('span', {text}), dots());
+      row = h('div', {class:'sa-typing', role:'status', dataset:{sig}}, agentAvatar(typist, {size:'sm', presence:false}), h('span', {text}), dots());
     }
     if (box.lastElementChild !== row) {box.append(row);S.typingMoved = true;}
   }
 
   // «Spalletta e ganci · passo 3 di 7: rileggo le foto dal telefono   2:14» while work runs in the open chat:
-  // the agent's running task in its direct chat, or the running turn of a normal chat that keeps a plan.
+  // the agent's running task in its direct or followed chat, or the running turn of a chat that keeps a plan.
   function workInfo() {
     const st = app();
     const conv = activeConv();
     if (!st || !conv) return null;
     const owner = chatAgent(conv);
+    if (owner?.kind === 'training') return null;
     const plan = typeof planItems === 'function' ? planItems() : [];
     const current = plan.find(item => item.status === 'in_progress') || plan.find(item => item.status !== 'done') || null;
     let title, since, step = 0, steps = 0, note = '';
     if (current) {steps = plan.length;step = Math.min(plan.filter(item => item.status === 'done').length + 1, steps);}
-    if (owner) {
-      if (owner.kind !== 'direct') return null;
-      const task = (detail(owner.agent.id)?.tasks || [])
-        .filter(item => item.state === 'running' && (!item.conversation_id || item.conversation_id === conv.id))
-        .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))[0];
-      if (!task) return null;
+    const task = owner && (detail(owner.agent.id)?.tasks || [])
+      .filter(item => item.state === 'running' && (item.conversation_id === conv.id || !item.conversation_id && owner.kind === 'direct'))
+      .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))[0];
+    if (task) {
       title = task.title || '';since = task.updated_at || task.created_at || 0;note = task.note || '';
       const act = owner.agent.activity || {};
       if (act.kind === 'working' && act.conversation_id === conv.id && act.steps) {step = act.step || 1;steps = act.steps;}
+    } else if (owner?.kind === 'direct') {
+      return null;
     } else {
       const run = st.runs?.get(conv.id);
       if (!run?.pending || !current) return null;
@@ -618,11 +875,22 @@
   }
 
   // ===== «Tutti i Super agents» page =====
+  const CLIENTS_SEEN = 'aurachat.clientsSeenAt';
+  // Traits observed after the user last left «Clienti» are marked new until they leave it again.
+  function switchPage(next) {
+    try {
+      if (S.page === 'clients' && next !== 'clients') localStorage.setItem(CLIENTS_SEEN, String(Date.now()));
+      if (next === 'clients' && S.page !== 'clients') S.clientsSeen = Number(localStorage.getItem(CLIENTS_SEEN)) || 0;
+    } catch {}
+    if (next === 'clients') S.settings = null;
+    S.page = next;
+  }
+
   function openPage(view = 'list') {
     const page = $id('view-agents');
     if (!page) return;
     const wasOpen = !!S.page;
-    S.page = view === 'org' ? 'org' : 'list';
+    switchPage(['org', 'clients'].includes(view) ? view : 'list');
     if (typeof closeTreeMenu === 'function') closeTreeMenu();
     $id('view-chat').hidden = true;
     page.hidden = false;
@@ -632,7 +900,7 @@
 
   function closePage() {
     if (!S.page) return;
-    S.page = null;S.settings = null;
+    switchPage(null);S.settings = null;S.clientSel = null;
     const page = $id('view-agents');
     if (page) page.hidden = true;
     if ($id('view-onboarding')?.hidden) $id('view-chat').hidden = false;
@@ -643,7 +911,7 @@
 
   function openCreate() {
     S.settings = {create:true, key:uuid()};
-    openPage(S.page || 'list');
+    openPage(S.page === 'clients' ? 'list' : S.page || 'list');
     requestAnimationFrame(() => $id('sa-set-name')?.focus());
   }
 
@@ -663,6 +931,7 @@
   function sideKeys(event) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (S.settings) {event.preventDefault();closeSettings();}
+    else if (S.page === 'clients' && S.clientSel) {event.preventDefault();closeClient();}
   }
 
   function pageError(message) {
@@ -706,15 +975,20 @@
       const {levels} = orgLevels();
       $id('sa-page-count').textContent = S.loaded ? [count('agents.count.agents', c.all), levels != null && count('agents.count.levels', levels)].filter(Boolean).join(' · ') : '';
       search.setAttribute('aria-label', tx('agents.search.org_label'));
+    } else if (S.page === 'clients') {
+      const list = clientList();
+      $id('sa-page-count').textContent = Array.isArray(list) ? count('agents.clients.count', list.length) : '';
+      search.setAttribute('aria-label', tx('agents.clients.search_label'));
     } else {
       $id('sa-page-count').textContent = S.loaded ? `${count('agents.count.agents', c.all)} · ${count('agents.count.active', c.active)}` : '';
       search.setAttribute('aria-label', tx('agents.search.label'));
     }
-    search.placeholder = tx('agents.search.placeholder');
+    search.placeholder = tx(S.page === 'clients' ? 'agents.clients.search_placeholder' : 'agents.search.placeholder');
     if (search.value !== S.query) search.value = S.query;
+    $id('sa-create').hidden = S.page === 'clients';
     renderBar(c);
     const body = $id('sa-body');
-    withFocus(body, () => body.replaceChildren(S.page === 'org' ? orgBody() : listBody()));
+    withFocus(body, () => body.replaceChildren(S.page === 'org' ? orgBody() : S.page === 'clients' ? clientsBody() : listBody()));
     renderSide();
   }
 
@@ -747,6 +1021,8 @@
           h('button', {type:'button', class:'sa-link', text:tx('agents.retry'), onclick:() => {S.misc.delete('org');renderPage();}}));
       }
       kids.push(legend);
+    } else if (S.page === 'clients') {
+      kids.push(h('p', {class:'sa-bar-note', text:tx('agents.clients.note')}));
     } else {
       const filters = h('div', {class:'sa-filters', role:'tablist', 'aria-label':tx('agents.filter.label'), onkeydown:event => rove(event, filters, tab => setFilter(tab.dataset.filter))});
       for (const key of ['all', 'active', 'waiting', 'paused']) {
@@ -757,7 +1033,7 @@
       kids.push(filters);
     }
     const seg = h('div', {class:'sa-seg', role:'tablist', 'aria-label':tx('agents.view.label'), onkeydown:event => rove(event, seg, tab => setView(tab.dataset.view))});
-    for (const [view, glyph] of [['list', 'list'], ['org', 'org']]) {
+    for (const [view, glyph] of [['list', 'list'], ['org', 'org'], ['clients', 'contact']]) {
       const on = S.page === view;
       seg.append(h('button', {type:'button', role:'tab', 'aria-selected':String(on), tabindex:on ? '0' : '-1', 'aria-label':tx(`agents.view.${view}`), title:tx(`agents.view.${view}`),
         dataset:{saKey:`view-${view}`, view}, onclick:() => setView(view)}, ic(glyph)));
@@ -769,7 +1045,7 @@
   function setFilter(key) {S.filter = key;renderPage();}
   function setView(view) {
     if (S.page === view) return;
-    S.page = view;
+    switchPage(view);
     if (view === 'org' && S.settings?.create) S.settings = null;
     renderPage();
     renderSidebarSection();
@@ -870,6 +1146,168 @@
     saved._timer = setTimeout(() => {saved.textContent = '';}, 1800);
   }
 
+  // ===== Clienti: the client registry the agents keep (the user only inspects and corrects it) =====
+  const CLIENT_ASPECTS = ['decisions', 'communication', 'convinces', 'irritates'];
+  // Kept apart from S.misc: agent events clear that cache and the list would flash its skeleton.
+  const clientList = () => need(S.clients, 'all', () => call('clients_list'));
+  function reloadClients() {
+    if (!S.clients.has('all')) return Promise.resolve();
+    return call('clients_list').then(list => {S.clients.set('all', {value:Array.isArray(list) ? list : []});queueRender();}, () => {});
+  }
+  const clientById = id => (clientList() || []).find(client => client.id === id) || null;
+  const projectName = id => app()?.data?.projects?.find(project => project.id === id)?.name || '';
+  const clientProjects = client => (client.projects || []).map(id => ({id, name:projectName(id)})).filter(project => project.name);
+  const isNewTrait = item => (item.observed_at || 0) > S.clientsSeen;
+  const initials = name => String(name || '').trim().split(/\s+/).slice(0, 2).map(word => agentGraphemes(word)[0] || '').join('').toLocaleUpperCase() || '?';
+
+  function clientMatches(client) {
+    const q = S.query.trim().toLocaleLowerCase();
+    return !q || [client.name, client.role, ...clientProjects(client).map(project => project.name)].join(' ').toLocaleLowerCase().includes(q);
+  }
+
+  function clientsBody() {
+    const list = clientList();
+    if (list === undefined) return h('div', {class:'sa-loading', 'aria-busy':'true', 'aria-label':tx('agents.clients.loading')}, h('i'), h('i'), h('i'));
+    if (list === null) {
+      return h('div', {class:'sa-empty is-error', role:'alert'}, h('b', {text:tx('agents.clients.load_error')}),
+        h('button', {type:'button', class:'sa-btn secondary sm', dataset:{saKey:'clients-retry'}, text:tx('agents.retry'), onclick:() => {S.clients.clear();renderPage();}}));
+    }
+    if (!list.length) return h('div', {class:'sa-empty'}, h('b', {text:tx('agents.clients.empty_title')}), h('span', {text:tx('agents.clients.empty_text')}));
+    const shown = list.filter(clientMatches);
+    if (!shown.length) {
+      return h('div', {class:'sa-empty'}, h('b', {text:tx('agents.clients.no_results')}),
+        h('button', {type:'button', class:'sa-btn ghost sm', dataset:{saKey:'clients-show-all'}, text:tx('agents.empty.show_all'),
+          onclick:() => {S.query = '';renderPage();$id('sa-search')?.focus();}}));
+    }
+    return h('div', {class:'sa-roster__list', role:'list'}, ...shown.map(clientRow));
+  }
+
+  function clientRow(client) {
+    const selected = S.clientSel === client.id;
+    const traits = client.traits || [];
+    const fresh = traits.filter(isNewTrait).length;
+    const projects = clientProjects(client);
+    const meta = [projects.length ? listJoin(projects.map(project => project.name)) : tx('agents.clients.no_projects_short'),
+      count('agents.clients.traits', traits.length), client.updated_at ? tx('agents.clients.updated', {when:shortTime(client.updated_at)}) : ''].filter(Boolean).join(' · ');
+    return h('div', {role:'listitem'},
+      h('button', {type:'button', class:['sa-member sa-client', selected && 'is-sel'].filter(Boolean).join(' '), 'aria-pressed':String(selected),
+        dataset:{saKey:`client-${client.id}`, clientId:client.id}, onclick:() => selectClient(client.id)},
+      h('span', {class:'agent-avatar lg sa-client-av', 'aria-hidden':'true', text:initials(client.name)}),
+      h('span', {class:'sa-member__body'},
+        h('span', {class:'sa-member__name'}, h('b', {text:client.name}), client.role ? h('span', {text:client.role}) : null,
+          fresh ? h('em', {class:'sa-client-new', text:count('agents.clients.new', fresh)}) : null),
+        h('span', {class:'sa-member__status'}, h('span', {class:'sa-txt', text:traits[0]?.body || tx('agents.clients.no_traits')})),
+        h('span', {class:'sa-member__meta', text:meta}))));
+  }
+
+  function selectClient(id) {
+    S.clientSel = S.clientSel === id ? null : id;
+    renderPage();
+  }
+
+  function closeClient() {
+    const id = S.clientSel;
+    S.clientSel = null;
+    renderPage();
+    (id && document.querySelector(`[data-sa-key="client-${CSS.escape(id)}"]`) || $id('sa-page-title'))?.focus({preventScroll:true});
+  }
+
+  function buildClientSide(side, client) {
+    const key = `client:${client.id}`;
+    const sig = JSON.stringify([client, clientProjects(client), S.clientsSeen, S.agents.map(agent => [agent.id, agent.name])]);
+    if (side._key === key && side._sig === sig) return;
+    // A rebuild from a background update keeps what the user is typing.
+    const typing = side._key === key && side.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement : null;
+    side._key = key;side._sig = sig;side._sync = null;
+    side.className = 'sa-side is-client';
+    side.hidden = false;
+    side.setAttribute('aria-labelledby', 'sa-cl-title');
+    const id = client.id;
+    const saved = side._saved ||= h('span', {class:'sa-saved', role:'status', 'aria-live':'polite'});
+    const generalErr = fieldError('sa-cl-err');
+    const act = async (cmd, args, errorEl = generalErr, wrap = null) => {
+      setFieldError(errorEl, wrap, null);
+      try {await call(cmd, args);} catch (e) {setFieldError(errorEl, wrap, e);return false;}
+      await reloadClients();
+      renderPage();
+      flashSaved();
+      return true;
+    };
+    const focusKey = name => $id('sa-side')?.querySelector(`[data-sa-key="${CSS.escape(name)}"]`)?.focus({preventScroll:true});
+
+    const nameIn = h('input', {id:'sa-cl-name', autocomplete:'off', value:client.name, dataset:{saKey:'cl-name'}});
+    const roleIn = h('input', {id:'sa-cl-role', autocomplete:'off', value:client.role || '', placeholder:tx('agents.clients.role_placeholder'), dataset:{saKey:'cl-role'}});
+    if (typing?.id === 'sa-cl-name') nameIn.value = typing.value;
+    if (typing?.id === 'sa-cl-role') roleIn.value = typing.value;
+    const nameWrap = h('div', {class:'sa-input'}, nameIn), roleWrap = h('div', {class:'sa-input'}, roleIn);
+    const nameErr = fieldError('sa-cl-name-err'), roleErr = fieldError('sa-cl-role-err');
+    nameIn.addEventListener('change', () => {const name = nameIn.value.trim();if (name !== client.name) act('client_update', {id, name}, nameErr, nameWrap);});
+    roleIn.addEventListener('change', () => {const role = roleIn.value.trim();if (role !== (client.role || '')) act('client_update', {id, role}, roleErr, roleWrap);});
+
+    const traits = client.traits || [];
+    const traitItem = (item, index, list) => {
+      const fresh = isNewTrait(item);
+      const meta = [byId(item.agent_id)?.name, item.observed_at ? shortTime(item.observed_at) : ''].filter(Boolean).join(' · ');
+      const del = h('button', {type:'button', class:'sa-icon-btn', 'aria-label':tx('agents.clients.trait_delete', {text:item.body}), title:tx('agents.clients.trait_delete_title'),
+        dataset:{saKey:`trait-${item.id}`}}, ic('trash'));
+      del.addEventListener('click', async () => {
+        const next = list[index + 1] || list[index - 1];
+        del.disabled = true;
+        if (await act('client_trait_delete', {id:item.id})) focusKey(next ? `trait-${next.id}` : 'cl-close'); else del.disabled = false;
+      });
+      return h('li', {class:['sa-trait', fresh && 'is-new'].filter(Boolean).join(' ')},
+        h('div', {class:'sa-trait__body'},
+          h('p', {text:item.body}),
+          item.example ? h('p', {class:'sa-trait__ex', text:tx('agents.clients.example', {text:item.example})}) : null,
+          h('small', {}, fresh ? h('em', {class:'sa-client-new', text:tx('agents.clients.new_mark')}) : null, meta)),
+        del);
+    };
+    const aspects = CLIENT_ASPECTS.map(aspect => [aspect, traits.filter(item => item.aspect === aspect)]).filter(([, list]) => list.length)
+      .map(([aspect, list]) => h('section', {class:'sa-aspect'}, h('h4', {}, tx(`agents.clients.aspect.${aspect}`), h('span', {text:String(list.length)})),
+        h('ul', {class:'sa-traits'}, ...list.map(traitItem))));
+
+    const projects = clientProjects(client);
+    const projectRows = projects.map((project, index) => {
+      const unlink = h('button', {type:'button', class:'sa-icon-btn', 'aria-label':tx('agents.clients.unlink', {project:project.name}), title:tx('agents.clients.unlink', {project:project.name}),
+        dataset:{saKey:`unlink-${project.id}`}}, ic('x'));
+      unlink.addEventListener('click', async () => {
+        const next = projects[index + 1] || projects[index - 1];
+        unlink.disabled = true;
+        if (await act('client_unlink', {id, project_id:project.id})) focusKey(next ? `unlink-${next.id}` : 'cl-close'); else unlink.disabled = false;
+      });
+      return h('div', {class:'sa-row'}, h('span', {class:'sa-grow', text:project.name}), unlink);
+    });
+
+    const delBtn = h('button', {type:'button', class:'sa-btn danger', dataset:{saKey:'cl-delete'}}, ic('trash'), tx('agents.clients.delete', {name:client.name}));
+    const row = h('div', {class:'sa-danger-zone__row'}, delBtn);
+    const cancelBtn = h('button', {type:'button', class:'sa-btn ghost', dataset:{saKey:'cl-cancel'}, text:tx('agents.settings.cancel')});
+    const yesBtn = h('button', {type:'button', class:'sa-btn danger is-confirm', dataset:{saKey:'cl-yes'}, text:tx('agents.settings.delete_yes')});
+    const confirmRow = h('div', {class:'sa-danger-zone__row', hidden:true}, h('span', {class:'sa-grow', text:tx('agents.clients.delete_confirm', {name:client.name})}), cancelBtn, yesBtn);
+    const cancel = () => {confirmRow.hidden = true;row.hidden = false;delBtn.focus();};
+    delBtn.addEventListener('click', () => {row.hidden = true;confirmRow.hidden = false;cancelBtn.focus();});
+    cancelBtn.addEventListener('click', cancel);
+    confirmRow.addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();cancel();}});
+    yesBtn.addEventListener('click', async () => {
+      yesBtn.disabled = true;
+      if (await act('client_delete', {id})) {S.clientSel = null;renderPage();$id('sa-page-title')?.focus({preventScroll:true});} else yesBtn.disabled = false;
+    });
+
+    const author = byId(client.created_by)?.name;
+    const since = [author ? tx('agents.clients.created_by', {name:author}) : '', client.updated_at ? tx('agents.clients.updated', {when:shortTime(client.updated_at)}) : ''].filter(Boolean).join(' · ');
+    const field = (label, forId, wrap, error) => h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:forId, text:label}), wrap, error);
+    withFocus(side, () => side.replaceChildren(
+      h('h3', {}, h('span', {class:'sa-grow', id:'sa-cl-title', text:tx('agents.clients.side_title')}), saved,
+        h('button', {type:'button', class:'sa-icon-btn', 'aria-label':tx('agents.clients.close'), title:tx('agents.clients.close'), dataset:{saKey:'cl-close'}, onclick:closeClient}, ic('x'))),
+      h('div', {class:'sa-org-who'}, h('span', {class:'agent-avatar lg sa-client-av', 'aria-hidden':'true', text:initials(client.name)}),
+        h('div', {}, h('b', {text:client.name}), client.role ? h('span', {text:client.role}) : null, since ? h('span', {text:since}) : null)),
+      h('div', {class:'sa-form'}, field(tx('agents.clients.name'), 'sa-cl-name', nameWrap, nameErr), field(tx('agents.clients.role'), 'sa-cl-role', roleWrap, roleErr)),
+      ...(aspects.length ? aspects : [h('p', {class:'sa-note-s', text:tx('agents.clients.no_traits')})]),
+      h('section', {}, h('h4', {}, tx('agents.clients.projects'), h('span', {text:String(projects.length)})),
+        projects.length ? h('div', {class:'sa-rows'}, ...projectRows) : h('p', {class:'sa-note-s', text:tx('agents.clients.no_projects')})),
+      h('p', {class:'sa-note-s', text:tx('agents.clients.side_note')}),
+      h('div', {class:'sa-danger-zone'}, generalErr, row, confirmRow)));
+  }
+
   // ===== Org chart =====
   function orgBody() {
     const box = stateBox();
@@ -926,6 +1364,8 @@
       if (side._key !== key) {side._key = key;side._sig = '';buildSettings(side);} else side._sync?.();
       return;
     }
+    const client = S.page === 'clients' && S.clientSel ? clientById(S.clientSel) : null;
+    if (client) {buildClientSide(side, client);return;}
     const agent = S.page === 'org' && S.loaded ? orgSelected() : null;
     if (!agent) {side.hidden = true;side._key = '';side._sig = '';side._sync = null;side.replaceChildren();return;}
     if (side._key !== `org:${agent.id}`) {side._key = `org:${agent.id}`;side._sig = '';}
@@ -944,7 +1384,7 @@
     const others = S.agents.filter(other => other.id !== agent.id);
     const routes = others.map(other => [other, need(S.routes, `${agent.id}>${other.id}`, () => call('agent_route', {from:agent.id, to:other.id}))]);
     const options = need(S.bossOpts, agent.id, () => call('agent_boss_options', {id:agent.id}));
-    const sig = JSON.stringify([agent.id, S.agents.map(a => [a.id, a.name, a.role, a.reports_to, a.report_cadence, a.avatar_text, a.avatar_color, a.state]),
+    const sig = JSON.stringify([agent.id, S.agents.map(a => [a.id, a.name, a.role, a.reports_to, a.report_cadence, a.avatar_text, a.avatar_color, a.avatar_url, a.state]),
       routes.map(([, route]) => route === undefined ? 0 : route?.via || null), options === undefined ? 0 : options, [...depth]]);
     if (side._sig === sig) return;
     side._sig = sig;
@@ -1113,8 +1553,11 @@
     const roleIn = h('input', {id:'sa-set-role', autocomplete:'off', value:source.role || ''});
     const monoIn = h('input', {id:'sa-set-mono', autocomplete:'off', spellcheck:'false', value:source.avatar_text ? agentMonogram(source.avatar_text) : ''});
     const monoCount = h('span');
+    const urlIn = h('input', {id:'sa-set-url', type:'url', autocomplete:'off', spellcheck:'false', value:source.avatar_url || '', placeholder:tx('agents.field.avatar_url_placeholder')});
+    const urlWrap = h('div', {class:'sa-input'}, urlIn);
+    const urlErr = fieldError('sa-set-url-err');
     const preview = () => {
-      const next = agentAvatar({name:nameIn.value || source.name || '?', avatar_text:monoIn.value, avatar_color:current, state:'active'}, {size:'xl', presence:false});
+      const next = agentAvatar({name:nameIn.value || source.name || '?', avatar_text:monoIn.value, avatar_color:current, avatar_url:urlIn.value.trim(), state:'active'}, {size:'xl', presence:false});
       avatar.replaceWith(next);avatar = next;
       monoIn.placeholder = agentDefaultMonogram(nameIn.value || source.name);
       monoCount.textContent = `${agentGraphemes(monoIn.value).length}/${AGENT_MONOGRAM_MAX}`;
@@ -1130,6 +1573,11 @@
     const monoWrap = h('div', {class:'sa-input'}, monoIn);
     const monoErr = fieldError('sa-set-mono-err');
     monoIn.addEventListener('change', () => save({avatar_text:monoIn.value.trim() || null}, monoErr, monoWrap));
+    urlIn.addEventListener('change', async () => {
+      const value = urlIn.value.trim();
+      if (value && !/^https?:\/\/\S+$/i.test(value)) {setFieldError(urlErr, urlWrap, new Error('invalid_avatar_url'));return;}
+      if (await save({avatar_url:value || null}, urlErr, urlWrap)) preview();
+    });
 
     const hexIn = h('input', {id:'sa-set-hex', class:'sa-hex', maxlength:'7', autocomplete:'off', spellcheck:'false', value:current, 'aria-describedby':'sa-set-hex-err'});
     const hexErr = fieldError('sa-set-hex-err');
@@ -1334,6 +1782,7 @@
         const hex = parseAgentColor(hexIn.value) || lastGood;
         const payload = {name:nameIn.value.trim(), role:roleIn.value.trim(), avatar_color:hex, reports_to:draft.reports_to, report_cadence:draft.report_cadence};
         if (monoIn.value.trim()) payload.avatar_text = monoIn.value.trim();
+        if (urlIn.value.trim()) payload.avatar_url = urlIn.value.trim();
         if (introIn.value.trim()) payload.intro = introIn.value.trim();
         if (modelSel.value) payload.model = modelSel.value;
         setFieldError(nameErr, nameWrap, null);setFieldError(generalErr, null, null);
@@ -1425,6 +1874,7 @@
         const keep = input => document.activeElement === input;
         if (!keep(nameIn) && nameIn.value !== agent.name && !nameWrap.classList.contains('is-bad')) nameIn.value = agent.name;
         if (!keep(roleIn) && roleIn.value !== (agent.role || '') && !roleWrap.classList.contains('is-bad')) roleIn.value = agent.role || '';
+        if (!keep(urlIn) && urlIn.value !== (agent.avatar_url || '') && !urlWrap.classList.contains('is-bad')) urlIn.value = agent.avatar_url || '';
         const good = parseAgentColor(agent.avatar_color);
         if (good && good !== lastGood && pop.hidden && !keep(hexIn)) {lastGood = good;current = good;hexIn.value = good;}
         budgetUsed.textContent = tx('agents.field.used_today', {n:new Intl.NumberFormat(loc()).format(agent.budget?.used_today_tokens || 0)});
@@ -1449,7 +1899,7 @@
       extras.push(h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:'sa-set-perm', text:tx('agents.field.permissions')}), permWrap, permErr, permNote));
     }
 
-    // Screen 02 shows only sigla, colour, name, role and profile above the footer: the other settings stay one click away.
+    // Screen 02 shows only sigla, colour, image URL, name, role and profile above the footer: the other settings stay one click away.
     const more = create ? h('div', {class:'sa-form'}, ...extras)
       : h('details', {class:'sa-more', id:'sa-set-more', open:!!S.settingsMore, ontoggle:event => {S.settingsMore = event.currentTarget.open;}},
         h('summary', {}, ic('right'), h('span', {text:tx('agents.settings.more')})),
@@ -1462,6 +1912,7 @@
         monoErr,
         h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:'sa-set-hex', text:tx('agents.field.color')}), colorField, hexErr,
           h('div', {class:'sa-used'}, h('span', {class:'sa-lab', text:tx('agents.color.used')}), h('div', {class:'sa-swatches'}, ...swatches))),
+        field(tx('agents.field.avatar_url'), 'sa-set-url', urlWrap, urlErr),
         field(tx('agents.field.name'), 'sa-set-name', nameWrap, nameErr),
         field(tx('agents.field.role'), 'sa-set-role', roleWrap, roleErr),
         profileBox),
@@ -1502,7 +1953,7 @@
   window.addEventListener('aurachat:agents-open', event => {
     const {view, id} = event.detail || {};
     if (view === 'new') {openCreate();return;}
-    openPage(view === 'org' ? 'org' : S.page || 'list');
+    openPage(['org', 'clients'].includes(view) ? view : view === 'edit' && S.page === 'clients' ? 'list' : S.page || 'list');
     if (view === 'edit' && id && byId(id)) {S.settings = {id};renderPage();}
   });
   window.addEventListener('aurachat:agent-chat', event => {
@@ -1512,8 +1963,9 @@
 
   mount();
   window.saAgents = {
-    renderSidebar, afterRender, closePage, openPage, openAgentChat, openCreate, refresh, placeholder,
-    isAgentChat:conv => !!conv && (!!conv.agent_id || conv.type === 'training' || conv.type === 'team_management'),
+    renderSidebar, afterRender, beforeRender, sessionScope, closePage, openPage, openAgentChat, openCreate, refresh, placeholder,
+    // Followed project chats stay in their project and in Recenti; the agent's own chats live in its section.
+    isAgentChat:conv => !!conv && (conv.type === 'training' || conv.type === 'team_management' || !!conv.agent_id && !followed(conv)),
     // Shared helpers for agent-cards.js.
     ui:{
       h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
