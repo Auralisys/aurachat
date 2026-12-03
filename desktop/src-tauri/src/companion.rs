@@ -480,6 +480,9 @@ pub struct AgentNotice {
     pub name: String,
     pub avatar_text: String,
     pub avatar_color: String,
+    /// The agent's picture, shown in the desktop toast instead of the monogram (not sent to phones).
+    #[serde(default)]
+    pub avatar_url: String,
     pub conversation_id: String,
     pub body: String,
     pub via: Option<String>,
@@ -556,26 +559,83 @@ fn show_agent_toast(app: &tauri::AppHandle, notice: &AgentNotice) {
         Ok(()) => return,
         Err(e) => eprintln!("Agent toast: {e}"),
     }
+    plain_agent_notification(app, notice);
+}
+
+fn plain_agent_notification(app: &tauri::AppHandle, notice: &AgentNotice) {
     let name = if notice.name.trim().is_empty() { "AuraChat" } else { notice.name.trim() };
     if let Err(e)=app.notification().builder().title(name).body(notification_preview(&notice.body,280)).extra("conversation_id",&notice.conversation_id).show() { eprintln!("Desktop notification: {e}"); }
 }
 
+/// With an `avatar_url`, the toast shows the picture: cached once per URL, downloaded before the first
+/// toast; if it cannot be read, the monogram (and the URL is not tried again until the app restarts).
 #[cfg(windows)]
 fn windows_agent_toast(app: &tauri::AppHandle, notice: &AgentNotice) -> Result<(), String> {
     use crate::agent_notice::{self as toast, AVATAR_PX};
+    static FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let url = notice.avatar_url.trim();
+    if url.is_empty() || FAILED.lock().unwrap().iter().any(|failed| failed == url) { return windows_agent_toast_with(app, notice, None); }
+    let canvas = toast::avatar_canvas(toast::windows_build());
+    // shortcut: a new picture at the same URL is not seen until the cache file is deleted; add an expiry if agents reuse URLs.
+    let photo = app.state::<AppState>().config_dir.join("toast-images").join(format!("photo-{:x}.png", Sha256::digest(format!("p1/{AVATAR_PX}/{canvas}/{url}").as_bytes())));
+    if photo.exists() { return windows_agent_toast_with(app, notice, Some(&photo)); }
+    let (app, notice, url) = (app.clone(), notice.clone(), url.to_string());
+    tauri::async_runtime::spawn(async move {
+        let saved = match fetch_avatar_image(&url).await {
+            Ok(bytes) => {
+                let path = photo.clone();
+                tauri::async_runtime::spawn_blocking(move || toast::cached_file(&path, || toast::photo_avatar_png(&bytes, AVATAR_PX, canvas))).await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = &saved { eprintln!("Agent avatar picture: {e}"); FAILED.lock().unwrap().push(url); }
+        if let Err(e) = windows_agent_toast_with(&app, &notice, saved.ok().map(|_| photo.as_path())) {
+            eprintln!("Agent toast: {e}");
+            plain_agent_notification(&app, &notice);
+        }
+    });
+    Ok(())
+}
+
+/// The bytes at `url`: at most 5 MB, within 8 seconds.
+#[cfg(windows)]
+async fn fetch_avatar_image(url: &str) -> Result<Vec<u8>, String> {
+    const LIMIT: usize = 5 << 20;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
+    let mut response = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err("avatar_image_too_large".into()); }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > LIMIT { return Err("avatar_image_too_large".into()); }
+    }
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn windows_agent_toast_with(app: &tauri::AppHandle, notice: &AgentNotice, photo: Option<&std::path::Path>) -> Result<(), String> {
+    use crate::agent_notice::{self as toast, AVATAR_PX};
     let directory = app.state::<AppState>().config_dir.join("toast-images");
     let name = if notice.name.trim().is_empty() { "AuraChat" } else { notice.name.trim() };
-    let mark = toast::monogram(&notice.avatar_text, name);
-    let color = toast::parse_color(&notice.avatar_color);
-    let canvas = toast::avatar_canvas(toast::windows_build());
-    let avatar = directory.join(format!("avatar-{:x}.png", Sha256::digest(format!("v2/{AVATAR_PX}/{canvas}/{mark}/{color:?}").as_bytes())));
-    toast::cached_file(&avatar, || toast::avatar_png(&mark, name, &notice.avatar_color, AVATAR_PX, canvas))?;
+    let monogram;
+    let avatar = match photo {
+        Some(photo) => photo,
+        None => {
+            let mark = toast::monogram(&notice.avatar_text, name);
+            let color = toast::parse_color(&notice.avatar_color);
+            let canvas = toast::avatar_canvas(toast::windows_build());
+            monogram = directory.join(format!("avatar-{:x}.png", Sha256::digest(format!("v2/{AVATAR_PX}/{canvas}/{mark}/{color:?}").as_bytes())));
+            toast::cached_file(&monogram, || toast::avatar_png(&mark, name, &notice.avatar_color, AVATAR_PX, canvas))?;
+            monogram.as_path()
+        }
+    };
     let light = toast::light_shell();
     let send = directory.join(if light { "send-light-v2.png" } else { "send-dark-v2.png" });
     toast::cached_file(&send, || toast::send_icon_png(if light { [0x1F, 0x1F, 0x1F] } else { [0xDD, 0xDD, 0xDD] }, 64))?;
     let body = notification_preview(&notice.body, 280);
     let xml = toast::toast_xml(&toast::Toast { name, body: &body, via: notice.via.as_deref(), conversation_id: &notice.conversation_id,
-        avatar: Some(&avatar), send_icon: Some(&send) });
+        avatar: Some(avatar), send_icon: Some(&send) });
     let group: String = agent_key(&notice.agent_id).chars().take(64).collect();
     let handle = app.clone();
     toast::show(app, &xml, &group, move |activation| toast_activated(&handle, activation))
@@ -1657,7 +1717,7 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
     }
     #[test]fn agent_notices_carry_identity_and_watch_proof(){
         let notice=AgentNotice{agent_id:"rodrigo".into(),name:" Rodrigo ".into(),avatar_text:"".into(),avatar_color:"#8B3FE0".into(),
-            conversation_id:"direct".into(),body:"Ho finito «Spalletta e ganci».\n\nIl modello è pronto.".into(),via:Some(" ".into()),kind:"weird".into()};
+            avatar_url:"https://example.com/r.png".into(),conversation_id:"direct".into(),body:"Ho finito «Spalletta e ganci».\n\nIl modello è pronto.".into(),via:Some(" ".into()),kind:"weird".into()};
         let device=("windows-1".to_string(),"Lo · PC".to_string());
         let document=agent_notice_document(&notice,&device,WatchProof{until:10,started:Some(5),finished:Some(15)},20);
         assert_eq!(document,json!({"kind":"message","title":"Rodrigo","body":"Ho finito «Spalletta e ganci». Il modello è pronto.",

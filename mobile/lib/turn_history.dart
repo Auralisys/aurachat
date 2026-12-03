@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'agent_avatar.dart';
+import 'markdown_table.dart';
 import 'message_images.dart';
 import 'ui.dart';
 
@@ -63,6 +64,8 @@ class TurnHistory extends StatelessWidget {
           key: ValueKey('text-$cursor'),
           data: content.substring(cursor, end),
           selectable: true,
+          blockSyntaxes: markdownTableSyntaxes,
+          builders: markdownTableBuilders,
           styleSheet: MarkdownStyleSheet(
             p: const TextStyle(fontSize: 16, height: 1.6, color: textColor),
             code: const TextStyle(color: orchid, fontSize: 14),
@@ -251,7 +254,7 @@ class _HistoryStep extends StatelessWidget {
             onStopAgent != null &&
             agentId is String &&
             agentId.isNotEmpty)
-          TextButton(
+          RDButton.text(
             onPressed: () => onStopAgent!(agentId),
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Interrompi agente'),
@@ -265,7 +268,7 @@ class _HistoryStep extends StatelessWidget {
               'stop_project_command',
             ].contains(action) &&
             shellId != null)
-          TextButton(
+          RDButton.text(
             onPressed: () => onStopShell!(shellId),
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             child: const Text('Interrompi comando'),
@@ -337,16 +340,11 @@ class _Disclosure extends StatelessWidget {
   final bool initiallyExpanded;
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
+  Widget build(BuildContext context) => RDDisclosure(
     initiallyExpanded: initiallyExpanded,
     minTileHeight: 48,
     tilePadding: EdgeInsets.zero,
     childrenPadding: const EdgeInsets.only(left: 16, bottom: 8),
-    shape: const Border(),
-    collapsedShape: const Border(),
-    expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
     leading: Icon(icon, size: 20, color: muted),
     title: Text(title, style: const TextStyle(color: muted, fontSize: 13)),
     children: children,
@@ -541,6 +539,8 @@ class AgentReplyCard extends StatelessWidget {
             MarkdownBody(
               data: text,
               selectable: true,
+              blockSyntaxes: markdownTableSyntaxes,
+              builders: markdownTableBuilders,
               styleSheet: MarkdownStyleSheet(
                 p: prose,
                 code: const TextStyle(color: orchid, fontSize: 14),
@@ -586,7 +586,7 @@ class AgentReplyCard extends StatelessWidget {
               ),
             ),
           if (chat.isNotEmpty && status != 'deleted' && onOpenChat != null)
-            TextButton(
+            RDButton.text(
               key: const ValueKey('agent-reply-open'),
               onPressed: () => onOpenChat!(chat),
               style: TextButton.styleFrom(

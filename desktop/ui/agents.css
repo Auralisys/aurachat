@@ -183,6 +183,26 @@
 .sa-input select option { background:var(--sa-pop); color:var(--c-text); }
 .sa-input select option:disabled { color:#77738a; }
 .sa-input.sa-select > .sa-i { position:absolute; right:10px; pointer-events:none; color:var(--c-quiet); }
+.sa-input.sa-select:has(> .sa-pick) { padding-left:0; }
+/* The list opening is enough feedback: no violet ring on click or while open, only for keyboard focus at rest. */
+.sa-input.sa-select:has(> .sa-pick):focus-within { box-shadow:inset 0 0 0 1px var(--c-soft-border); }
+.sa-input.sa-select:not(.is-bad):has(> .sa-pick:focus-visible:not([aria-expanded="true"])) { box-shadow:inset 0 0 0 1.5px var(--c-glow); }
+.sa-input.sa-select.is-bad:has(> .sa-pick) { box-shadow:inset 0 0 0 1.5px var(--c-error); }
+.sa-pick { flex:1; min-width:0; height:100%; display:flex; align-items:center; padding:0 32px 0 10px; border:0; outline:0; border-radius:inherit; background:none; color:var(--c-text); font:inherit; font-size:13.5px; text-align:left; cursor:pointer; }
+.sa-pick:hover { background:none; }
+.sa-pick:disabled { cursor:default; color:var(--c-quiet); }
+.sa-pick__label { display:flex; align-items:center; gap:8px; min-width:0; }
+.sa-pick__main { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-pick small, .sa-pick-menu small { flex:0 1000 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--c-quiet); }
+.sa-pick .agent-avatar, .sa-pick-menu .agent-avatar { flex:none; }
+.sa-pick-menu { inset:auto; margin:0; border:0; padding:6px; min-width:180px; max-width:min(360px, calc(100vw - 16px)); overflow:auto; overscroll-behavior:contain; border-radius:var(--radius-lg,10px); background:var(--sa-pop); color:var(--c-text); font-size:13.5px; box-shadow:0 0 0 1px var(--c-card-border), 0 18px 44px rgba(0,0,0,.55); }
+.sa-pick-menu:popover-open { animation:sa-pop-in 140ms var(--ease); }
+.sa-pick__opt { display:flex; align-items:center; gap:8px; min-height:34px; padding:6px 8px 6px 10px; border-radius:var(--radius-md,8px); cursor:pointer; }
+.sa-pick__opt.is-active { background:var(--c-hover); }
+.sa-pick__opt[aria-disabled="true"] { cursor:default; color:#77738a; }
+.sa-pick__opt[aria-disabled="true"] small, .sa-pick__opt[aria-disabled="true"] .agent-avatar { opacity:.6; }
+.sa-pick__opt > .sa-i { flex:none; width:16px; height:16px; margin-left:auto; color:var(--c-glow); opacity:0; }
+.sa-pick__opt[aria-selected="true"] > .sa-i { opacity:1; }
 .sa-swatch-pick { width:22px; height:22px; flex:none; border-radius:50%; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(255,255,255,.22); }
 .sa-color-field { position:relative; }
 .sa-color-field .sa-input { padding-right:4px; }
@@ -279,6 +299,8 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-org-who > div { display:grid; gap:1px; min-width:0; line-height:1.6; }
 .sa-org-who b { font-size:15px; font-weight:600; }
 .sa-org-who div span { font-size:12.5px; color:var(--c-quiet); }
+.sa-tags { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
+.sa-tags li { display:inline-flex; align-items:center; height:24px; padding:0 10px; border-radius:999px; background:var(--c-raised); font-size:12.5px; color:var(--c-muted); }
 /* Clienti: people the agents work for, so a flat square tile instead of an agent's round avatar. */
 .sa-bar-note { flex:1; min-width:0; margin:0; font-size:13px; line-height:1.5; color:var(--c-muted); }
 button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
@@ -308,6 +330,7 @@ button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
 .sa-pill.ok { color:var(--c-done); background:rgba(134,217,160,.1); }
 .sa-pill.acc { color:var(--c-glow); background:rgba(187,147,251,.12); }
 .sa-pill.wait { color:var(--c-warning); background:rgba(245,184,61,.1); }
+.sa-pill.mute { color:var(--c-muted); background:var(--c-raised); }
 .sa-pill .sa-i { width:13px; height:13px; }
 .sa-pc-sub { margin-top:-8px; font-size:12.5px; color:var(--c-quiet); }
 .sa-facts { display:grid; grid-template-columns:150px 1fr; gap:6px 12px; margin:0; }
@@ -332,6 +355,30 @@ button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
 .sa-tmsgs { display:grid; gap:10px; padding:0 4px; }
 .sa-tmsg { display:flex; gap:10px; align-items:flex-start; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
 .sa-tmsg p { margin:0; }
+.sa-tmsg__main { flex:1; min-width:0; }
+.sa-tmsg__head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+.sa-tmsg__head time { font-size:12px; color:var(--c-quiet); font-variant-numeric:tabular-nums; }
+.sa-tmsg .sa-note__body { font-size:13.5px; color:var(--c-muted); }
+/* Messages written by an agent (agents.js agentNote): one compact card in place of your purple bubble. */
+.msg--user.msg--agent-note { align-items:flex-start; }
+.msg--agent-note > .msg__text, .msg--agent-note > .msg-actions { display:none; }
+.msg--agent-note > .sa-mhead, .msg--agent-note > .sa-note { box-sizing:border-box; width:min(100%,680px); background:var(--c-raised); }
+.msg--agent-note > .sa-mhead { flex-wrap:wrap; row-gap:2px; margin:0; padding:10px 16px 2px; border-radius:14px 14px 0 0; }
+.msg--agent-note > .sa-mhead time { margin-left:auto; }
+.msg--agent-note > .sa-note { padding:0 16px 12px 48px; border-radius:0 0 14px 14px; }
+.msg--agent-note > .sa-note:empty { padding-bottom:8px; }
+.sa-note__title { margin:0 0 2px; font-size:14px; font-weight:600; line-height:1.5; }
+.sa-note__body { font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.sa-note__body.markdown p { margin:0 0 8px; }
+.sa-note__body.markdown > :first-child { margin-top:0; }
+.sa-note__body.markdown > :last-child { margin-bottom:0; }
+.sa-note__body.is-clamped, .sa-folded-reply > .msg__text { overflow:hidden; mask-image:linear-gradient(#000 55%, transparent); }
+.sa-note__body.is-clamped { max-height:calc(1.6em * 6); }
+.sa-folded-reply > .msg__text { max-height:calc(1.65em * 8); }
+.sa-note__more { display:inline-flex; align-items:center; min-height:28px; margin-top:2px; padding:0 !important; background:none !important; color:var(--c-glow); font-size:13px; font-weight:600; }
+.sa-note__more:hover { text-decoration:underline; text-underline-offset:3px; }
+.sa-reported { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; margin-top:6px; font-size:12.5px; color:var(--c-quiet); }
+.sa-reported .sa-note__more { margin-top:0; }
 /* agent_reply: answer of a Super agent mentioned with @ (plan §12, mobile proposal .agm) */
 .sa-card.sa-reply { gap:6px; padding:14px 16px 6px; }
 .sa-reply-head { display:flex; align-items:center; gap:10px; }
@@ -354,7 +401,6 @@ button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
 /* review: one strip with the outcome; the message above holds the words. */
 .sa-card.sa-review { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; width:fit-content; max-width:100%; padding:8px 12px; font-size:13px; line-height:1.5; }
 .sa-review__meta { color:var(--c-muted); }
-.sa-tmsg b { margin-right:6px; }
 .sa-changes { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
 .sa-changes li { display:flex; align-items:baseline; gap:8px; font-size:13.5px; line-height:1.5; color:var(--c-muted); }
 .sa-changes li .sa-grow { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -370,7 +416,7 @@ button.sa-client { width:100%; text-align:left; color:inherit; font:inherit; }
 .sa-card .sa-field-err { margin-top:-4px; }
 
 @media (prefers-reduced-motion:reduce) {
-  .sa-color-pop, .sa-loading i { animation:none; }
+  .sa-color-pop, .sa-pick-menu:popover-open, .sa-loading i { animation:none; }
   .sa-agent, .sa-member, .sa-onode, .sa-chip, .sa-btn, .sa-thread, .sa-thread > .sa-i, .sa-swatches button, .sa-input, .sa-more > summary .sa-i { transition:none; }
   :root.sa-vt::view-transition-group(*), :root.sa-vt::view-transition-old(*), :root.sa-vt::view-transition-new(*) { animation:none; }
 }

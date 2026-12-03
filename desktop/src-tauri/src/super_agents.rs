@@ -35,7 +35,7 @@ pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS agents(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
   avatar_text TEXT NOT NULL DEFAULT '', avatar_color TEXT NOT NULL DEFAULT '#8B5CF6',
-  avatar_url TEXT NOT NULL DEFAULT '', intro TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '', intro TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
   model TEXT, reports_to TEXT, report_cadence TEXT NOT NULL DEFAULT 'on_task',
   active_profile_version_id TEXT, budget TEXT NOT NULL DEFAULT '{}',
   state TEXT NOT NULL DEFAULT 'active', activity TEXT NOT NULL DEFAULT '{"kind":"idle"}',

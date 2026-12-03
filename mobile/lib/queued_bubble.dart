@@ -65,45 +65,53 @@ class QueuedMessageBubble extends StatelessWidget {
                     color: muted,
                   ),
                 ),
-                PopupMenuButton<_QueueAction>(
-                  tooltip: 'Azioni messaggio in coda',
-                  icon: const Icon(
-                    Icons.more_horiz_rounded,
-                    size: 20,
-                    color: muted,
+                Builder(
+                  builder: (anchor) => RDButton.icon(
+                    tooltip: 'Azioni messaggio in coda',
+                    icon: const Icon(
+                      Icons.more_horiz_rounded,
+                      size: 20,
+                      color: muted,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: () async {
+                      final value = await showGlassMenu<_QueueAction>(
+                        context: anchor,
+                        title: status,
+                        entries: [
+                          if (sendNowAction)
+                            GlassMenuEntry(
+                              value: _QueueAction.sendNow,
+                              label: 'Invia subito',
+                              icon: Icons.arrow_upward_rounded,
+                              enabled: !locked && onSendNow != null,
+                            ),
+                          GlassMenuEntry(
+                            value: _QueueAction.edit,
+                            label: 'Modifica',
+                            icon: Icons.edit_outlined,
+                            enabled: !locked && onEdit != null,
+                          ),
+                          GlassMenuEntry(
+                            value: _QueueAction.delete,
+                            label: deleteLabel,
+                            icon: Icons.delete_outline_rounded,
+                            enabled: !locked && onDelete != null,
+                            destructive: true,
+                          ),
+                        ],
+                      );
+                      if (!anchor.mounted || locked || value == null) return;
+                      switch (value) {
+                        case _QueueAction.sendNow:
+                          onSendNow?.call();
+                        case _QueueAction.edit:
+                          onEdit?.call();
+                        case _QueueAction.delete:
+                          onDelete?.call();
+                      }
+                    },
                   ),
-                  color: panel,
-                  surfaceTintColor: Colors.transparent,
-                  padding: EdgeInsets.zero,
-                  onSelected: (value) {
-                    if (locked) return;
-                    switch (value) {
-                      case _QueueAction.sendNow:
-                        onSendNow?.call();
-                      case _QueueAction.edit:
-                        onEdit?.call();
-                      case _QueueAction.delete:
-                        onDelete?.call();
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    if (sendNowAction)
-                      PopupMenuItem(
-                        value: _QueueAction.sendNow,
-                        enabled: !locked && onSendNow != null,
-                        child: const Text('Invia subito'),
-                      ),
-                    PopupMenuItem(
-                      value: _QueueAction.edit,
-                      enabled: !locked && onEdit != null,
-                      child: const Text('Modifica'),
-                    ),
-                    PopupMenuItem(
-                      value: _QueueAction.delete,
-                      enabled: !locked && onDelete != null,
-                      child: Text(deleteLabel),
-                    ),
-                  ],
                 ),
               ],
             ),
@@ -166,7 +174,7 @@ class QueuedMessageBubble extends StatelessWidget {
                   ),
                   if (onResume != null) ...[
                     const SizedBox(width: 8),
-                    TextButton(
+                    RDButton.text(
                       onPressed: locked ? null : onResume,
                       style: TextButton.styleFrom(
                         minimumSize: const Size(48, 48),

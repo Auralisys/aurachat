@@ -191,6 +191,16 @@ class _QuestionCardState extends State<QuestionCard> {
     final choices = choicesOf(question);
     final recommended = recommendedOf(question).toSet();
     final why = textOf(question, 'why');
+    void selectOne(String? value) {
+      if (submitting || value == null) return;
+      setState(() {
+        draft.selected
+          ..clear()
+          ..add(value);
+        error = null;
+      });
+    }
+
     Widget choiceTitle(String choice) => recommended.contains(choice)
         ? Wrap(
             spacing: 8,
@@ -211,7 +221,6 @@ class _QuestionCardState extends State<QuestionCard> {
             ],
           )
         : Text(choice);
-    // A Material, not a coloured box: the choice tiles paint their ink on it.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Material(
@@ -234,7 +243,7 @@ class _QuestionCardState extends State<QuestionCard> {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  IconButton(
+                  RDButton.icon(
                     tooltip: 'Chiudi',
                     onPressed: submitting ? null : () => respond('cancel'),
                     icon: const Icon(Icons.close_rounded),
@@ -261,22 +270,25 @@ class _QuestionCardState extends State<QuestionCard> {
                 if (multi)
                   ...choices.map((choice) {
                     final checked = draft.selected.contains(choice);
-                    return CheckboxListTile(
-                      value: checked,
-                      onChanged: submitting
-                          ? null
-                          : (value) => setState(() {
-                              if (value == true) {
-                                draft.selected.add(choice);
-                              } else {
-                                draft.selected.remove(choice);
-                              }
-                              error = null;
-                            }),
-                      title: choiceTitle(choice),
-                      dense: true,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: EdgeInsets.zero,
+                    void select(bool? value) => setState(() {
+                      if (value == true) {
+                        draft.selected.add(choice);
+                      } else {
+                        draft.selected.remove(choice);
+                      }
+                      error = null;
+                    });
+                    return RDControl(
+                      button: false,
+                      onTap: submitting ? null : () => select(!checked),
+                      child: CheckboxListTile(
+                        value: checked,
+                        onChanged: submitting ? null : select,
+                        title: choiceTitle(choice),
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        contentPadding: EdgeInsets.zero,
+                      ),
                     );
                   })
                 else
@@ -284,23 +296,21 @@ class _QuestionCardState extends State<QuestionCard> {
                     groupValue: draft.selected.isEmpty
                         ? null
                         : draft.selected.first,
-                    onChanged: (value) {
-                      if (submitting || value == null) return;
-                      setState(() {
-                        draft.selected
-                          ..clear()
-                          ..add(value);
-                        error = null;
-                      });
-                    },
+                    onChanged: selectOne,
                     child: Column(
                       children: [
                         for (final choice in choices)
-                          RadioListTile<String>(
-                            value: choice,
-                            title: choiceTitle(choice),
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
+                          RDControl(
+                            button: false,
+                            nativeFocus: true,
+                            onTap: submitting ? null : () => selectOne(choice),
+                            child: RadioListTile<String>(
+                              enabled: !submitting,
+                              value: choice,
+                              title: choiceTitle(choice),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
                           ),
                       ],
                     ),
@@ -362,12 +372,12 @@ class _QuestionCardState extends State<QuestionCard> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  TextButton(
+                  RDButton.text(
                     onPressed: submitting ? null : () => respond('discuss'),
                     child: const Text('Parliamone'),
                   ),
                   if (index > 0)
-                    TextButton(
+                    RDButton.text(
                       onPressed: submitting
                           ? null
                           : () => setState(() {
@@ -376,11 +386,11 @@ class _QuestionCardState extends State<QuestionCard> {
                             }),
                       child: const Text('Indietro'),
                     ),
-                  TextButton(
+                  RDButton.text(
                     onPressed: submitting ? null : () => respond('skip'),
                     child: const Text('Salta'),
                   ),
-                  FilledButton(
+                  RDButton.filled(
                     onPressed: submitting ? null : () => respond('answer'),
                     child: Text(
                       submitting

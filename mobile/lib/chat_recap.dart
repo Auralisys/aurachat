@@ -272,7 +272,7 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
             ),
           ),
           actions: [
-            TextButton(
+            RDButton.text(
               onPressed: () => Navigator.pop(context),
               child: const Text('Chiudi'),
             ),
@@ -305,9 +305,14 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
     ]);
     return Scaffold(
       appBar: AppBar(
+        leading: RDButton.icon(
+          tooltip: 'Indietro',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () => Navigator.maybePop(context),
+        ),
         title: const Text('Attività e cambiamenti'),
         actions: [
-          IconButton(
+          RDButton.icon(
             tooltip: 'Aggiorna attività',
             onPressed: online && protocol >= 5 && !loading ? refresh : null,
             icon: const Icon(Icons.refresh_rounded),
@@ -351,19 +356,19 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
               ),
               const Divider(height: 40),
             ],
-            ExpansionTile(
+            RDDisclosure(
               key: const PageStorageKey('recap-outputs'),
               title: Text('Output · ${recap.outputs.length}'),
               leading: const Icon(Icons.insert_drive_file_outlined),
               tilePadding: EdgeInsets.zero,
               children: [
                 if (recap.outputs.isEmpty)
-                  const ListTile(
+                  const RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('Nessun file finale pubblicato.'),
                   ),
                 for (final output in recap.outputs)
-                  ListTile(
+                  RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
                       (output['path'] as String).split(RegExp(r'[/\\]')).last,
@@ -376,19 +381,19 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
                   ),
               ],
             ),
-            ExpansionTile(
+            RDDisclosure(
               key: const PageStorageKey('recap-sources'),
               title: Text('Fonti · ${recap.sources.length}'),
               leading: const Icon(Icons.language_rounded),
               tilePadding: EdgeInsets.zero,
               children: [
                 if (recap.sources.isEmpty)
-                  const ListTile(
+                  const RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('Nessuna fonte in questa chat.'),
                   ),
                 for (final source in recap.sources)
-                  ListTile(
+                  RDTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(
                       source['url'] is String
@@ -412,7 +417,7 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
                   ),
               ],
             ),
-            ExpansionTile(
+            RDDisclosure(
               key: const PageStorageKey('recap-shells'),
               title: Text('Shell · ${shells.length}'),
               leading: const Icon(Icons.terminal_rounded),
@@ -420,7 +425,7 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
               children: [
                 if (loading) const LinearProgressIndicator(),
                 if (shells.isEmpty && !loading)
-                  const ListTile(
+                  const RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('Nessun processo in background disponibile.'),
                   ),
@@ -431,7 +436,7 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
                     'PC offline: lo stato dei processi potrebbe non essere aggiornato.',
                   ),
                 for (final shell in shells)
-                  ExpansionTile(
+                  RDDisclosure(
                     title: Text(shell['title']?.toString() ?? 'Comando'),
                     subtitle: Text(
                       shell['status'] == 'running'
@@ -446,14 +451,14 @@ class _ChatRecapPageState extends State<ChatRecapPage> {
                   ),
               ],
             ),
-            ExpansionTile(
+            RDDisclosure(
               key: const PageStorageKey('recap-agents'),
               title: Text('Agenti · ${recap.agents.length}'),
               leading: const Icon(Icons.smart_toy_outlined),
               tilePadding: EdgeInsets.zero,
               children: [
                 if (recap.agents.isEmpty)
-                  const ListTile(
+                  const RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('Nessun agente in questa chat.'),
                   ),

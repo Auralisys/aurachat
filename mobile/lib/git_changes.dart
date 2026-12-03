@@ -175,11 +175,11 @@ class _GitChangesState extends State<GitChanges>
           ),
         ),
         actions: [
-          TextButton(
+          RDButton.text(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Annulla'),
           ),
-          FilledButton(
+          RDButton.filled(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Conferma push'),
           ),
@@ -224,7 +224,7 @@ class _GitChangesState extends State<GitChanges>
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
               ),
             ),
-            IconButton(
+            RDButton.icon(
               tooltip: 'Aggiorna cambiamenti',
               onPressed: widget.online && !busy ? refresh : null,
               icon: const Icon(Icons.refresh_rounded),
@@ -263,22 +263,14 @@ class _GitChangesState extends State<GitChanges>
             style: TextStyle(color: muted),
           ),
         if (repositories.length > 1)
-          DropdownButtonFormField<String>(
-            initialValue: root,
+          RDSelect<String>(
+            value: root,
             key: ValueKey(root),
-            isExpanded: true,
-            borderRadius: BorderRadius.circular(16),
-            decoration: const InputDecoration(labelText: 'Repository'),
-            items: repositories
+            label: 'Repository',
+            entries: repositories
                 .map(
-                  (repository) => DropdownMenuItem(
-                    value: repository,
-                    child: Text(
-                      repository,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  (repository) =>
+                      GlassMenuEntry(value: repository, label: repository),
                 )
                 .toList(),
             onChanged: widget.online && !busy
@@ -324,7 +316,7 @@ class _GitChangesState extends State<GitChanges>
             ),
           for (final side in ['unstaged', 'staged'])
             if (files(side).isNotEmpty)
-              ExpansionTile(
+              RDDisclosure(
                 key: PageStorageKey('git-$root-$side'),
                 initiallyExpanded: true,
                 tilePadding: EdgeInsets.zero,
@@ -334,7 +326,7 @@ class _GitChangesState extends State<GitChanges>
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: TextButton(
+                    child: RDButton.text(
                       onPressed: enabled
                           ? () => stage(
                               side,
@@ -351,13 +343,13 @@ class _GitChangesState extends State<GitChanges>
                     ),
                   ),
                   for (final file in files(side))
-                    ListTile(
+                    RDTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(file['path'] as String),
                       subtitle: Text(
                         '+${(file[side] as Map)['added']}  −${(file[side] as Map)['removed']}',
                       ),
-                      trailing: IconButton(
+                      trailing: RDButton.icon(
                         tooltip:
                             '${side == 'staged' ? 'Rimuovi dallo stage' : 'Aggiungi allo stage'} · ${file['path']}',
                         onPressed: enabled
@@ -376,13 +368,13 @@ class _GitChangesState extends State<GitChanges>
             spacing: 8,
             runSpacing: 8,
             children: [
-              OutlinedButton(
+              RDButton.outlined(
                 onPressed: enabled && files('staged').isNotEmpty
                     ? () => prepare(false)
                     : null,
                 child: const Text('Commit…'),
               ),
-              OutlinedButton(
+              RDButton.outlined(
                 onPressed:
                     enabled &&
                         files('staged').isNotEmpty &&
@@ -391,7 +383,7 @@ class _GitChangesState extends State<GitChanges>
                     : null,
                 child: const Text('Commit e push…'),
               ),
-              TextButton(
+              RDButton.text(
                 onPressed:
                     enabled &&
                         data!['upstream'] != null &&
@@ -443,15 +435,15 @@ class _GitChangesState extends State<GitChanges>
             spacing: 8,
             runSpacing: 8,
             children: [
-              TextButton(
+              RDButton.text(
                 onPressed: enabled ? generate : null,
                 child: const Text('Genera con AI'),
               ),
-              TextButton(
+              RDButton.text(
                 onPressed: busy ? null : () => setState(() => preview = null),
                 child: const Text('Chiudi anteprima'),
               ),
-              FilledButton(
+              RDButton.filled(
                 onPressed: enabled && message.text.trim().isNotEmpty
                     ? commit
                     : null,

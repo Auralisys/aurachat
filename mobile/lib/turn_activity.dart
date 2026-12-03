@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'companion.dart' show liveTurnRunning;
+import 'agent_photo.dart';
 
 typedef TurnBadge = ({
   String device,
@@ -12,6 +13,7 @@ typedef TurnBadge = ({
   String phase,
   String title,
   String preview,
+  String? avatarUrl,
 });
 
 (String, String)? followedActivityTurn({
@@ -40,6 +42,7 @@ TurnBadge? turnBadge(
   String? title,
   Map<String, dynamic>? live, {
   int? now,
+  String? avatarUrl,
 }) {
   if (device == null || chat == null || live == null) {
     return null;
@@ -78,6 +81,7 @@ TurnBadge? turnBadge(
     phase: phase,
     title: name == null || name.isEmpty ? 'AuraChat' : clip(name, 80),
     preview: phase == 'running' && content is String ? clip(content, 140) : '',
+    avatarUrl: avatarUrl,
   );
 }
 
@@ -139,6 +143,7 @@ class TurnActivity {
             same &&
                 next.phase == old.phase &&
                 next.title == old.title &&
+                next.avatarUrl == old.avatarUrl &&
                 next.updated ~/ 5000 == old.updated ~/ 5000)) {
       return;
     }
@@ -148,6 +153,10 @@ class TurnActivity {
     tail = tail.then((_) async {
       if (revision != _revision) return;
       try {
+        final photo = next != null && allowStart && next.phase == 'running'
+            ? await agentPhoto(next.avatarUrl)
+            : null;
+        if (revision != _revision) return;
         await channel.invokeMethod<void>('sync', {
           'owner': owner,
           if (next != null) ...{
@@ -160,6 +169,7 @@ class TurnActivity {
             'title': next.title,
             'preview': next.preview,
             'phase': next.phase,
+            if (photo != null) 'avatar': activityPhoto(photo),
           },
         });
       } on PlatformException catch (error) {

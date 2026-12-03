@@ -29,13 +29,13 @@ pub(crate) fn guard(actor: &Actor, grant: &Grant) -> Result<(), String> {
 /// The full `Agent` of contracts §4.1, or `None` for an unknown or deleted agent.
 pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
     let row = c.query_row("SELECT id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,state,position,last_used_at,
-        created_at,updated_at,direct_chat_id,training_chat_id,unread,budget,avatar_url FROM agents WHERE id=?1 AND deleted_at IS NULL", [id], |r| Ok((json!({
+        created_at,updated_at,direct_chat_id,training_chat_id,unread,budget,avatar_url,tags FROM agents WHERE id=?1 AND deleted_at IS NULL", [id], |r| Ok((json!({
         "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "role": r.get::<_, String>(2)?, "avatar_text": r.get::<_, String>(3)?,
         "avatar_color": r.get::<_, String>(4)?, "intro": r.get::<_, String>(5)?, "model": r.get::<_, Option<String>>(6)?,
         "reports_to": r.get::<_, Option<String>>(7)?, "report_cadence": r.get::<_, String>(8)?, "state": r.get::<_, String>(9)?,
         "position": r.get::<_, i64>(10)?, "last_used_at": r.get::<_, i64>(11)?, "created_at": r.get::<_, i64>(12)?, "updated_at": r.get::<_, i64>(13)?,
         "direct_chat_id": r.get::<_, Option<String>>(14)?, "training_chat_id": r.get::<_, Option<String>>(15)?, "unread": r.get::<_, i64>(16)?,
-        "avatar_url": r.get::<_, String>(18)?}),
+        "avatar_url": r.get::<_, String>(18)?, "tags": tags_of(&r.get::<_, String>(19)?)}),
         r.get::<_, String>(17)?))).optional()?;
     let Some((mut agent, budget)) = row else { return Ok(None) };
     let mut budget = parse_json(&budget);
@@ -50,7 +50,28 @@ pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Va
         WHERE a.id=?1", [id], |r| r.get::<_, i64>(0))?);
     agent["profile_version"] = json!(super::runtime::active_version(c, id)?);
     agent["activity"] = super::runtime::current(c, id)?;
+    agent["projects"] = json!(known_projects(c, id, KNOWN_PROJECTS)?);
     Ok(Some(agent))
+}
+
+/// Stored tags column as a JSON array (anything else reads as no tags).
+pub(crate) fn tags_of(stored: &str) -> Value {
+    let tags = parse_json(stored);
+    if tags.is_array() { tags } else { json!([]) }
+}
+
+/// Projects an agent has worked on, most recent first: its project chats (assigned or followed),
+/// tasks and memories. Know-how only: none of it is an assignment.
+pub(crate) fn known_projects(c: &Connection, agent: &str, limit: usize) -> rusqlite::Result<Vec<Value>> {
+    let mut statement = c.prepare("SELECT p.id, p.name, max(w.at) AS at FROM (
+            SELECT project_id AS project, updated_at AS at FROM conversations WHERE agent_id=?1 AND project_id IS NOT NULL AND deleted_at IS NULL
+            UNION ALL SELECT c.project_id, f.updated_at FROM agent_follows f JOIN conversations c ON c.id=f.conversation_id
+                WHERE f.agent_id=?1 AND c.project_id IS NOT NULL AND c.deleted_at IS NULL
+            UNION ALL SELECT project_id, updated_at FROM agent_tasks WHERE agent_id=?1 AND project_id IS NOT NULL
+            UNION ALL SELECT project_id, observed_at FROM agent_memory WHERE agent_id=?1 AND project_id IS NOT NULL AND superseded_by IS NULL
+        ) w JOIN projects p ON p.id=w.project AND p.deleted_at IS NULL GROUP BY p.id ORDER BY at DESC, p.name LIMIT ?2")?;
+    let rows = statement.query_map(rusqlite::params![agent, limit as i64], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "at": r.get::<_, i64>(2)?})))?;
+    rows.collect()
 }
 
 fn last_message(c: &Connection, chat: Option<&str>) -> rusqlite::Result<Value> {
@@ -91,6 +112,9 @@ pub(crate) fn detail(c: &Connection, id: &str) -> Result<Value, String> {
     Ok(json!({"agent": agent, "profile": profile, "tasks": tasks, "follows": follows, "mandates": mandates, "reports": reports}))
 }
 
+/// Most projects listed as an agent's know-how, in its profile and in the prompts of its colleagues.
+pub(crate) const KNOWN_PROJECTS: usize = 6;
+
 /// Most external sessions listed for an agent that follows the registry.
 const FOLLOWED_EXTERNAL: usize = 5;
 
@@ -126,13 +150,14 @@ pub(crate) fn set_follow(tx: &Connection, actor: &Actor, agent: &str, conversati
 
 /// Editable identity fields of an agent as stored.
 struct Identity { name: String, role: String, avatar_text: String, avatar_color: String, avatar_url: String, intro: String, model: Option<String>,
-    reports_to: Option<String>, report_cadence: String, budget: Value, position: i64 }
+    reports_to: Option<String>, report_cadence: String, budget: Value, position: i64, tags: Value }
 
 impl Identity {
     fn load(c: &Connection, id: &str) -> Result<Self, String> {
-        sql(c.query_row("SELECT name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,avatar_url FROM agents WHERE id=?1 AND deleted_at IS NULL",
+        sql(c.query_row("SELECT name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,avatar_url,tags FROM agents WHERE id=?1 AND deleted_at IS NULL",
             [id], |r| Ok(Self { name: r.get(0)?, role: r.get(1)?, avatar_text: r.get(2)?, avatar_color: r.get(3)?, intro: r.get(4)?, model: r.get(5)?,
-            reports_to: r.get(6)?, report_cadence: r.get(7)?, budget: parse_json(&r.get::<_, String>(8)?), position: r.get(9)?, avatar_url: r.get(10)? })).optional())?
+            reports_to: r.get(6)?, report_cadence: r.get(7)?, budget: parse_json(&r.get::<_, String>(8)?), position: r.get(9)?, avatar_url: r.get(10)?,
+            tags: tags_of(&r.get::<_, String>(11)?) })).optional())?
             .ok_or_else(|| "agent_not_found".into())
     }
 
@@ -157,6 +182,7 @@ impl Identity {
             "reports_to" => self.reports_to = optional()?,
             "report_cadence" => self.report_cadence = validate::cadence(text().map_err(|_| "invalid_cadence")?)?,
             "budget" => self.budget = validate::budget(value)?,
+            "tags" => self.tags = json!(validate::tags(value)?),
             "position" => self.position = value.as_i64().ok_or("invalid_position")?,
             _ => return Err("invalid_patch".into()),
         }
@@ -172,7 +198,7 @@ pub(crate) fn create(cx: &Ctx, actor: &Actor, grant: &Grant, draft: &Value, requ
     let object = draft.as_object().ok_or("invalid_draft")?;
     let name = validate::name(object.get("name").and_then(Value::as_str).unwrap_or(""))?;
     let mut identity = Identity { avatar_text: monogram_of(&name), name, role: String::new(), avatar_color: validate::DEFAULT_COLOR.into(), avatar_url: String::new(), intro: String::new(),
-        model: None, reports_to: None, report_cadence: "on_task".into(), budget: json!({}), position: 0 };
+        model: None, reports_to: None, report_cadence: "on_task".into(), budget: json!({}), position: 0, tags: json!([]) };
     for (field, value) in object {
         if field == "position" { return Err("invalid_draft".into()); }
         if !value.is_null() || matches!(field.as_str(), "model" | "reports_to" | "budget") { identity.set(cx, field, value)?; }
@@ -184,10 +210,10 @@ pub(crate) fn create(cx: &Ctx, actor: &Actor, grant: &Grant, draft: &Value, requ
         let id = new_id("a_");
         let t = now();
         let position: i64 = sql(tx.query_row("SELECT coalesce(max(position),-1)+1 FROM agents WHERE deleted_at IS NULL", [], |r| r.get(0)))?;
-        sql(tx.execute("INSERT INTO agents(id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,direct_chat_id,training_chat_id,created_at,updated_at,avatar_url)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15)", rusqlite::params![id, identity.name, identity.role, identity.avatar_text,
+        sql(tx.execute("INSERT INTO agents(id,name,role,avatar_text,avatar_color,intro,model,reports_to,report_cadence,budget,position,direct_chat_id,training_chat_id,created_at,updated_at,avatar_url,tags)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15,?16)", rusqlite::params![id, identity.name, identity.role, identity.avatar_text,
             identity.avatar_color, identity.intro, identity.model, identity.reports_to, identity.report_cadence, identity.budget.to_string(), position,
-            direct_id(&id), training_id(&id), t, identity.avatar_url]))?;
+            direct_id(&id), training_id(&id), t, identity.avatar_url, identity.tags.to_string()]))?;
         super::timers::upsert_report_timer(tx, &id, &identity.report_cadence)?;
         journal(tx, Entry { agent: &id, actor: actor.label(), action: "create", request_ref, grant: Some(grant), before: None, after: None, outcome: "ok",
             detail: json!({"name": identity.name, "role": identity.role, "reports_to": identity.reports_to}) })?;
@@ -265,9 +291,9 @@ pub(crate) fn update(cx: &Ctx, actor: &Actor, grant: &Grant, id: &str, patch: &V
         let mut after = Identity::load(tx, id)?;
         for (field, value) in object { after.set(cx, field, value)?; }
         if after.reports_to != before.reports_to { sql(Org::load(tx))?.check_boss(Some(id), after.reports_to.as_deref())?; }
-        sql(tx.execute("UPDATE agents SET name=?2,role=?3,avatar_text=?4,avatar_color=?5,intro=?6,model=?7,reports_to=?8,report_cadence=?9,budget=?10,position=?11,updated_at=?12,avatar_url=?13
+        sql(tx.execute("UPDATE agents SET name=?2,role=?3,avatar_text=?4,avatar_color=?5,intro=?6,model=?7,reports_to=?8,report_cadence=?9,budget=?10,position=?11,updated_at=?12,avatar_url=?13,tags=?14
             WHERE id=?1", rusqlite::params![id, after.name, after.role, after.avatar_text, after.avatar_color, after.intro, after.model, after.reports_to,
-            after.report_cadence, after.budget.to_string(), after.position, now(), after.avatar_url]))?;
+            after.report_cadence, after.budget.to_string(), after.position, now(), after.avatar_url, after.tags.to_string()]))?;
         if after.report_cadence != before.report_cadence { super::timers::upsert_report_timer(tx, id, &after.report_cadence)?; }
         let action = if object.len() == 1 && object.contains_key("reports_to") { "move" } else { "update" };
         journal(tx, Entry { agent: id, actor: actor.label(), action, request_ref, grant: Some(grant), before: None, after: None, outcome: "ok",

@@ -113,6 +113,43 @@ void main() {
     );
   });
 
+  test(
+    'avatar URLs survive replies and Android history without splitting identity',
+    () {
+      const url = 'https://example.invalid/avatar.png?version=2&crop=face';
+      final old = AgentPush.fromData(data)!;
+      final photo = old.withAvatar(url);
+      expect(photo.look.imageUrl, url);
+      expect(lookFromPersonKey(photo.personKey, 'Lia')!.imageUrl, url);
+      expect(
+        agentReply(agentReplyAction, 'ok', photo.payload)!.push.avatarUrl,
+        url,
+      );
+      expect(lookFromPersonKey('agent2:invalid!', 'Lia'), isNull);
+      final received = <String?>[];
+      final messages = agentConversation(
+        agentConversation([], old, icon: fakeIcon),
+        photo,
+        icon: (look) {
+          received.add(look.imageUrl);
+          return fakeIcon(look);
+        },
+      );
+      expect(received, [null, url]);
+      final details = agentNotificationDetails(
+        photo,
+        messages,
+        avatarAttachment: 'avatar.png',
+      );
+      expect(
+        (details.android!.styleInformation as MessagingStyleInformation)
+            .groupConversation,
+        isFalse,
+      );
+      expect(details.iOS!.attachments!.single.filePath, 'avatar.png');
+    },
+  );
+
   test('Android shows a MessagingStyle conversation with a reply action', () {
     final push = AgentPush.fromData(data)!;
     final messages = agentConversation(const [], push, icon: fakeIcon);

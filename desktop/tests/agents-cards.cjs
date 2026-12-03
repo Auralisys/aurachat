@@ -101,7 +101,7 @@ function reply(agent_id, status, extra = {}) {
   await thread.locator('.sa-tmsg').nth(2).waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(await calls(page, 'agent_messages').then(list => list.filter(args => args.id === 'greta' && args.with === 'bruno')), [{id:'greta', with:'bruno', limit:50}]);
-  assert.deepEqual(await thread.locator('.sa-tmsg').first().locator('p').evaluate(p => [p.querySelector('b').textContent, p.lastChild.textContent]),
+  assert.deepEqual(await thread.locator('.sa-tmsg').first().evaluate(row => [row.querySelector('.sa-tmsg__head b').textContent, row.querySelector('.sa-note__body').textContent.trim()]),
     ['Greta', 'La PR #214 tocca il login: puoi rifare i test end-to-end?']);
   assert.equal(await thread.locator('.sa-pc-foot').textContent(), locales['agents.card.thread.colleagues']);
   await thread.locator('[data-sa-key="thread"]').click();

@@ -6,12 +6,17 @@
 library;
 
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 
 import 'package:agent_shortcuts/agent_shortcuts.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'agent_avatar.dart';
+import 'agent_photo.dart';
 
 const agentChannel = AndroidNotificationChannel(
   'aurachat_agents',
@@ -57,12 +62,13 @@ class AgentPush {
     this.device = '',
     this.avatarText = '',
     this.avatarColor = '',
+    this.avatarUrl = '',
     this.via = '',
     this.createdAt,
   });
 
   final String uid, eventId, kind, agentId, name, body, conversation, device;
-  final String avatarText, avatarColor, via;
+  final String avatarText, avatarColor, avatarUrl, via;
   final int? createdAt;
 
   /// The data of `functions/payload.js::agentPayload`; null for any other
@@ -88,6 +94,7 @@ class AgentPush {
       device: device,
       avatarText: text('avatar_text'),
       avatarColor: text('avatar_color'),
+      avatarUrl: text('avatar_url'),
       via: text('via').trim(),
       createdAt: int.tryParse(text('created_at')),
     );
@@ -111,6 +118,7 @@ class AgentPush {
     'name': title,
     'avatar_text': avatarText,
     'avatar_color': avatarColor,
+    'avatar_url': avatarUrl,
   });
 
   /// One notification per chat: an agent's notices stack in it.
@@ -120,7 +128,25 @@ class AgentPush {
 
   /// The `Person.key`: it also carries the look, because Android returns
   /// earlier messages without their byte-array icons.
-  String get personKey => 'agent:$agentId:$avatarColor:$avatarText';
+  String get personKey => avatarUrl.isEmpty
+      ? 'agent:$agentId:$avatarColor:$avatarText'
+      : 'agent2:${base64Url.encode(utf8.encode(jsonEncode({'id': agentId, 'avatar_color': avatarColor, 'avatar_text': avatarText, 'avatar_url': avatarUrl})))}';
+
+  AgentPush withAvatar(String url) => AgentPush(
+    uid: uid,
+    eventId: eventId,
+    kind: kind,
+    agentId: agentId,
+    name: name,
+    body: body,
+    conversation: conversation,
+    device: device,
+    avatarText: avatarText,
+    avatarColor: avatarColor,
+    avatarUrl: url,
+    via: via,
+    createdAt: createdAt,
+  );
 
   DateTime get time => createdAt == null
       ? DateTime.now()
@@ -136,6 +162,7 @@ class AgentPush {
     'name': name,
     'avatar_text': avatarText,
     'avatar_color': avatarColor,
+    'avatar_url': avatarUrl,
   });
 
   bool get canReply => device.isNotEmpty;
@@ -145,6 +172,8 @@ const _me = Person(key: 'me', name: 'Tu');
 
 /// The look of an agent from a [AgentPush.personKey]; null for other keys.
 AgentLook? lookFromPersonKey(String? key, String? name) {
+  final photo = _photoPerson(key);
+  if (photo != null) return AgentLook.of({...photo, 'name': name});
   if (key == null || !key.startsWith('agent:')) return null;
   final parts = key.split(':');
   if (parts.length < 4) return null;
@@ -153,6 +182,16 @@ AgentLook? lookFromPersonKey(String? key, String? name) {
     'avatar_color': parts[2],
     'avatar_text': parts.sublist(3).join(':'),
   });
+}
+
+Map<String, dynamic>? _photoPerson(String? key) {
+  if (key == null || !key.startsWith('agent2:')) return null;
+  try {
+    final data = jsonDecode(utf8.decode(base64Url.decode(key.substring(7))));
+    return data is Map<String, dynamic> ? data : null;
+  } on FormatException {
+    return null;
+  }
 }
 
 Person agentPerson(
@@ -181,15 +220,11 @@ List<Message> _conversation(
       : messages;
   return [
     for (final message in kept)
-      Message(
-        message.text,
-        message.timestamp,
-        switch (message.person) {
-          Person(key: final key?, :final name) when key != _me.key =>
-            people[key] ??= agentPerson(key, name, icon),
-          _ => null,
-        },
-      ),
+      Message(message.text, message.timestamp, switch (message.person) {
+        Person(key: final key?, :final name) when key != _me.key =>
+          people[key] ??= agentPerson(key, name, icon),
+        _ => null,
+      }),
   ];
 }
 
@@ -214,10 +249,15 @@ NotificationDetails agentNotificationDetails(
   AgentPush push,
   List<Message> messages, {
   String? shortcutId,
+  String? avatarAttachment,
 }) {
   final agents = {
     for (final message in messages)
-      if (message.person != null) message.person!.key,
+      if (message.person != null)
+        switch (_photoPerson(message.person!.key)) {
+          {'id': final String id} => 'agent:$id',
+          _ => message.person!.key?.split(':').take(2).join(':'),
+        },
   };
   return NotificationDetails(
     android: AndroidNotificationDetails(
@@ -253,6 +293,10 @@ NotificationDetails agentNotificationDetails(
       threadIdentifier: push.group,
       subtitle: push.subtitle,
       categoryIdentifier: push.canReply ? agentReplyCategory : null,
+      attachments: [
+        if (avatarAttachment != null)
+          DarwinNotificationAttachment(avatarAttachment),
+      ],
     ),
   );
 }
@@ -284,9 +328,10 @@ Future<List<Message>> _shownMessages(
   AgentPush push,
 ) async {
   try {
-    final style = await _android(
-      local,
-    )?.getActiveNotificationMessagingStyle(id: push.notificationId, tag: push.tag);
+    final style = await _android(local)?.getActiveNotificationMessagingStyle(
+      id: push.notificationId,
+      tag: push.tag,
+    );
     return style?.messages ?? const [];
   } catch (_) {
     // Android < 6 cannot read active notifications: start a new stack.
@@ -298,12 +343,15 @@ Future<List<Message>> _shownMessages(
 /// notification as a conversation (the agent's avatar and name in the
 /// header, like a contact) and the user can make the chat a priority
 /// conversation. The notification names it only when it exists.
-Future<String?> publishAgentShortcut(AgentPush push) async =>
+Future<String?> publishAgentShortcut(
+  AgentPush push, {
+  Uint8List? image,
+}) async =>
     await pushConversationShortcut(
       id: push.tag,
       name: push.title,
       personKey: push.personKey,
-      icon: agentAvatarPng(push.look),
+      icon: image ?? agentAvatarPng(push.look),
       payload: push.payload,
       notificationId: push.notificationId,
     )
@@ -314,18 +362,97 @@ Future<void> showAgentPush(
   FlutterLocalNotificationsPlugin local,
   AgentPush push,
 ) async {
-  final messages = agentConversation(await _shownMessages(local, push), push);
-  await local.show(
-    id: push.notificationId,
-    title: push.title,
-    body: push.text,
-    notificationDetails: agentNotificationDetails(
-      push,
-      messages,
-      shortcutId: await publishAgentShortcut(push),
-    ),
-    payload: push.payload,
+  await _showAgentNotification(local, push);
+}
+
+Future<AgentPush> _withCurrentAvatar(AgentPush push) async {
+  if (push.look.imageUrl != null) return push;
+  try {
+    // Old desktop/outbox payloads have no avatar_url; the synced agent does.
+    final agent = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(push.uid)
+        .collection('agents')
+        .doc(push.agentId)
+        .get()
+        .timeout(const Duration(seconds: 2));
+    final url = AgentLook.of(agent.data()).imageUrl;
+    return url == null ? push : push.withAvatar(url);
+  } on FirebaseException catch (error) {
+    debugPrint('Notification avatar unavailable: ${error.code}.');
+  } on TimeoutException {
+    debugPrint('Notification avatar lookup timed out.');
+  }
+  return push;
+}
+
+Future<void> _showAgentNotification(
+  FlutterLocalNotificationsPlugin local,
+  AgentPush original, {
+  String? reply,
+}) async {
+  bool currentAccount() =>
+      FirebaseAuth.instance.currentUser?.uid == original.uid;
+  if (!currentAccount()) return;
+  final push = await _withCurrentAvatar(original);
+  final previous = await _shownMessages(local, push);
+  final urls = {
+    push.look.imageUrl,
+    for (final message in previous)
+      lookFromPersonKey(message.person?.key, message.person?.name)?.imageUrl,
+  }.nonNulls.toSet();
+  final images = <String, Uint8List>{};
+  await Future.wait(
+    urls.map((url) async {
+      final photo = await agentPhoto(url);
+      if (photo != null) images[url] = photo;
+    }),
   );
+  if (!currentAccount()) return;
+  Uint8List icon(AgentLook look) =>
+      images[look.imageUrl] ?? agentAvatarPng(look);
+  final messages = reply == null
+      ? agentConversation(previous, push, icon: icon)
+      : replyConversation(previous, reply, icon: icon);
+  Directory? temp;
+  String? attachment;
+  try {
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        images[push.look.imageUrl] != null) {
+      try {
+        temp = await Directory.systemTemp.createTemp('aurachat-avatar-');
+        final file = File('${temp.path}${Platform.pathSeparator}avatar.png');
+        await file.writeAsBytes(images[push.look.imageUrl]!);
+        attachment = file.path;
+      } on IOException catch (error) {
+        debugPrint(
+          'Notification attachment unavailable: ${error.runtimeType}.',
+        );
+      }
+    }
+    final shortcut = await publishAgentShortcut(push, image: icon(push.look));
+    if (!currentAccount()) return;
+    await local.show(
+      id: push.notificationId,
+      title: push.title,
+      body: reply ?? push.text,
+      notificationDetails: agentNotificationDetails(
+        push,
+        messages,
+        shortcutId: shortcut,
+        avatarAttachment: attachment,
+      ),
+      payload: push.payload,
+    );
+  } finally {
+    if (temp != null) {
+      try {
+        await temp.delete(recursive: true);
+      } on IOException catch (error) {
+        debugPrint('Notification avatar cleanup failed: ${error.runtimeType}.');
+      }
+    }
+  }
 }
 
 /// After an inline reply Android keeps a spinner until the notification is
@@ -335,18 +462,7 @@ Future<void> showAgentReply(
   AgentPush push,
   String reply,
 ) async {
-  final messages = replyConversation(await _shownMessages(local, push), reply);
-  await local.show(
-    id: push.notificationId,
-    title: push.title,
-    body: reply,
-    notificationDetails: agentNotificationDetails(
-      push,
-      messages,
-      shortcutId: await publishAgentShortcut(push),
-    ),
-    payload: push.payload,
-  );
+  await _showAgentNotification(local, push, reply: reply);
 }
 
 /// A «Rispondi» response: the push it answers (enough to send and redraw)

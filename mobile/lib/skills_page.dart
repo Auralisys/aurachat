@@ -105,11 +105,11 @@ class _SkillsPageState extends State<SkillsPage> {
           'Sorgente: ${skill['source']}\n\nAuraChat eseguirà npx skills sul PC ${widget.pcName}, scaricando software di terze parti. La skill sarà globale per l’utente del PC, anche negli editor compatibili. Richiede Node.js 22.20+ e Git. Installa solo da sorgenti affidabili.',
         ),
         actions: [
-          TextButton(
+          RDButton.text(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Annulla'),
           ),
-          FilledButton(
+          RDButton.filled(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Installa sul PC'),
           ),
@@ -145,9 +145,14 @@ class _SkillsPageState extends State<SkillsPage> {
         .toList();
     return Scaffold(
       appBar: AppBar(
+        leading: RDButton.icon(
+          tooltip: 'Indietro',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () => Navigator.maybePop(context),
+        ),
         title: const Text('Skill'),
         actions: [
-          IconButton(
+          RDButton.icon(
             onPressed: busy ? null : refresh,
             tooltip: 'Aggiorna skill',
             icon: const Icon(Icons.refresh_rounded),
@@ -171,23 +176,18 @@ class _SkillsPageState extends State<SkillsPage> {
                   style: TextStyle(color: muted),
                 ),
                 const SizedBox(height: 24),
-                DropdownButtonFormField<String>(
-                  initialValue: project ?? '',
-                  isExpanded: true,
-                  borderRadius: BorderRadius.circular(16),
-                  decoration: const InputDecoration(labelText: 'Ambito sul PC'),
-                  items: [
-                    const DropdownMenuItem(
+                RDSelect<String>(
+                  value: project ?? '',
+                  label: 'Ambito sul PC',
+                  entries: [
+                    const GlassMenuEntry(
                       value: '',
-                      child: Text('Solo skill globali'),
+                      label: 'Solo skill globali',
                     ),
                     for (final p in widget.projects.entries)
-                      DropdownMenuItem(
+                      GlassMenuEntry(
                         value: p.key,
-                        child: Text(
-                          p.value['name'].toString(),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        label: p.value['name'].toString(),
                       ),
                   ],
                   onChanged: busy
@@ -219,7 +219,7 @@ class _SkillsPageState extends State<SkillsPage> {
                   onSubmitted: text.length < 2 || busy ? null : (_) => search(),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
+                RDButton.outlinedIcon(
                   onPressed: busy || text.length < 2 ? null : search,
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('Cerca su skills.sh'),
@@ -253,7 +253,7 @@ class _SkillsPageState extends State<SkillsPage> {
                     ),
                   ),
                 for (final skill in filtered)
-                  SwitchListTile(
+                  RDSwitchTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text('/${skill['name']}'),
                     subtitle: Text(
@@ -282,11 +282,11 @@ class _SkillsPageState extends State<SkillsPage> {
                     ),
                   ),
                 for (final skill in results)
-                  ListTile(
+                  RDTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(skill['name'].toString()),
                     subtitle: Text(skill['source'].toString()),
-                    trailing: TextButton(
+                    trailing: RDButton.text(
                       onPressed: busy ? null : () => install(skill),
                       child: const Text('Installa'),
                     ),

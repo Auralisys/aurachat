@@ -143,13 +143,21 @@ void main() {
     );
     expect(send.style!.foregroundColor!.resolve({WidgetState.disabled}), faint);
     expect(
-      tester.getSize(find.byTooltip('Invia messaggio')),
+      tester.getSize(
+        find
+            .descendant(
+              of: find.byTooltip('Invia messaggio'),
+              matching: find.byType(Material),
+            )
+            .last,
+      ),
       const Size(40, 40),
     );
     // Controls are icons: the selected model name stays out of the card.
     expect(find.text('Alpha'), findsNothing);
     await tester.tap(find.byTooltip('Dettatura'));
     expect(micTaps, 1);
+    await tester.pump(const Duration(milliseconds: 250));
     final micBounds = tester.getRect(
       find.widgetWithIcon(IconButton, Icons.mic_none_rounded),
     );
@@ -198,13 +206,13 @@ void main() {
     );
     await tester.tap(find.byTooltip('Modello: Modello'));
     await tester.pumpAndSettle();
-    expect(find.byType(MenuItemButton), findsNWidgets(2));
+    expect(find.byType(GlassMenuRow<String>), findsNWidgets(2));
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.text('Modello di riserva'), findsOneWidget);
     await tester.tap(find.text('Beta'));
     await tester.pumpAndSettle();
     expect(model, 'b');
-    expect(find.byType(MenuItemButton), findsNothing);
+    expect(find.byType(GlassMenuRow<String>), findsNothing);
 
     await tester.tap(find.byTooltip('Permessi progetto'));
     await tester.pumpAndSettle();
@@ -238,7 +246,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Modello: Modello'));
     await tester.pumpAndSettle();
-    expect(find.byType(MenuItemButton), findsNothing);
+    expect(find.byType(GlassMenuRow<String>), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -288,7 +296,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Permessi progetto'));
     await tester.pumpAndSettle();
-    final menu = tester.getRect(find.byType(MenuItemButton).first);
+    final menu = tester.getRect(find.byType(GlassMenuRow<String>).first);
 
     expect(menu.left, greaterThanOrEqualTo(20));
     expect(menu.right, lessThanOrEqualTo(300));
@@ -338,7 +346,19 @@ void main() {
     );
     expect(confirm.style!.backgroundColor!.resolve({}), textColor);
     expect(confirm.style!.foregroundColor!.resolve({}), ink);
-    expect(tester.getSize(find.byTooltip('Usa il testo detto')).width, 40);
+    expect(
+      tester
+          .getSize(
+            find
+                .descendant(
+                  of: find.byTooltip('Usa il testo detto'),
+                  matching: find.byType(Material),
+                )
+                .last,
+          )
+          .width,
+      40,
+    );
     expect(
       tester.getSize(find.widgetWithIcon(IconButton, Icons.check_rounded)),
       const Size(48, 48),

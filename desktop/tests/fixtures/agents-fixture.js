@@ -9,13 +9,15 @@
     id, name, role, avatar_text:name[0], avatar_color:color, intro:'', model:null, reports_to:null,
     report_cadence:'on_task', state:'active', activity:{kind:'idle'}, position:0, last_used_at:now - 60 * minute,
     created_at:now - 30 * 24 * 60 * minute, updated_at:now, direct_chat_id:`chat-${id}`, training_chat_id:`train-${id}`,
-    unread:0, last_message:null, follows:0, rules:0, profile_version:0, budget:{used_today_tokens:0}, ...extra,
+    unread:0, last_message:null, follows:0, rules:0, profile_version:0, budget:{used_today_tokens:0}, tags:[], projects:[], ...extra,
   });
+  const tagList = value => Array.isArray(value) ? value : String(value || '').split(',').map(tag => tag.trim()).filter(Boolean);
   const agents = [
     agent('olga', 'Olga', 'Product Owner', '#E0B33F', {position:0, rules:6, profile_version:3, follows:2, last_used_at:now - 3 * 60 * minute,
       activity:{kind:'queued', queued:1}, report_cadence:'daily@18:00',
       last_message:{text:'Riepilogo per te alle 18:00', at:now - 3 * 60 * minute, from:'agent'}}),
     agent('rodrigo', 'Rodrigo', 'Project Manager', '#8B3FE0', {position:1, reports_to:'olga', rules:14, profile_version:7, follows:3, unread:2,
+      tags:['pianificazione', 'consegne'], projects:[{id:'p-spalletta', name:'Spalletta e ganci', at:now - 60 * minute}],
       last_used_at:now, activity:{kind:'typing', conversation_id:'chat-rodrigo'},
       last_message:{text:'Riprendo «Spalletta e ganci» da dove si è fermato Codex.', at:now, from:'agent'}}),
     agent('greta', 'Greta', 'Revisione codice', '#2FA79A', {position:2, reports_to:'rodrigo', rules:9, profile_version:4, follows:3,
@@ -53,7 +55,7 @@
     agent_create:({draft}) => {
       if (!draft?.name?.trim()) throw 'name_required';
       const id = `a_${agents.length + 1}`;
-      agents.push(agent(id, draft.name.trim(), draft.role || '', draft.avatar_color || '#8B3FE0', {...draft, position:agents.length, last_used_at:now + 1}));
+      agents.push(agent(id, draft.name.trim(), draft.role || '', draft.avatar_color || '#8B3FE0', {...draft, tags:tagList(draft.tags), position:agents.length, last_used_at:now + 1}));
       changed([id]);return clone(find(id));
     },
     agent_update:({id, patch}) => {
@@ -63,7 +65,7 @@
         if (branch(id).has(patch.reports_to)) throw 'agent_cycle';
         if (depth(patch.reports_to) + 1 + height(id) > 4) throw 'agent_depth';
       }
-      Object.assign(a, patch, {updated_at:now + 1});changed([id]);return clone(a);
+      Object.assign(a, patch, 'tags' in patch ? {tags:tagList(patch.tags)} : {}, {updated_at:now + 1});changed([id]);return clone(a);
     },
     agent_set_state:({id, state}) => {const a = find(id);a.state = state;a.activity = {kind:state === 'active' ? 'idle' : 'paused'};changed([id]);return clone(a);},
     agent_delete_preview:({id}) => {const a = find(id), boss = agents.find(x => x.id === a.reports_to);
@@ -260,7 +262,7 @@
   const extra = {
     agent_get:async ({id}) => {const info = await quiet('agent_get', {id});
       return {...info, mandates:clone(mandates.filter(m => m.grantee === id)), permission_mode:modes[id] || info.permission_mode || 'ask', phone_watch:clone(phone[id] ?? null)};},
-    agent_permission_mode:({id}) => {find(id);return modes[id] || 'ask';},
+    agent_permission_mode:({id}) => {find(id);return modes[id] || 'full';},
     set_agent_permission_mode:({id, mode}) => {find(id);if (!['ask', 'auto', 'full'].includes(mode)) throw 'invalid_mode';modes[id] = mode;changed([id]);return mode;},
     agent_mandate_revoke:({id}) => {const m = mandates.find(item => item.id === id);if (!m) throw 'mandate_not_found';
       m.revoked_at = now + minute;changed([m.grantee]);return clone(m);},

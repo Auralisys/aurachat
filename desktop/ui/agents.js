@@ -90,6 +90,7 @@
     page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined, clientSel:null, clientNew:false, clientsSeen:0,
     details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(), clients:new Map(),
     sessionOpen:null, sessionCards:new Map(), sessionCardsFor:null, sessionBar:null, sessionFocus:null, closingSession:false,
+    notesOpen:new Set(),
   };
   const byId = id => S.agents.find(agent => agent.id === id) || null;
   const lastAt = agent => Math.max(agent.last_used_at || 0, agent.last_message?.at || 0);
@@ -486,30 +487,144 @@
     const box = $id('messages');
     const st = app();
     if (!box || !st) return;
+    const messages = st.messages || [];
     for (const article of box.querySelectorAll(':scope > article.msg--assistant, :scope > article.msg--user')) {
       const user = article.classList.contains('msg--user');
-      const message = st.messages?.[Number(article.dataset.messageIndex)];
+      const index = Number(article.dataset.messageIndex);
+      const message = messages[index];
       const authorId = message?.author?.agent_id || (user || owner?.kind === 'assigned' ? null : owner?.agent.id) || null;
       const agent = authorId ? byId(authorId) : null;
       const head = article.querySelector(':scope > .sa-mhead');
+      const key = `${st.activeConversationId}:${index}`;
+      const note = user && agent && message.author ? agentNote(message.content) : null;
+      paintNote(article, note, key);
+      paintReported(article, user ? null : reportedTo(messages, index, st), message, key);
       if (!agent) {
         head?.remove();
         if (article.dataset.saAuthor) {article.setAttribute('aria-label', t(user ? 'chat.you' : 'chat.assistant'));delete article.dataset.saAuthor;}
         continue;
       }
       const via = (message?.author?.via || []).map(id => byId(id)?.name).filter(Boolean);
-      const at = user ? 0 : message?.created_at || 0; // your messages already show their time underneath
-      const sig = JSON.stringify([agent.id, agent.name, agent.avatar_text, agent.avatar_color, agent.avatar_url, agent.state, via, at]);
-      if (head?.dataset.sig === sig) continue;
-      const next = h('div', {class:'sa-mhead', dataset:{sig}},
-        agentAvatar(agent, {size:'sm', presence:false}),
-        h('strong', {text:agent.name}),
-        via.length ? h('small', {text:tx('agents.msg.via', {names:listJoin(via)})}) : null,
-        at ? h('time', {datetime:new Date(at).toISOString(), text:hm(at)}) : null);
-      if (head) head.replaceWith(next); else article.prepend(next);
+      const at = user && !note ? 0 : message?.created_at || 0; // your messages already show their time underneath
+      const kind = note && noteKind(note);
+      const to = note?.to ? byId(note.to)?.name : '';
+      const sig = JSON.stringify([agent.id, agent.name, agent.avatar_text, agent.avatar_color, agent.avatar_url, agent.state, via, at, kind, to]);
+      if (head?.dataset.sig !== sig) {
+        const next = h('div', {class:'sa-mhead', dataset:{sig}},
+          agentAvatar(agent, {size:'sm', presence:false}),
+          h('strong', {text:agent.name}),
+          kind ? h('span', {class:`sa-pill ${kind.tone}`, text:kind.label}) : null,
+          to ? h('small', {text:tx('agents.note.to', {name:to})}) : null,
+          via.length ? h('small', {text:tx('agents.msg.via', {names:listJoin(via)})}) : null,
+          at ? h('time', {datetime:new Date(at).toISOString(), text:hm(at)}) : null);
+        if (head) head.replaceWith(next); else article.prepend(next);
+      }
+      const noteBox = article.querySelector(':scope > .sa-note');
+      if (noteBox && noteBox.previousElementSibling?.classList.contains('sa-mhead') !== true) article.querySelector(':scope > .sa-mhead').after(noteBox);
       article.setAttribute('aria-label', agent.name);
       article.dataset.saAuthor = agent.id;
     }
+  }
+
+  // ===== Messages written by an agent (messages.rs `framed`, review.rs, tools.rs, checks.rs) =====
+  // They reach the chat as user messages: the header and the note meant for the model stay out of sight, the
+  // rest becomes a compact card instead of your bubble. An unknown shape keeps its whole text.
+  function agentNote(content) {
+    const text = String(content || '').replace(/\r\n/g, '\n').trim();
+    let m = /^\[Messaggio da .+? · (\w+) · passaggio \d+\/\d+\]\n([\s\S]*)$/.exec(text);
+    if (m) {
+      const cut = m[2].lastIndexOf('\n\n(This comes from the Super agent ');
+      const tail = cut < 0 ? '' : m[2].slice(cut);
+      const note = {kind:m[1], body:(cut < 0 ? m[2] : m[2].slice(0, cut)).trim()};
+      const to = / It is addressed to .+? \(id ([^)\s]+)\): forward it/.exec(tail);
+      if (to) note.to = to[1];
+      else if (/ It is task \S+ delegated by your boss/.test(tail)) note.kind = 'task';
+      return reportNote(note);
+    }
+    if ((m = /^\[Revisione di .+? · giro (\d+\/\d+)\] Da rivedere\.\n([\s\S]*?)(?:\n\nCorreggi quanto richiesto, poi chiama di nuovo request_review\.)?$/.exec(text))) return {kind:'review', round:m[1], body:m[2].trim()};
+    if ((m = /^\[Compito aperto da .+? dalla sua chat diretta, non scritto dall'utente\]\n\n([\s\S]*)$/.exec(text))) return {kind:'opened', body:m[1].trim()};
+    if ((m = /^\[Controllo programmato[^\]]*, impostato su richiesta dell'utente, non scritto dall'utente\]\n\n([\s\S]*?)(?:\n\nFai il controllo adesso[^\n]*)?$/.exec(text))) return {kind:'check', body:m[1].trim()};
+    return {kind:'', body:text};
+  }
+
+  // messages.rs report body: «Compito «title» completato|non completato.» then the reply.
+  function reportNote(note) {
+    const done = note.kind === 'report' && /^Compito «([\s\S]+?)» (completato|non completato)\.(?:\n\n([\s\S]*))?$/.exec(note.body);
+    return done ? Object.assign(note, {title:done[1], failed:done[2] !== 'completato', body:(done[3] || '').trim()}) : note;
+  }
+
+  const NOTE_TONES = {task:'acc', request:'acc', opened:'acc', permission:'wait', review:'wait', report:'ok'};
+  function noteKind(note, taskId) {
+    let kind = note.kind;
+    if (taskId && (kind === 'message' || kind === 'request')) kind = 'task';
+    if (!['request', 'task', 'report', 'answer', 'permission', 'review', 'opened', 'check'].includes(kind)) return null;
+    if (kind === 'report' && note.failed) return {label:tx('agents.note.kind.report_failed'), tone:'err'};
+    return {label:tx(`agents.note.kind.${kind}`, {round:note.round || ''}), tone:NOTE_TONES[kind] || 'mute'};
+  }
+
+  // Agent-to-agent text opens on request after about six lines (notes here, agent_thread cards too).
+  function clampedText(text, open, toggle, key = 'note-more', moreKey = 'agents.note.more') {
+    if (!text) return [];
+    const body = h('div', {class:'sa-note__body markdown'});
+    renderMarkdown(body, text);
+    if (text.length <= 420 && text.split('\n').length <= 6) return [body];
+    body.classList.toggle('is-clamped', !open);
+    return [body, h('button', {type:'button', class:'sa-note__more', 'aria-expanded':String(open), dataset:{saKey:key}, onclick:toggle, text:tx(open ? 'agents.note.less' : moreKey)})];
+  }
+
+  function toggleNote(key) {
+    if (!S.notesOpen.delete(key)) S.notesOpen.add(key);
+    queueRender();
+  }
+
+  function paintNote(article, note, key) {
+    article.classList.toggle('msg--agent-note', !!note);
+    const current = article.querySelector(':scope > .sa-note');
+    if (!note) {current?.remove();return;}
+    const open = S.notesOpen.has(key);
+    const sig = JSON.stringify([note, open, loc()]);
+    if (current?._sig === sig) return;
+    const next = h('div', {class:'sa-note'},
+      note.title ? h('p', {class:'sa-note__title', text:note.title}) : null,
+      ...clampedText(note.body, open, () => toggleNote(key)));
+    next._sig = sig;
+    const focused = current?.contains(document.activeElement);
+    if (current) current.replaceWith(next); else article.append(next);
+    if (focused) next.querySelector('.sa-note__more')?.focus({preventScroll:true});
+  }
+
+  // The reply that closes a turn opened by another agent's message, task or request is for that agent, not for
+  // you: a delegated task's goes back to the boss by itself. Say who it is for and keep a long one folded.
+  // After reports, answers, reviews, checks and chats an agent opened for its work, the reply is for you again.
+  const FOR_SENDER = ['message', 'request', 'task', 'permission'];
+  function reportedTo(messages, index, st) {
+    if (messages[index + 1]?.role === 'assistant' || (st.busy && index === messages.length - 1)) return null;
+    for (let i = index - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m?.role !== 'user') continue;
+      const kind = m.author ? agentNote(m.content).kind : '';
+      const agent = FOR_SENDER.includes(kind) ? byId(m.author.agent_id) : null;
+      return agent && {agent, task:kind === 'task'};
+    }
+    return null;
+  }
+
+  function paintReported(article, to, message, key) {
+    const current = article.querySelector(':scope > .sa-reported');
+    const text = article.querySelector(':scope > .msg__text');
+    const long = String(message?.content || '').length > 700;
+    const open = S.notesOpen.has(key);
+    article.classList.toggle('sa-folded-reply', !!to && !!text && long && !open);
+    if (!to || !text) {current?.remove();return;}
+    const sig = JSON.stringify([to.agent.id, to.agent.name, to.task, long, open, loc()]);
+    if (current?._sig === sig) return;
+    const next = h('div', {class:'sa-reported'}, h('span', {text:tx(to.task ? 'agents.note.reported' : 'agents.note.reply_to', {name:to.agent.name})}),
+      long ? h('button', {type:'button', class:'sa-note__more', 'aria-expanded':String(open), dataset:{saKey:'note-more'}, onclick:() => toggleNote(key),
+        text:tx(open ? 'agents.note.less' : 'agents.note.reply_more')}) : null);
+    next._sig = sig;
+    const focused = current?.contains(document.activeElement);
+    if (current) current.replaceWith(next); else text.after(next);
+    if (focused) next.querySelector('button')?.focus({preventScroll:true});
   }
 
   // ===== Sessions of a direct chat (super_agents/sessions.rs) =====
@@ -951,7 +1066,7 @@
 
   function matches(agent) {
     const q = S.query.trim().toLocaleLowerCase();
-    return !q || `${agent.name} ${agent.role || ''}`.toLocaleLowerCase().includes(q);
+    return !q || `${agent.name} ${agent.role || ''} ${(agent.tags || []).join(' ')}`.toLocaleLowerCase().includes(q);
   }
 
   function visibleAgents() {
@@ -1437,6 +1552,7 @@
     const routes = others.map(other => [other, need(S.routes, `${agent.id}>${other.id}`, () => call('agent_route', {from:agent.id, to:other.id}))]);
     const options = need(S.bossOpts, agent.id, () => call('agent_boss_options', {id:agent.id}));
     const sig = JSON.stringify([agent.id, S.agents.map(a => [a.id, a.name, a.role, a.reports_to, a.report_cadence, a.avatar_text, a.avatar_color, a.avatar_url, a.state]),
+      agent.tags, (agent.projects || []).map(p => [p.id, p.name]),
       routes.map(([, route]) => route === undefined ? 0 : route?.via || null), options === undefined ? 0 : options, [...depth]]);
     if (side._sig === sig) return;
     side._sig = sig;
@@ -1473,6 +1589,11 @@
           onclick:() => {S.orgSel = null;S.page = 'list';renderAll();$id('sa-page-title')?.focus();}}, ic('x'))),
       h('div', {class:'sa-org-who'}, agentAvatar(agent, {size:'lg', presence:false}),
         h('div', {}, h('b', {text:agent.name}), h('span', {text:agent.role || ''}), h('span', {text:place}))),
+      agent.tags?.length ? h('ul', {class:'sa-tags', 'aria-label':tx('agents.field.tags')}, ...agent.tags.map(tag => h('li', {text:tag}))) : null,
+      h('div', {}, h('h4', {}, tx('agents.org.known_projects')),
+        agent.projects?.length
+          ? h('div', {class:'sa-rows', dataset:{saKnown:''}}, ...agent.projects.map(project => h('div', {class:'sa-row'}, h('span', {class:'sa-grow', text:project.name}), h('small', {text:shortTime(project.at)}))))
+          : h('p', {class:'sa-note-s', text:tx('agents.org.known_projects_none')})),
       h('div', {class:'sa-form'}, bossField(agent, 'sa-org', options, max), cadenceField(agent, 'sa-org')),
       h('div', {}, h('h4', {}, tx('agents.org.manages'), h('span', {text:String(team.length)})),
         team.length
@@ -1495,7 +1616,117 @@
     const more = error && errorEl.closest('details.sa-more');
     if (more) more.open = true;
     wrap?.classList.toggle('is-bad', !!error);
-    wrap?.querySelector('input,select,textarea')?.setAttribute('aria-invalid', String(!!error));
+    wrap?.querySelector('input,select,textarea,.sa-pick')?.setAttribute('aria-invalid', String(!!error));
+  }
+
+  // Custom dropdown over a native <select>: the select keeps value, options and change events for the callers,
+  // the trigger takes its id (so labels and tests address it) and the list opens in the top layer, inside the window.
+  let pickSeq = 0;
+  function picker(select, decorate = null) {
+    const id = select.id, menuId = `sa-pick-${++pickSeq}`;
+    const label = h('span', {class:'sa-pick__label'});
+    const trigger = h('button', {type:'button', id, class:'sa-pick', role:'combobox', 'aria-haspopup':'listbox', 'aria-expanded':'false',
+      'aria-controls':menuId, 'aria-describedby':select.getAttribute('aria-describedby'), dataset:{...select.dataset}}, label);
+    const menu = h('div', {id:menuId, class:'sa-pick-menu', role:'listbox', popover:'manual', onmousedown:event => event.preventDefault()});
+    select.id = `${id}-native`;
+    select.hidden = true;
+    select.tabIndex = -1;
+    delete select.dataset.saKey;
+    const content = option => {
+      const [main, ...rest] = option.text.split(' · ');
+      return [decorate?.(option.value), h('span', {class:'sa-pick__main', text:main}), rest.length ? h('small', {text:rest.join(' · ')}) : null].filter(Boolean);
+    };
+    const paint = () => {
+      const option = select.selectedOptions[0];
+      label.replaceChildren(...(option ? content(option) : []));
+      trigger.disabled = select.disabled;
+    };
+    // Callers set select.value (rollbacks) and select.disabled (async loads) directly: repaint the trigger on both.
+    for (const key of ['value', 'disabled']) {
+      const {get, set} = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, key);
+      Object.defineProperty(select, key, {configurable:true, get() {return get.call(this);}, set(value) {set.call(this, value);paint();}});
+    }
+    let active = -1, typed = '', typedAt = 0;
+    const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
+    const step = (from, dir) => {
+      for (let i = from + dir; i >= 0 && i < select.options.length; i += dir) if (!select.options[i].disabled) return i;
+      return from;
+    };
+    const setActive = index => {
+      active = index;
+      [...menu.children].forEach((item, i) => item.classList.toggle('is-active', i === index));
+      const item = menu.children[index];
+      if (item) {trigger.setAttribute('aria-activedescendant', item.id);item.scrollIntoView({block:'nearest'});}
+    };
+    const seek = key => {
+      const now = Date.now();
+      typed = now - typedAt > 700 ? key.toLowerCase() : typed + key.toLowerCase();
+      typedAt = now;
+      const list = [...select.options], start = typed.length === 1 ? active + 1 : Math.max(active, 0);
+      for (let n = 0; n < list.length; n++) {
+        const i = (start + n) % list.length;
+        if (!list[i].disabled && list[i].text.toLowerCase().startsWith(typed)) return setActive(i);
+      }
+    };
+    const place = () => {
+      const r = trigger.closest('.sa-input').getBoundingClientRect(), gap = 6, pad = 8;
+      const below = innerHeight - r.bottom - gap - pad, above = r.top - gap - pad;
+      const down = Math.min(menu.scrollHeight, 320) <= below || below >= above;
+      Object.assign(menu.style, {minWidth:`${r.width}px`, maxHeight:`${Math.max(96, Math.min(320, down ? below : above))}px`, transformOrigin:down ? '50% 0' : '50% 100%'});
+      menu.style.left = `${Math.max(pad, Math.min(r.left, innerWidth - menu.offsetWidth - pad))}px`;
+      menu.style.top = `${down ? r.bottom + gap : Math.max(pad, r.top - gap - menu.offsetHeight)}px`;
+    };
+    const outside = event => {if (!trigger.contains(event.target) && !menu.contains(event.target)) close();};
+    const scrolled = event => {if (!menu.contains(event.target)) (trigger.isConnected ? place() : close());};
+    const close = () => {
+      removeEventListener('pointerdown', outside, true);
+      removeEventListener('scroll', scrolled, true);
+      removeEventListener('resize', close);
+      if (!isOpen()) return;
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.removeAttribute('aria-activedescendant');
+      if (menu.matches(':popover-open')) menu.hidePopover();
+    };
+    const choose = index => {
+      close();
+      trigger.focus({preventScroll:true});
+      if (index < 0 || index === select.selectedIndex || select.options[index].disabled) return;
+      select.value = select.options[index].value;
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    };
+    const open = () => {
+      if (isOpen() || select.disabled) return;
+      menu.replaceChildren(...[...select.options].map((option, i) => h('div', {id:`${menuId}-${i}`, class:'sa-pick__opt', role:'option',
+        dataset:{value:option.value}, 'aria-selected':String(option.selected), 'aria-disabled':option.disabled ? 'true' : null,
+        onclick:() => {if (!option.disabled) choose(i);}, onpointermove:() => {if (!option.disabled && active !== i) setActive(i);}},
+      ...content(option), ic('check'))));
+      menu.showPopover();
+      trigger.setAttribute('aria-expanded', 'true');
+      place();
+      const current = select.selectedIndex;
+      setActive(current >= 0 && !select.options[current].disabled ? current : step(-1, 1));
+      addEventListener('pointerdown', outside, true);
+      addEventListener('scroll', scrolled, true);
+      addEventListener('resize', close);
+    };
+    trigger.addEventListener('click', () => (isOpen() ? close() : open()));
+    trigger.addEventListener('blur', close);
+    trigger.addEventListener('keydown', event => {
+      const {key} = event, printable = key.length === 1 && key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (!isOpen()) {
+        if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(key)) {event.preventDefault();open();}
+        else if (printable) {open();seek(key);}
+        return;
+      }
+      if (key === 'Escape') {event.preventDefault();event.stopPropagation();close();}
+      else if (key === 'Tab') close();
+      else if (key === 'ArrowDown' || key === 'ArrowUp') {event.preventDefault();setActive(step(active, key === 'ArrowDown' ? 1 : -1));}
+      else if (key === 'Home' || key === 'End') {event.preventDefault();setActive(key === 'Home' ? step(-1, 1) : step(select.options.length, -1));}
+      else if (key === 'Enter' || key === ' ') {event.preventDefault();choose(active);}
+      else if (printable) seek(key);
+    });
+    paint();
+    return h('div', {class:'sa-input sa-select'}, trigger, select, ic('down'), menu);
   }
 
   function bossLabel(option, max) {
@@ -1520,7 +1751,11 @@
       select.add(opt);
     }
     select.disabled = !onDraft && !Array.isArray(options);
-    const wrap = h('div', {class:'sa-input sa-select'}, select, ic('down'));
+    const wrap = picker(select, value => {
+      if (!value) return meAvatar('xs');
+      const other = byId(value);
+      return other ? agentAvatar(other, {size:'xs', presence:false}) : null;
+    });
     const error = fieldError(`${id}-err`);
     select.addEventListener('change', async () => {
       const value = select.value || null;
@@ -1541,7 +1776,7 @@
     for (const [value, label] of [['on_task', tx('agents.cadence.on_task')], [daily, tx('agents.cadence.daily', {time:daily.slice(6)})], ['on_decision', tx('agents.cadence.on_decision')]]) {
       select.add(new Option(label, value, false, value === current));
     }
-    const wrap = h('div', {class:'sa-input sa-select'}, select, ic('down'));
+    const wrap = picker(select);
     const error = fieldError(`${id}-err`);
     select.addEventListener('change', async () => {
       if (onDraft) {onDraft(select.value);return;}
@@ -1603,6 +1838,8 @@
     let avatar = agentAvatar(source, {size:'xl', presence:false});
     const nameIn = h('input', {id:'sa-set-name', autocomplete:'off', value:source.name || ''});
     const roleIn = h('input', {id:'sa-set-role', autocomplete:'off', value:source.role || ''});
+    const tagsText = agent => (Array.isArray(agent?.tags) ? agent.tags : []).join(', ');
+    const tagsIn = h('input', {id:'sa-set-tags', autocomplete:'off', value:tagsText(source), placeholder:tx('agents.field.tags_placeholder'), 'aria-describedby':'sa-set-tags-note'});
     const monoIn = h('input', {id:'sa-set-mono', autocomplete:'off', spellcheck:'false', value:source.avatar_text ? agentMonogram(source.avatar_text) : ''});
     const monoCount = h('span');
     const urlIn = h('input', {id:'sa-set-url', type:'url', autocomplete:'off', spellcheck:'false', value:source.avatar_url || '', placeholder:tx('agents.field.avatar_url_placeholder')});
@@ -1756,6 +1993,9 @@
     const roleWrap = h('div', {class:'sa-input'}, roleIn);
     const roleErr = fieldError('sa-set-role-err');
     roleIn.addEventListener('change', () => save({role:roleIn.value.trim()}, roleErr, roleWrap));
+    const tagsWrap = h('div', {class:'sa-input'}, tagsIn);
+    const tagsErr = fieldError('sa-set-tags-err');
+    tagsIn.addEventListener('change', () => save({tags:tagsIn.value}, tagsErr, tagsWrap));
 
     const field = (label, forId, wrap, error, extra) => h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:forId}, label, extra || null), wrap, error || null);
 
@@ -1775,7 +2015,7 @@
     const providers = new Map((st?.config?.providers || []).flatMap(provider => (provider.models || []).map(model => [model.id, `${provider.name} · ${model.model}`])));
     modelSel.add(new Option(tx('agents.field.model_default'), '', false, !source.model));
     for (const model of new Set([...(st?.config?.models || []), ...(source.model ? [source.model] : [])])) modelSel.add(new Option(providers.get(model) || model, model, false, model === source.model));
-    const modelWrap = h('div', {class:'sa-input sa-select'}, modelSel, ic('down'));
+    const modelWrap = picker(modelSel);
     const modelErr = fieldError('sa-set-model-err');
     modelSel.addEventListener('change', () => save({model:modelSel.value || null}, modelErr, modelWrap));
 
@@ -1795,11 +2035,11 @@
 
     const permSel = h('select', {id:'sa-set-perm', disabled:true});
     for (const mode of ['ask', 'auto', 'full']) permSel.add(new Option(t(`permissions.${mode}`), mode));
-    const permWrap = h('div', {class:'sa-input sa-select'}, permSel, ic('down'));
+    const permWrap = picker(permSel);
     const permNote = h('p', {class:'sa-note-s'});
     const permErr = fieldError('sa-set-perm-err');
-    let permMode = 'ask';
-    const paintPerm = () => {permSel.value = permMode;permNote.textContent = t(`permissions.${permMode}_description`);};
+    let permMode = 'full';
+    const paintPerm = () => {permSel.value = permMode;permNote.textContent = `${t(`permissions.${permMode}_description`)} ${tx('agents.perm_ceiling')}`;};
     if (!create) {
       call('agent_permission_mode', {id}).then(mode => {if (['ask', 'auto', 'full'].includes(mode)) permMode = mode;}).catch(() => {})
         .finally(() => {permSel.disabled = false;paintPerm();});
@@ -1836,6 +2076,7 @@
         if (monoIn.value.trim()) payload.avatar_text = monoIn.value.trim();
         if (urlIn.value.trim()) payload.avatar_url = urlIn.value.trim();
         if (introIn.value.trim()) payload.intro = introIn.value.trim();
+        if (tagsIn.value.trim()) payload.tags = tagsIn.value;
         if (modelSel.value) payload.model = modelSel.value;
         setFieldError(nameErr, nameWrap, null);setFieldError(generalErr, null, null);
         createBtn.classList.add('is-busy');createBtn.setAttribute('aria-busy', 'true');
@@ -1845,7 +2086,8 @@
           await load();
           if (made?.id) await openAgentChat(made.id, 'training');
         } catch (e) {
-          if (String(e?.message ?? e) === 'name_required') {setFieldError(nameErr, nameWrap, e);nameIn.focus();} else setFieldError(generalErr, null, e);
+          if (String(e?.message ?? e) === 'name_required') {setFieldError(nameErr, nameWrap, e);nameIn.focus();}
+          else if (String(e?.message ?? e) === 'invalid_tags') {setFieldError(tagsErr, tagsWrap, e);tagsIn.focus();} else setFieldError(generalErr, null, e);
         } finally {
           createBtn.classList.remove('is-busy');createBtn.removeAttribute('aria-busy');
         }
@@ -1926,6 +2168,7 @@
         const keep = input => document.activeElement === input;
         if (!keep(nameIn) && nameIn.value !== agent.name && !nameWrap.classList.contains('is-bad')) nameIn.value = agent.name;
         if (!keep(roleIn) && roleIn.value !== (agent.role || '') && !roleWrap.classList.contains('is-bad')) roleIn.value = agent.role || '';
+        if (!keep(tagsIn) && tagsIn.value !== tagsText(agent) && !tagsWrap.classList.contains('is-bad')) tagsIn.value = tagsText(agent);
         if (!keep(urlIn) && urlIn.value !== (agent.avatar_url || '') && !urlWrap.classList.contains('is-bad')) urlIn.value = agent.avatar_url || '';
         const good = parseAgentColor(agent.avatar_color);
         if (good && good !== lastGood && pop.hidden && !keep(hexIn)) {lastGood = good;current = good;hexIn.value = good;}
@@ -1967,6 +2210,8 @@
         field(tx('agents.field.avatar_url'), 'sa-set-url', urlWrap, urlErr),
         field(tx('agents.field.name'), 'sa-set-name', nameWrap, nameErr),
         field(tx('agents.field.role'), 'sa-set-role', roleWrap, roleErr),
+        h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:'sa-set-tags', text:tx('agents.field.tags')}), tagsWrap, tagsErr,
+          h('p', {class:'sa-note-s', id:'sa-set-tags-note', text:tx('agents.field.tags_note')})),
         profileBox),
       more,
       footer);
@@ -2021,6 +2266,7 @@
     // Shared helpers for agent-cards.js.
     ui:{
       h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
+      reportNote, noteKind, clampedText,
       packageById:id => need(S.misc, `package:${id}`, () => call('agent_package_get', {package_id:id})),
       refreshPackage:id => {S.misc.delete(`package:${id}`);queueRender();},
       // `@` mentions (mentions.js): the roster the sidebar already shows, deleted agents excluded by agents_list.

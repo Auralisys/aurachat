@@ -301,8 +301,9 @@ comprese quelle di progetto seguite dopo una menzione. Le chiusure della home
 e del drawer non filtrano i risultati della ricerca. Restano sul desktop la
 creazione dei progetti, la gestione degli agenti e l'albero delle chat collegate.
 
-`GlassSurface` sfoca il contenuto retrostante (sigma 30), lo satura e lo attenua,
-poi lo copre con una tinta #48484A al 50%. Il bordo speculare da 1 dp si vede appena
+`GlassSurface` sfoca il contenuto retrostante (sigma 24), ne attenua la luminanza
+preservando il colore, poi applica una tinta #F0F0F2 al 10%.
+Il bordo speculare da 1 dp si vede appena
 ed è più chiaro in alto; non ci sono gradienti di riempimento né ombre. Il vetro prende
 il colore di ciò che scorre sotto. Nella chat l'intestazione è trasparente;
 `ScrollEdges` sfoca e attenua i messaggi solo sotto intestazione e composer.
@@ -312,6 +313,42 @@ sovrapporsi ai messaggi; l'altezza effettiva del composer diventa spazio
 di fondo della lista. Tastiera, domande e consensi mantengono aree separate;
 contrasto elevato e navigazione assistita disattivano trasparenza e blur.
 È un materiale Flutter, non il renderer Liquid Glass di UIKit.
+
+**Riferimenti iOS e interazioni RD.** `glass_menu.dart` sostituisce i popup
+Material con un pannello glass alla quota della pillola Opzioni chat, nascosta
+durante l'apertura. Il menu contiene titolo, icone, azioni e stati disabilitati.
+`library_reveal.dart` tiene la sidebar sotto la chat: il piano superiore si
+sposta dell'82% (massimo 390 dp) con una molla interrompibile, angoli arrotondati
+e attenuazione. Striscia visibile, gesto dal bordo e Indietro conservano la
+conversazione e lo scroll; a chiusura la molla viene riportata esattamente a
+zero per non lasciare il contenuto bloccato ai tocchi.
+
+Il detector RD fornito dall'utente è in `rd_gesture_detector.dart`, senza
+analytics: fade a 0,6 finché il dito resta premuto, rilascio in 200 ms,
+feedback aptico dopo l'accettazione del tap. Lo scroll annulla il tap.
+`rd_controls.dart` applica questo comportamento ai controlli dell'app senza
+splash, conservando tastiera, semantica e disabled. I widget standard restano
+solo per layout e stile. Le disclosure usano `SizeTransition`, evitando
+mutazioni di layout durante le animazioni a durata zero.
+
+**Foto degli agenti.** Gli URL sono visibili anche nell'header della chat
+diretta. Notifiche e shortcut Android ricevono foto scaricate e ridotte con
+limiti di tempo/dimensione e cache in memoria; la decodifica non blocca
+l'isolate UI. Se il push non contiene l'URL, si legge l'agente sincronizzato.
+L'account è ricontrollato prima della visualizzazione. ActivityKit riceve una
+miniatura negli attributi del turno e usa il vero marchio Auralisys, non il
+fumetto generico. La foto compare su lock screen e Dynamic Island espansa;
+compact/minimal mantengono il marchio. Il bridge limita la miniatura a 1400
+byte e controlla il budget JSON. Cambi di foto valgono dal prossimo turno.
+Su iOS foreground la foto può essere un allegato; il ritratto di comunicazione
+in background richiede ancora NSE/Intents. Codice Swift e resa/aptica iPhone
+non sono verificabili in questo ambiente Windows.
+
+Le nuove preview provengono dal vero `Workspace` con soli trasporto e notifiche
+fittizi (`workspace_glass_test.dart`, `integration_test/glass_controls_test.dart`),
+non da una ricostruzione della schermata. I test coprono menu, underlay, ritorno,
+collasso, scroll, pressioni, URL delle notifiche e annullamento di un download
+avatar quando la Live Activity viene chiusa.
 
 Parte mobile di AuraChat v3 (piano, sezioni 1, 5 e 9). Provata con
 `flutter test` e su emulatore Android; **iOS e telefoni fisici non verificati**.
@@ -342,7 +379,8 @@ Parte mobile di AuraChat v3 (piano, sezioni 1, 5 e 9). Provata con
   comparire come scorciatoie omonime. Le sigle non ASCII non vengono disegnate
   nell'immagine della notifica.
 - **iOS**: raggruppamento per agente (`thread-id`), categoria di risposta e
-  callback di registrazione pronti; l'avatar richiede una Notification Service
+  callback di registrazione pronti; il ritratto di comunicazione nelle push
+  in background richiede una Notification Service
   Extension con `INSendMessageIntent`, da costruire su un Mac.
 
 Test: `test/history_v3_test.dart`, `test/agent_push_test.dart`,
@@ -429,3 +467,16 @@ Verifica del 3 dicembre 2026: `flutter analyze --no-pub` pulito,
 `flutter test --no-pub` 171 test superati; 8 scenari della schermata reale
 superati anche sull'emulatore Android, con nove screenshot di fixture.
 Non verificati: `close_session` contro un PC reale, iOS e telefoni fisici.
+
+## Tabelle nei messaggi — 3 dicembre 2026
+
+- Le tabelle markdown delle risposte e della cronologia dei turni diventano una
+  card per riga (`lib/markdown_table.dart`): la sintassi `_RowCardsSyntax`
+  avvolge la `table` in un tag `aura-table` che il pacchetto lascia al builder.
+- Stesse regole del desktop (`tableMessage`): indice unito al titolo, tabelle
+  chiave–valore brevi su una riga, una colonna come elenco, celle vuote omesse.
+- Copia come messaggio con la sintassi di WhatsApp (`*titolo*`,
+  `_etichetta:_ valore`, link `testo (url)`).
+
+Test: `test/markdown_table_test.dart`. Non verificato l'incolla in WhatsApp
+reale.

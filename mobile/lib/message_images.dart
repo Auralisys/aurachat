@@ -107,8 +107,8 @@ class MessageImages extends StatelessWidget {
       runSpacing: 8,
       children: [
         for (var i = 0; i < images.length; i++)
-          Semantics(
-            button: true,
+          RDGestureDetector(
+            onTap: () => openImageViewer(context, images, i),
             excludeSemantics: true,
             label: images.length == 1
                 ? 'Apri immagine${images[i].comments.isEmpty ? '' : ', ${images[i].comments.length} commenti'}'
@@ -127,12 +127,6 @@ class MessageImages extends StatelessWidget {
                       gaplessPlayback: true,
                       errorBuilder: (_, _, _) =>
                           const Icon(Icons.broken_image_outlined, color: muted),
-                    ),
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        onTap: () => openImageViewer(context, images, i),
-                      ),
                     ),
                     if (images[i].comments.isNotEmpty)
                       Positioned(
@@ -200,7 +194,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: textColor,
-        leading: const CloseButton(),
+        leading: RDButton.icon(
+          tooltip: 'Chiudi',
+          icon: const Icon(Icons.close_rounded),
+          onPressed: () => Navigator.maybePop(context),
+        ),
         title: Text(
           widget.images[index].name,
           maxLines: 1,
@@ -363,10 +361,8 @@ class _ZoomableImageState extends State<_ZoomableImage> {
       fit: widget.image.aspect == null ? BoxFit.contain : BoxFit.fill,
       gaplessPlayback: true,
       semanticLabel: widget.image.name,
-      errorBuilder: (_, _, _) => const Text(
-        'Immagine non leggibile.',
-        style: TextStyle(color: muted),
-      ),
+      errorBuilder: (_, _, _) =>
+          const Text('Immagine non leggibile.', style: TextStyle(color: muted)),
     );
     final aspect = widget.image.aspect;
     final comments = widget.image.comments;

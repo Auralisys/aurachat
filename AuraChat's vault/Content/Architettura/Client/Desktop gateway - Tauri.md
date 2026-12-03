@@ -1905,7 +1905,9 @@ nessun provider reale chiamato nei test.
 - **Budget, diario e timer.** Il blocco per budget ha motivo `budget`; un turno
   annullato viene conteggiato. I report giornalieri (`daily@HH:MM`) vanno al capo
   o all'utente. Permessi per agente `ask` / `auto` / `full` nell'ambito
-  `agent:{id}`.
+  `agent:{id}`: sono un tetto. Finché l'utente non lo imposta vale `full`, cioè
+  decide solo il permesso del progetto o delle chat senza progetto; impostato,
+  nelle chat si applica il più restrittivo dei due.
 - **Interfaccia e modello usano gli stessi servizi**: 32 comandi Tauri
   (`agent_*`, `agents_*`, `team_chat_open`, `set_agent_permission_mode`) e 5
   tool del modello (`manage_agents`, `train_agent`, `message_agent`,
@@ -2353,3 +2355,53 @@ ritorno, chiusura, nuovo messaggio, chat normale non divisa) e
 `agents-chat.cjs` adattata. Regressione completa: suite Rust nativa 346
 passati, 0 falliti, 18 ignorati; 62 suite UI su 62 passate (`terminal.cjs`
 gira solo tramite `browser_terminal_fixture`).
+
+### Profili, selettori e notifiche dei Super agents — 3 dicembre 2026
+
+Il ruolo resta una descrizione; i nuovi tag indicano gli ambiti di lavoro
+(massimo 12, di 40 caratteri ciascuno, senza duplicati). Si possono impostare
+nel profilo o proporre durante la creazione e gestione della squadra.
+`agents::known_projects` ricava fino a 6 progetti recenti da chat seguite,
+compiti e memorie: sono esperienza pregressa, non assegnazioni. Il contesto
+del modello include ruolo, tag e progetti dei colleghi contattabili
+(capo, riporti diretti e pari), senza doverli interrogare uno per uno.
+
+«Riporta a», «Resoconti», modello e permessi usano il selettore custom
+`picker()` di `agents.js`: menu contenuto nella finestra, navigazione da
+tastiera e stato selezionato. Nessun bordo viola all'apertura.
+
+Un limite `agent:{id}` non ancora impostato non forza più Ask: vale il
+permesso della chat o del progetto. Un limite esplicito dell'agente resta
+applicato insieme a quello della chat, scegliendo il più restrittivo;
+organigramma e deleghe non trasferiscono autorizzazioni.
+
+Le notifiche di fine turno dei sottoposti sono soppresse quando rispondono
+a una catena avviata da un altro agente; una richiesta diretta dell'utente
+continua a notificare. Le notifiche desktop Windows usano l'immagine
+`avatar_url` quando disponibile, con ripiego sulla sigla.
+
+### Card compatte per i messaggi dei Super agents — 3 dicembre 2026
+
+I messaggi utente scritti da un agente vengono mostrati come card compatte,
+invece che come normali bubble: intestazione con avatar, nome, orario e
+categoria; contenuto Markdown preservato. `agents.js` riconosce i messaggi
+incorniciati da `messages.rs::framed` e i formati di revisione, compito aperto
+e controllo programmato, rimuovendo la coda tecnica destinata al modello.
+I report mostrano il titolo del compito separato dal testo. I contenuti lunghi
+si aprono su richiesta con «Mostra tutto»; le conversazioni tra agenti usano
+lo stesso trattamento.
+
+Le risposte a messaggi, richieste, compiti delegati e permessi riportano a chi
+sono destinate. Se lunghe restano piegate con «Risposta riportata a X» e
+«Mostra tutta la risposta». Le risposte ai report, alle revisioni, ai controlli
+programmati e ai compiti aperti restano invece rivolte all'utente; in
+particolare la revisione in una chat di progetto seguita non viene attribuita
+al capo come delega. I testi di interfaccia sono localizzati in italiano e
+inglese; nessuna modifica a persistenza o schema.
+
+Verifica: `agents-follow.cjs` copre richiesta delegata con lista Markdown,
+report fallito, intestazioni tecniche nascoste, espansione della card e della
+risposta; `agents-cards.cjs` copre il thread. Screenshot controllati. Dopo
+l'ultimo aggiustamento CSS le due suite mirate passano; passano anche tutte le
+15 suite UI di regressione eseguite (`agents-*.cjs`, `chat-reading.cjs`,
+`chat-tools.cjs`, `ui-smoke.cjs`, `permissions.cjs`, `usage-panel.cjs`).

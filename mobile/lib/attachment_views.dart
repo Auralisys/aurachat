@@ -171,8 +171,7 @@ class _ImageTile extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Semantics(
-            button: true,
+          RDGestureDetector(
             excludeSemantics: true,
             label: 'Apri ${file.name}',
             onTap: onOpen,
@@ -190,10 +189,6 @@ class _ImageTile extends StatelessWidget {
                     cacheHeight: landscape ? target : null,
                     errorBuilder: (_, _, _) =>
                         const Icon(Icons.broken_image_outlined, color: muted),
-                  ),
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(onTap: onOpen),
                   ),
                   const IgnorePointer(
                     child: DecoratedBox(
@@ -241,17 +236,13 @@ class _FileTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: Semantics(
-                button: true,
+              child: RDGestureDetector(
                 excludeSemantics: true,
                 label: 'Apri ${info.name}, ${info.detail}',
                 onTap: open,
-                child: InkWell(
-                  onTap: open,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12),
-                    child: _FileLabel(info),
-                  ),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: _FileLabel(info),
                 ),
               ),
             ),
@@ -371,8 +362,7 @@ class MessageFiles extends StatelessWidget {
       for (final file in files)
         ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48, maxWidth: 260),
-          child: Semantics(
-            button: true,
+          child: RDGestureDetector(
             excludeSemantics: true,
             label: 'Apri file ${file.name}, ${file.detail}',
             onTap: () => openTextFile(context, file),
@@ -383,12 +373,9 @@ class MessageFiles extends StatelessWidget {
                 side: const BorderSide(color: _line),
               ),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => openTextFile(context, file),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
-                  child: _FileLabel(file),
-                ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
+                child: _FileLabel(file),
               ),
             ),
           ),
@@ -475,7 +462,7 @@ class _TextFileSheetState extends State<_TextFileSheet> {
                 ),
               ),
               if (file.content.isNotEmpty)
-                IconButton(
+                RDButton.icon(
                   tooltip: copied ? 'Copiato' : 'Copia testo',
                   onPressed: copy,
                   icon: AnimatedSwitcher(
@@ -587,7 +574,7 @@ class AttachmentSheet extends StatelessWidget {
                 color: input,
                 borderRadius: BorderRadius.circular(20),
                 clipBehavior: Clip.antiAlias,
-                child: InkWell(
+                child: RDGestureDetector(
                   onTap: () => pick(AttachmentPick.mention),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -698,9 +685,7 @@ class _SourceTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: onTap != null,
+  Widget build(BuildContext context) => RDGestureDetector(
     excludeSemantics: true,
     label: label,
     onTap: onTap,
@@ -710,32 +695,29 @@ class _SourceTile extends StatelessWidget {
         color: input,
         borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 18, 8, 16),
-            child: Column(
-              children: [
-                SizedBox.square(
-                  dimension: 48,
-                  child: GlassSurface(
-                    child: Icon(icon, size: 24, color: textColor),
-                  ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 18, 8, 16),
+          child: Column(
+            children: [
+              SizedBox.square(
+                dimension: 48,
+                child: GlassSurface(
+                  child: Icon(icon, size: 24, color: textColor),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    height: 1.3,
-                    fontWeight: FontWeight.w600,
-                    color: textColor,
-                  ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

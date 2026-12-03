@@ -48,8 +48,15 @@ final class TurnActivityBridge {
       // Respect a system end or a user dismissal even across process restarts.
       let key = [owner, device, chat, turn]
       guard UserDefaults.standard.stringArray(forKey: "lastTurnActivity") != key else { return }
-      let attributes = TurnAttributes(owner: owner, device: device, chat: chat, turn: turn,
-                                      title: title, started: Date(timeIntervalSince1970: started.doubleValue / 1000))
+      let photo = (args["avatar"] as? FlutterStandardTypedData)?.data
+      var attributes = TurnAttributes(owner: owner, device: device, chat: chat, turn: turn,
+                                      title: title, started: Date(timeIntervalSince1970: started.doubleValue / 1000),
+                                      avatar: photo.flatMap { $0.count <= 1400 ? $0 : nil })
+      // Leave room for the content state, APNs keys and future public preview text.
+      if try JSONEncoder().encode(attributes).count > 3000 {
+        attributes = TurnAttributes(owner: owner, device: device, chat: chat, turn: turn,
+                                    title: title, started: attributes.started, avatar: nil)
+      }
       activity = try Activity.request(attributes: attributes, content: content, pushType: .token)
       UserDefaults.standard.set(key, forKey: "lastTurnActivity")
     }

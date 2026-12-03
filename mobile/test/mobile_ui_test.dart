@@ -87,7 +87,7 @@ void main() {
     expect(
       tester.getSemantics(find.byType(IconButton)),
       matchesSemantics(
-        tooltip: 'Apri menu',
+        label: 'Apri menu',
         isButton: true,
         hasEnabledState: true,
         isEnabled: true,
@@ -107,6 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(taps, 1);
+    await tester.pump(const Duration(milliseconds: 250));
     await render(highContrast: true);
     expect(find.byType(BackdropFilter), findsNothing);
     await tester.tap(find.byTooltip('Apri menu'));
@@ -257,7 +258,11 @@ void main() {
     });
     final centre = (50 * 100 + 50) * 4;
     final red = pixels!.getUint8(centre), blue = pixels.getUint8(centre + 2);
-    expect(blue - red, greaterThan(12), reason: 'not a flat grey cover');
+    expect(
+      blue - red,
+      greaterThan(70),
+      reason: 'retain backdrop chroma, not just a grey tint',
+    );
   });
 
   testWidgets('scroll edges blur only under floating chrome', (tester) async {

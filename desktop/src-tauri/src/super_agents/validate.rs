@@ -42,6 +42,29 @@ pub fn avatar_url(value: &str) -> Result<String, String> {
     if ok { Ok(value.into()) } else { Err("invalid_avatar_url".into()) }
 }
 
+pub const TAGS_MAX: usize = 12;
+pub const TAG_MAX: usize = 40;
+
+/// Areas of work: an array (or comma-separated text) of at most 12 tags of 40 characters, trimmed,
+/// without a leading `#`, duplicates dropped ignoring case; null clears them.
+pub fn tags(value: &serde_json::Value) -> Result<Vec<String>, String> {
+    let items: Vec<&str> = match value {
+        serde_json::Value::Null => vec![],
+        serde_json::Value::String(text) => text.split(',').collect(),
+        serde_json::Value::Array(items) => items.iter().map(|v| v.as_str().ok_or("invalid_tags")).collect::<Result<_, _>>()?,
+        _ => return Err("invalid_tags".into()),
+    };
+    let mut out: Vec<String> = vec![];
+    for tag in items {
+        let tag = tag.trim().trim_start_matches('#').trim();
+        if tag.is_empty() || out.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) { continue; }
+        if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) { return Err("invalid_tags".into()); }
+        out.push(tag.into());
+    }
+    if out.len() > TAGS_MAX { return Err("invalid_tags".into()); }
+    Ok(out)
+}
+
 /// `on_task`, `on_decision` or `daily@HH:MM` (24h).
 pub fn cadence(value: &str) -> Result<String, String> {
     let value = value.trim();

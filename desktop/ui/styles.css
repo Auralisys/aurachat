@@ -607,13 +607,39 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .file-link-hint { position:fixed; z-index:60; max-width:min(560px,calc(100vw - 16px)); padding:6px 10px; border:1px solid var(--c-soft-border); border-radius:var(--radius-md); background:var(--c-panel); box-shadow:var(--shadow-overlay); color:var(--c-text); font-size:12px; line-height:1.45; overflow-wrap:anywhere; pointer-events:none; }
 .markdown blockquote { margin:16px 0; padding:8px 16px; border-left:1px solid var(--c-text-muted); color:var(--c-text-muted); }
 .markdown code { padding:2px 5px; border-radius:4px; background:var(--c-hover); font:13px/1.6 Consolas,'Cascadia Code',monospace; }
-.markdown pre { position:relative; max-width:100%; overflow:auto; overscroll-behavior:contain; padding:40px 16px 16px; border-radius:var(--radius-md); background:var(--c-sidebar); white-space:pre; }
+.markdown pre { position:relative; max-width:100%; overflow:auto hidden; overscroll-behavior-x:contain; padding:40px 16px 16px; border-radius:var(--radius-md); background:var(--c-sidebar); white-space:pre; }
 .code-language { position:absolute; top:10px; left:16px; color:var(--c-text-muted); font:12px/1.6 var(--font-sans); }
 .markdown pre code { padding:0; background:transparent; }
 .markdown pre > .message-action { position:absolute; top:6px; right:8px; }
-.markdown-table { width:100%; overflow:auto; overscroll-behavior:contain; margin:16px 0; }
-.markdown table { width:100%; border-collapse:collapse; font-size:14px; }
-.markdown th,.markdown td { padding:10px 12px; border-bottom:1px solid var(--c-soft-border); text-align:left; }
+/* Tables scroll only sideways, so the wheel keeps moving the conversation. */
+.markdown-table { position:relative; margin:16px 0; border-radius:var(--radius-md); background:var(--c-sidebar); container-type:inline-size; }
+.markdown-table__scroll { overflow:auto hidden; overscroll-behavior-x:contain; border-radius:inherit; }
+.markdown table { width:100%; border-collapse:collapse; font-size:14px; line-height:1.55; }
+.markdown th,.markdown td { padding:10px 14px; border-bottom:1px solid var(--c-soft-border); text-align:left; vertical-align:top; min-width:var(--column-min,0); }
+.markdown thead th { color:var(--c-text-muted); font-size:13px; font-weight:600; white-space:nowrap; }
+.markdown tbody tr:last-child > td { border-bottom:0; }
+.markdown .is-tight { width:1%; white-space:nowrap; }
+.markdown td.is-index { color:var(--c-text-muted); font-variant-numeric:tabular-nums; }
+.markdown-table thead th:last-child { padding-right:44px; }
+.markdown-table > .message-action { position:absolute; top:5px; right:6px; background:var(--c-sidebar); opacity:0; transition:opacity .15s; }
+.markdown-table:hover > .message-action,.markdown-table:focus-within > .message-action { opacity:1; }
+@media (hover:none) { .markdown-table > .message-action { opacity:1; } }
+/* A narrow frame shows each row as a card: title first, then every value under its column name. */
+@container (max-width:520px) {
+  .markdown-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .markdown-table table,.markdown-table tbody,.markdown-table tr,.markdown-table td { display:block; }
+  .markdown-table tr { padding:12px 14px; border-bottom:1px solid var(--c-soft-border); }
+  .markdown-table tbody tr:last-child { border-bottom:0; }
+  .markdown-table tbody tr:first-child { padding-right:44px; }
+  .markdown-table td { width:auto; min-width:0; padding:0; border:0; white-space:normal; }
+  .markdown-table td + td { margin-top:6px; }
+  .markdown-table td.is-title { font-weight:600; }
+  .markdown-table td[data-label]::before { content:attr(data-label); display:block; color:var(--c-text-muted); font-size:13px; font-weight:600; }
+  .markdown-table.has-index tr { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:10px; }
+  .markdown-table.has-index td { grid-column:1 / -1; }
+  .markdown-table.has-index td.is-index { grid-column:1; }
+  .markdown-table.has-index td.is-title { grid-column:2; margin-top:0; }
+}
 .markdown hr { border:0; border-top:1px solid var(--c-soft-border); margin:24px 0; }
 .msg-actions { display:flex; align-items:center; gap:2px; margin-top:8px; color:var(--c-text-muted); }
 .message-action { display:grid; place-items:center; width:28px; height:28px; padding:5px; border-radius:7px; color:var(--c-text-muted); flex:none; }

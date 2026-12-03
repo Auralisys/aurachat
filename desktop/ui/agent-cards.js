@@ -201,7 +201,8 @@
         .finally(() => {st.loading = false;node._saSig = '';rerender(node);});
     }
     const from = byId(card.from), to = byId(card.to);
-    const sig = JSON.stringify([card, st.open, st.loading, st.messages, st.error, [from, to].map(a => a && [a.name, a.avatar_text, a.avatar_color, a.avatar_url, a.reports_to]), loc()]);
+    st.openMsgs ||= new Set();
+    const sig = JSON.stringify([card, st.open, st.loading, st.messages, st.error, [...st.openMsgs], [from, to].map(a => a && [a.name, a.avatar_text, a.avatar_color, a.avatar_url, a.reports_to]), loc()]);
     return paint(node, sig, () => {
       const listId = `sa-th-${safeId(event.id || `${card.from}-${card.to}`)}`;
       const total = Array.isArray(st.messages) ? st.messages.length : card.count || 0;
@@ -216,8 +217,18 @@
         body = h('div', {class:'sa-tmsgs', id:listId},
           st.loading && !st.messages ? h('p', {class:'sa-note-s', text:tx('agents.loading')}) : null,
           Array.isArray(st.messages) && !st.messages.length ? h('p', {class:'sa-note-s', text:tx('agents.card.thread.empty')}) : null,
-          ...(st.messages || []).map(m => h('div', {class:'sa-tmsg'}, avatarOf(m.from_agent),
-            h('p', {}, h('b', {text:nameOf(m.from_agent) || m.from_agent}), m.body || ''))));
+          ...(st.messages || []).map(m => {
+            const note = ui.reportNote({kind:m.kind, body:String(m.body || '').trim()});
+            const kind = ui.noteKind(note, m.task_id);
+            const open = st.openMsgs.has(m.id);
+            const flip = () => {if (!st.openMsgs.delete(m.id)) st.openMsgs.add(m.id);node._saSig = '';rerender(node);};
+            return h('div', {class:'sa-tmsg'}, avatarOf(m.from_agent),
+              h('div', {class:'sa-tmsg__main'},
+                h('div', {class:'sa-tmsg__head'}, h('b', {text:nameOf(m.from_agent) || m.from_agent}),
+                  kind ? h('span', {class:`sa-pill ${kind.tone}`, text:kind.label}) : null, time(m.created_at)),
+                note.title ? h('p', {class:'sa-note__title', text:note.title}) : null,
+                ...ui.clampedText(note.body, open, flip, `tmsg-${m.id}`)));
+          }));
       }
       let foot = '';
       if (from && to) {
@@ -255,6 +266,10 @@
         : ['on_task','on_decision'].includes(cadence) ? tx(`agents.cadence.${cadence}`) : cadence);
     }
     if ('intro' in fields && (fields.intro || !create)) field('intro', fields.intro || null);
+    if ('tags' in fields) {
+      const tags = Array.isArray(fields.tags) ? fields.tags : String(fields.tags || '').split(',').map(tag => tag.trim()).filter(Boolean);
+      if (tags.length || !create) field('tags', tags.join(', ') || null);
+    }
     if (fields.avatar_text) field('monogram', fields.avatar_text);
     if (fields.avatar_color) field('color', fields.avatar_color);
     if (fields.position != null) field('position', fields.position);

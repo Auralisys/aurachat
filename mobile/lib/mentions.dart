@@ -365,41 +365,38 @@ class MentionList extends StatelessWidget {
       required String subtitle,
       required String semantics,
       required VoidCallback onTap,
-    }) => Semantics(
+    }) => RDGestureDetector(
       key: key,
       button: true,
       label: semantics,
       excludeSemantics: true,
       onTap: onTap,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 52),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(
-              children: [
-                leading,
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _matched(name, query, nameStyle),
-                      if (subtitle.isNotEmpty)
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: subStyle,
-                        ),
-                    ],
-                  ),
+      borderRadius: BorderRadius.circular(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _matched(name, query, nameStyle),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: subStyle,
+                      ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -639,7 +636,7 @@ class MentionChips extends StatelessWidget {
                         style: const TextStyle(fontSize: 14, color: textColor),
                       ),
                     ),
-                    IconButton(
+                    RDButton.icon(
                       tooltip: 'Togli ${mention.name}',
                       onPressed: () => onRemove(mention),
                       color: muted,

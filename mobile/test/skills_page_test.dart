@@ -54,7 +54,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Skill su PC fixture'), findsOneWidget);
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(RDSwitchTile));
       await tester.pumpAndSettle();
       expect(calls.last.$1, 'skill_enabled');
       expect(calls.last.$2, {
@@ -120,15 +120,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(RDSwitchTile));
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(
+      tester.widget<RDSwitchTile>(find.byType(RDSwitchTile)).value,
+      isTrue,
+    );
     expect(find.textContaining('Save failed'), findsOneWidget);
     fail = true;
     await tester.tap(find.byTooltip('Aggiorna skill'));
     await tester.pumpAndSettle();
     expect(find.textContaining('PC offline'), findsOneWidget);
     fail = false;
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.byTooltip('Aggiorna skill'));
     await tester.pumpAndSettle();
     expect(find.textContaining('PC offline'), findsNothing);

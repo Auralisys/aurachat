@@ -87,14 +87,14 @@ fn avatar_url_is_validated_saved_cleared_and_added_to_old_databases() {
 
     let path = std::env::temp_dir().join(format!("aurachat-avatar-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let old = super::SCHEMA.replace("avatar_url TEXT NOT NULL DEFAULT '', ", "");
-    assert_ne!(old, super::SCHEMA);
+    let old = super::SCHEMA.replace("avatar_url TEXT NOT NULL DEFAULT '', ", "").replace(" tags TEXT NOT NULL DEFAULT '[]',", "");
+    assert!(!old.contains("avatar_url") && !old.contains("tags TEXT"));
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(&old).unwrap();
     conn.execute("INSERT INTO agents(id,name,created_at,updated_at) VALUES('a_old','Bea',1,1)", []).unwrap();
     drop(conn);
     let db = crate::localdb::LocalDb::open(&path).unwrap();
-    assert_eq!(db.read(|c| c.query_row("SELECT avatar_url FROM agents WHERE id='a_old'", [], |r| r.get::<_, String>(0))).unwrap(), "");
+    assert_eq!(db.read(|c| c.query_row("SELECT avatar_url || tags FROM agents WHERE id='a_old'", [], |r| r.get::<_, String>(0))).unwrap(), "[]");
     drop(db);
     crate::localdb::LocalDb::open(&path).unwrap();
     for suffix in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{}{suffix}", path.display())); }
@@ -686,13 +686,35 @@ fn notices_take_their_kind_from_the_first_card() {
 fn agent_notices_carry_the_identity_until_the_agent_is_deleted() {
     let s = store();
     let cx = Ctx::new(&s, UID);
-    let id = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Rodrigo", "avatar_text": "RD", "avatar_color": "#1F9D55"}), None, None).unwrap()["id"].as_str().unwrap().to_string();
+    let id = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Rodrigo", "avatar_text": "RD", "avatar_color": "#1F9D55", "avatar_url": "https://example.com/rodrigo.png"}), None, None).unwrap()["id"].as_str().unwrap().to_string();
     let db = cx.db().unwrap();
     let notice = runtime::agent_notice(&db, &id, &direct_id(&id), "Fatto".into(), "report").unwrap().unwrap();
-    assert_eq!((notice.name.as_str(), notice.avatar_text.as_str(), notice.avatar_color.as_str()), ("Rodrigo", "RD", "#1F9D55"));
+    assert_eq!((notice.name.as_str(), notice.avatar_text.as_str(), notice.avatar_color.as_str(), notice.avatar_url.as_str()), ("Rodrigo", "RD", "#1F9D55", "https://example.com/rodrigo.png"));
     assert_eq!((notice.conversation_id, notice.body.as_str(), notice.kind.as_str(), notice.via), (direct_id(&id), "Fatto", "report", None));
     agents::delete(&cx, &Actor::User, &Grant::User, &id, None).unwrap();
     assert!(runtime::agent_notice(&db, &id, &direct_id(&id), "Fatto".into(), "message").unwrap().is_none());
+}
+
+#[test]
+fn only_the_agent_the_user_spoke_to_notifies_the_end_of_delegated_work() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let ceo = create(&cx, "Rodrigo", None);
+    let cto = create(&cx, "Kiba", Some(&ceo));
+    let db = cx.db().unwrap();
+    let (ceo_chat, cto_chat) = (direct_id(&ceo), direct_id(&cto));
+    let turn = |agent: &str, chat: &str, from: Option<Provenance>| {
+        if let Some(p) = from { messages::arrive(UID, chat, p); }
+        messages::enter(UID, chat);
+        db.read(|c| runtime::delegated(c, agent, messages::origin(UID, chat).as_deref())).unwrap()
+    };
+    assert!(!turn(&ceo, &ceo_chat, None), "the user writes to Rodrigo");
+    let asked = Provenance::default().next(&ceo);
+    assert!(turn(&cto, &cto_chat, Some(asked.clone())), "Kiba works on Rodrigo's delegation: no notice");
+    assert!(!turn(&ceo, &ceo_chat, Some(asked.next(&cto))), "Rodrigo gets the report and answers the user");
+    assert!(!turn(&ceo, &ceo_chat, Some(Provenance::default().next(&cto))), "Rodrigo has no boss: it always speaks to the user");
+    assert!(!turn(&cto, &cto_chat, None), "the user writes to Kiba directly");
+    assert!(!turn(&cto, &cto_chat, Some(Provenance::default().next(&cto).next(&ceo))), "an answer to Kiba's own question");
 }
 
 #[test]
@@ -1024,6 +1046,37 @@ fn a_followed_project_chat_asks_for_a_review() {
     assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "following"}]), json!(1)));
     db.write(|tx| crate::localdb::sql(tx.execute("INSERT INTO agent_follows(agent_id, conversation_id, state, updated_at) VALUES(?1, 'pc', 'active', 1)", [&a]))).unwrap();
     assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "active"}]), json!(1)));
+}
+
+#[test]
+fn tags_and_known_projects_make_the_colleague_directory() {
+    assert_eq!(validate::tags(&json!([" Backend ", "#pagamenti", "backend", ""])).unwrap(), ["Backend", "pagamenti"]);
+    assert_eq!(validate::tags(&json!("ux, copy ,")).unwrap(), ["ux", "copy"]);
+    assert!(validate::tags(&Value::Null).unwrap().is_empty());
+    let many: Vec<String> = (0..13).map(|i| format!("t{i}")).collect();
+    for bad in [json!(3), json!([1]), json!(["x".repeat(41)]), json!(many)] { assert_eq!(validate::tags(&bad).unwrap_err(), "invalid_tags", "{bad}"); }
+
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let cto = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Kiba", "role": "CTO"}), None, None).unwrap()["id"].as_str().unwrap().to_string();
+    let ada = agents::create(&cx, &Actor::User, &Grant::User, &json!({"name": "Ada", "role": "Sviluppo", "tags": ["backend", "pagamenti"], "reports_to": cto}), None, None).unwrap();
+    assert_eq!(ada["tags"], json!(["backend", "pagamenti"]));
+    let ada = ada["id"].as_str().unwrap().to_string();
+    create(&cx, "Bea", Some(&cto));
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Centro cinofilo", vec![chat("pc", Some(&ada))])); Ok(()) }).unwrap();
+    assert_eq!(agent(&cx, &ada)["projects"][0]["name"], "Centro cinofilo");
+    assert_eq!(agent(&cx, &cto)["projects"], json!([]));
+
+    let db = cx.db().unwrap();
+    let boss = db.read(|c| runtime::system_for(c, &cto)).unwrap().unwrap();
+    assert!(boss.contains(&format!("- report: Ada ({ada}), active, role: Sviluppo; areas: backend, pagamenti; has worked on \"Centro cinofilo\"")), "{boss}");
+    assert!(boss.contains("- report: Bea (") && boss.contains("do not ask every colleague"));
+    let own = db.read(|c| runtime::system_for(c, &ada)).unwrap().unwrap();
+    assert!(own.contains("Your know-how: areas: backend, pagamenti; has worked on \"Centro cinofilo\".") && own.contains("- boss: Kiba (") && own.contains("- sibling: Bea ("));
+
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &ada, &json!({"tags": "ops"}), None).unwrap()["tags"], json!(["ops"]));
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &ada, &json!({"tags": [7]}), None).unwrap_err(), "invalid_tags");
+    assert_eq!(agents::update(&cx, &Actor::User, &Grant::User, &ada, &json!({"tags": null}), None).unwrap()["tags"], json!([]));
 }
 // `#` projects and the client registry.
 

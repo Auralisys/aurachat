@@ -99,12 +99,14 @@ void main() {
     );
     await tester.tap(find.byTooltip('Opzioni chat'));
     await tester.pumpAndSettle();
-    for (final item in tester.widgetList<PopupMenuItem<ChatAction>>(
-      find.byType(PopupMenuItem<ChatAction>),
-    )) {
+    final entries = tester.widgetList<GlassMenuRow<ChatAction>>(
+      find.byType(GlassMenuRow<ChatAction>),
+    );
+    expect(entries, hasLength(4));
+    for (final item in entries) {
       expect(
-        item.enabled,
-        [ChatAction.copy, ChatAction.recap].contains(item.value),
+        item.entry.enabled,
+        [ChatAction.copy, ChatAction.recap].contains(item.entry.value),
       );
     }
     await tester.tap(find.text('Copia conversazione'));

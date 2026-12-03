@@ -47,6 +47,7 @@ Future<void> expand(WidgetTester tester, String title) async {
   await tester.ensureVisible(target);
   await tester.tap(target);
   await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 250));
 }
 
 void main() {
@@ -182,36 +183,37 @@ void main() {
     expect(find.text('Read · In corso'), findsNothing);
   });
 
-  testWidgets('reasoning starts collapsed, opens on demand and closes on re-entry', (
-    tester,
-  ) async {
-    Map<String, dynamic> turn(String thought, String content) => {
-      'content': content,
-      'activity': [
-        {
-          'kind': 'reasoning',
-          'id': 'r1',
-          'status': 'running',
-          'text': thought,
-          'offset': 0,
-        },
-      ],
-    };
-    await showTurn(tester, turn('First thought', ''), live: true);
-    expect(find.text('Ragionamento · In corso'), findsOneWidget);
-    expect(find.text('First thought'), findsNothing);
-    await expand(tester, 'Ragionamento · In corso');
-    expect(find.text('First thought'), findsOneWidget);
-    // A live update must not close a block the user opened.
-    await showTurn(tester, turn('First thought, more', 'Answer'), live: true);
-    expect(find.text('First thought, more'), findsOneWidget);
-    // Re-entering the chat rebuilds the list: everything is closed again.
-    await tester.pumpWidget(const SizedBox());
-    await showTurn(tester, turn('First thought, more', 'Answer'));
-    await expand(tester, 'Attività · 1');
-    expect(find.text('Ragionamento · In corso'), findsOneWidget);
-    expect(find.text('First thought, more'), findsNothing);
-  });
+  testWidgets(
+    'reasoning starts collapsed, opens on demand and closes on re-entry',
+    (tester) async {
+      Map<String, dynamic> turn(String thought, String content) => {
+        'content': content,
+        'activity': [
+          {
+            'kind': 'reasoning',
+            'id': 'r1',
+            'status': 'running',
+            'text': thought,
+            'offset': 0,
+          },
+        ],
+      };
+      await showTurn(tester, turn('First thought', ''), live: true);
+      expect(find.text('Ragionamento · In corso'), findsOneWidget);
+      expect(find.text('First thought'), findsNothing);
+      await expand(tester, 'Ragionamento · In corso');
+      expect(find.text('First thought'), findsOneWidget);
+      // A live update must not close a block the user opened.
+      await showTurn(tester, turn('First thought, more', 'Answer'), live: true);
+      expect(find.text('First thought, more'), findsOneWidget);
+      // Re-entering the chat rebuilds the list: everything is closed again.
+      await tester.pumpWidget(const SizedBox());
+      await showTurn(tester, turn('First thought, more', 'Answer'));
+      await expand(tester, 'Attività · 1');
+      expect(find.text('Ragionamento · In corso'), findsOneWidget);
+      expect(find.text('First thought, more'), findsNothing);
+    },
+  );
 
   testWidgets('interleaves prose and equal-offset events in received order', (
     tester,
@@ -411,7 +413,7 @@ void main() {
     expect(find.text('Answer'), findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(
-      tester.getSize(find.byType(ExpansionTile).first).height,
+      tester.getSize(find.byType(RDDisclosure).first).height,
       greaterThanOrEqualTo(48),
     );
   });

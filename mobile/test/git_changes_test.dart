@@ -94,11 +94,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      tester
-          .widget<DropdownButtonFormField<String>>(
-            find.byType(DropdownButtonFormField<String>),
-          )
-          .onChanged!('one');
+      tester.widget<RDSelect<String>>(find.byType(RDSelect<String>)).onChanged!(
+        'one',
+      );
       await tester.pumpAndSettle();
       expect(find.text('+1'), findsOneWidget);
       await visibleTap(tester, find.text('Commit…'));
@@ -115,11 +113,7 @@ void main() {
       expect(find.textContaining('Lo stage è cambiato'), findsOneWidget);
       expect(find.text('Conferma commit'), findsNothing);
       expect(
-        tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byType(DropdownButtonFormField<String>),
-            )
-            .initialValue,
+        tester.widget<RDSelect<String>>(find.byType(RDSelect<String>)).value,
         'one',
       );
       await visibleTap(tester, find.text('Commit…'));
@@ -213,9 +207,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('+20'), findsOneWidget);
       expect(
-        (tester.widget<DropdownButtonFormField<String>>(
-          find.byType(DropdownButtonFormField<String>),
-        )).initialValue,
+        (tester.widget<RDSelect<String>>(find.byType(RDSelect<String>))).value,
         'two',
       );
       expect(

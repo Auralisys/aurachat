@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS permissions(scope TEXT PRIMARY KEY, mode TEXT NOT NUL
 fn schemas() -> [&'static str; 3] { [CORE_SCHEMA, crate::super_agents::SCHEMA, crate::registry::SCHEMA] }
 
 /// Columns added after their table shipped: `CREATE TABLE IF NOT EXISTS` never adds them to an existing file.
-const ADDED_COLUMNS: [(&str, &str, &str); 1] = [("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''")];
+const ADDED_COLUMNS: [(&str, &str, &str); 2] = [("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''"), ("agents", "tags", "TEXT NOT NULL DEFAULT '[]'")];
 
 pub struct LocalDb { conn: Mutex<Connection>, pub path: PathBuf }
 

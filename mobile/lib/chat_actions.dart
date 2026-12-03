@@ -48,13 +48,13 @@ class _EditPromptDialogState extends State<EditPromptDialog> {
         ],
       ),
       actions: [
-        TextButton(
+        RDButton.text(
           onPressed: () => Navigator.pop(context),
           child: const Text('Annulla'),
         ),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: text,
-          builder: (_, value, _) => FilledButton(
+          builder: (_, value, _) => RDButton.filled(
             onPressed: prompt.accepts(value.text)
                 ? () => Navigator.pop(context, value.text)
                 : null,
@@ -68,7 +68,7 @@ class _EditPromptDialogState extends State<EditPromptDialog> {
 
 enum ChatAction { recap, closeSession, rename, copy, delete }
 
-class ChatActionsMenu extends StatelessWidget {
+class ChatActionsMenu extends StatefulWidget {
   const ChatActionsMenu({
     super.key,
     required this.onSelected,
@@ -76,96 +76,106 @@ class ChatActionsMenu extends StatelessWidget {
     this.canModify = true,
     this.canCopy = true,
     this.canCloseSession = false,
+    this.title,
   });
 
   final ValueChanged<ChatAction> onSelected;
   final VoidCallback? onNew;
+  final String? title;
   final bool canModify, canCopy;
 
   /// Only an idle direct chat with an open current session exposes this action.
   final bool canCloseSession;
 
   @override
-  Widget build(BuildContext context) => GlassSurface(
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (onNew != null)
-          IconButton(
-            tooltip: 'Nuova chat',
-            onPressed: onNew,
-            icon: const Icon(Icons.edit_square),
-            style: glassButtonStyle(),
-          ),
-        PopupMenuButton<ChatAction>(
-          tooltip: 'Opzioni chat',
-          icon: const Icon(Icons.more_horiz_rounded),
-          constraints: const BoxConstraints(minWidth: 200),
-          style: glassButtonStyle().copyWith(
-            fixedSize: const WidgetStatePropertyAll(Size.square(48)),
-            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onSelected: onSelected,
-          itemBuilder: (context) => [
-            const PopupMenuItem(
-              value: ChatAction.recap,
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.fact_check_outlined),
-                title: Text('Attività e cambiamenti'),
-                subtitle: Text('Git, output, fonti e agenti'),
+  State<ChatActionsMenu> createState() => _ChatActionsMenuState();
+}
+
+class _ChatActionsMenuState extends State<ChatActionsMenu> {
+  bool open = false;
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: open ? 0 : 1,
+    child: IgnorePointer(
+      ignoring: open,
+      child: GlassSurface(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.onNew != null)
+              RDButton.icon(
+                tooltip: 'Nuova chat',
+                onPressed: widget.onNew,
+                icon: const Icon(Icons.edit_square),
+                style: glassButtonStyle(),
               ),
-            ),
-            if (canCloseSession)
-              PopupMenuItem(
-                value: ChatAction.closeSession,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.check_circle_outline_rounded),
-                  title: Text(
-                    englishSessions(context)
-                        ? 'Close session'
-                        : 'Chiudi sessione',
-                  ),
-                  subtitle: Text(
-                    englishSessions(context)
-                        ? 'Your next message starts a new session'
-                        : 'Il prossimo messaggio inizia una nuova sessione',
-                  ),
+            Builder(
+              builder: (anchor) => RDButton.icon(
+                tooltip: 'Opzioni chat',
+                icon: const Icon(Icons.more_horiz_rounded),
+                style: glassButtonStyle().copyWith(
+                  fixedSize: const WidgetStatePropertyAll(Size.square(48)),
+                  padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-              ),
-            const PopupMenuDivider(),
-            PopupMenuItem(
-              value: ChatAction.rename,
-              enabled: canModify,
-              child: const ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.edit_outlined),
-                title: Text('Rinomina chat'),
-              ),
-            ),
-            PopupMenuItem(
-              value: ChatAction.copy,
-              enabled: canCopy,
-              child: const ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.copy_outlined),
-                title: Text('Copia conversazione'),
-              ),
-            ),
-            PopupMenuItem(
-              value: ChatAction.delete,
-              enabled: canModify,
-              child: const ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.delete_outline_rounded),
-                title: Text('Elimina chat'),
+                onPressed: () async {
+                  setState(() => open = true);
+                  ChatAction? action;
+                  try {
+                    action = await showGlassMenu<ChatAction>(
+                      context: anchor,
+                      title: widget.title,
+                      coverAnchor: true,
+                      entries: [
+                        const GlassMenuEntry(
+                          value: ChatAction.recap,
+                          icon: Icons.fact_check_outlined,
+                          label: 'Attività e cambiamenti',
+                          subtitle: 'Git, output, fonti e agenti',
+                        ),
+                        if (widget.canCloseSession)
+                          GlassMenuEntry(
+                            value: ChatAction.closeSession,
+                            icon: Icons.check_circle_outline_rounded,
+                            label: englishSessions(context)
+                                ? 'Close session'
+                                : 'Chiudi sessione',
+                            subtitle: englishSessions(context)
+                                ? 'Your next message starts a new session'
+                                : 'Il prossimo messaggio inizia una nuova sessione',
+                          ),
+                        GlassMenuEntry(
+                          value: ChatAction.rename,
+                          enabled: widget.canModify,
+                          icon: Icons.edit_outlined,
+                          label: 'Rinomina chat',
+                        ),
+                        GlassMenuEntry(
+                          value: ChatAction.copy,
+                          enabled: widget.canCopy,
+                          icon: Icons.copy_outlined,
+                          label: 'Copia conversazione',
+                        ),
+                        GlassMenuEntry(
+                          value: ChatAction.delete,
+                          enabled: widget.canModify,
+                          destructive: true,
+                          icon: Icons.delete_outline_rounded,
+                          label: 'Elimina chat',
+                        ),
+                      ],
+                    );
+                  } finally {
+                    if (mounted) setState(() => open = false);
+                  }
+                  if (mounted && action != null) widget.onSelected(action);
+                },
               ),
             ),
           ],
         ),
-      ],
+      ),
     ),
   );
 }
@@ -211,11 +221,11 @@ class _RenameChatDialogState extends State<RenameChatDialog> {
       ),
     ),
     actions: [
-      TextButton(
+      RDButton.text(
         onPressed: () => Navigator.pop(context),
         child: const Text('Annulla'),
       ),
-      FilledButton(onPressed: save, child: const Text('Salva')),
+      RDButton.filled(onPressed: save, child: const Text('Salva')),
     ],
   );
 }

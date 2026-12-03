@@ -1057,24 +1057,86 @@ function renderMarkdown(target, content) {
     if (node.matches('pre')) decorateCode(node);
     node.querySelectorAll('pre').forEach(decorateCode);
     const wrapTable = table => {
-      const wrapper = document.createElement('div');wrapper.className = 'markdown-table';wrapper.tabIndex = 0;
-      wrapper.setAttribute('role','region');wrapper.setAttribute('aria-label',t('chat.table'));
-      table.replaceWith(wrapper);wrapper.append(table);return wrapper;
+      const wrapper = document.createElement('div');wrapper.className = 'markdown-table';
+      const scroller = document.createElement('div');scroller.className = 'markdown-table__scroll';scroller.tabIndex = 0;
+      scroller.setAttribute('role','region');scroller.setAttribute('aria-label',t('chat.table'));
+      table.replaceWith(wrapper);scroller.append(table);shapeTable(table,wrapper);
+      wrapper.append(scroller,messageAction('copy','chat.copy_table',button => copyText(tableMessage(table),button)));
+      return wrapper;
     };
     if (node.matches('table')) rendered = wrapTable(node);
     else node.querySelectorAll('table').forEach(wrapTable);
     rendered._source = source;
     // Even the growing block may have a reader scrolling sideways.
     if (old[index]?.tagName === rendered.tagName) {
-      rendered._scrollLeft = old[index].scrollLeft;
-      rendered._scrollTop = old[index].scrollTop;
+      rendered._scrollLeft = sideScroller(old[index]).scrollLeft;
+      rendered._scrollTop = sideScroller(old[index]).scrollTop;
     }
     return rendered;
   });
   reconcileChildren(target,nodes);
   nodes.forEach(node => {
-    if (node._scrollLeft != null) {node.scrollLeft = node._scrollLeft;node.scrollTop = node._scrollTop;delete node._scrollLeft;delete node._scrollTop;}
+    if (node._scrollLeft == null) return;
+    const box = sideScroller(node);box.scrollLeft = node._scrollLeft;box.scrollTop = node._scrollTop;
+    delete node._scrollLeft;delete node._scrollTop;
   });
+}
+
+const sideScroller = node => node.classList?.contains('markdown-table') ? node.querySelector('.markdown-table__scroll') : node;
+const tableIndexCell = text => /^#?\d{1,3}[.)°]?$/.test(text);
+const cellText = cell => cell?.textContent.replace(/\s+/g,' ').trim() || '';
+
+// Short columns (an index, a status) stay on one line and text columns get a fair minimum,
+// so a long neighbour cannot squeeze them to a word per line. Labels let a narrow frame show rows as cards.
+function shapeTable(table, wrapper) {
+  const rows = [...table.rows], body = [...table.tBodies].flatMap(part => [...part.rows]);
+  const heads = [...(table.tHead?.rows[0]?.cells || [])].map(cellText);
+  const columns = Math.max(0, ...rows.map(row => row.cells.length));
+  const lengths = Array.from({length:columns}, (_,col) => Math.max(0, ...rows.map(row => cellText(row.cells[col]).length)));
+  const index = columns > 2 && body.length > 0 && body.every(row => tableIndexCell(cellText(row.cells[0])));
+  const wide = lengths.filter(length => length > 4).length || 1;
+  wrapper.classList.toggle('has-index',index);
+  rows.forEach(row => [...row.cells].forEach((cell,col) => {
+    if (lengths[col] <= 4) cell.classList.add('is-tight');
+    else cell.style.setProperty('--column-min',`${Math.min(lengths[col],22,Math.floor(60 / wide))}ch`);
+  }));
+  body.forEach(row => [...row.cells].forEach((cell,col) => {
+    if (index && col === 0) cell.classList.add('is-index');
+    else if (col === (index ? 1 : 0)) cell.classList.add('is-title');
+    else if (heads[col]) cell.dataset.label = heads[col];
+  }));
+}
+
+// Chat apps paste plain text: every row becomes a bold title with labelled values in WhatsApp markup.
+function tableMessage(table) {
+  const heads = [...(table.tHead?.rows[0]?.cells || [])].map(cellText);
+  const rows = [...table.tBodies].flatMap(part => [...part.rows]).map(row => [...row.cells]);
+  const wrap = (mark, text) => text.replace(/^(\s*)([^]*?)(\s*)$/, (_,lead,core,tail) => core ? `${lead}${mark}${core}${mark}${tail}` : text);
+  const inline = node => [...node.childNodes].map(child => {
+    if (child.nodeType === Node.TEXT_NODE) return child.textContent.replace(/\s+/g,' ');
+    if (child.nodeType !== Node.ELEMENT_NODE) return '';
+    const inner = inline(child), href = child.getAttribute('href') || '';
+    if (child.matches('br')) return '\n';
+    if (child.matches('strong,b')) return wrap('*',inner);
+    if (child.matches('em,i')) return wrap('_',inner);
+    if (child.matches('del,s')) return wrap('~',inner);
+    if (child.matches('code')) return `\`${child.textContent}\``;
+    if (child.matches('a') && /^https?:/i.test(href) && href !== inner.trim()) return `${inner} (${href})`;
+    return inner;
+  }).join('');
+  const value = cell => inline(cell).split('\n').map(line => line.trim()).join('\n').trim();
+  if (Math.max(0, ...rows.map(cells => cells.length)) < 2) return rows.map(cells => `• ${value(cells[0])}`).join('\n');
+  const index = rows.length > 0 && rows[0].length > 2 && rows.every(cells => tableIndexCell(cellText(cells[0])));
+  const start = index ? 2 : 1;
+  const title = cells => index ? `${cellText(cells[0]).replace(/^#|[.)°]$/g,'')}. ${cellText(cells[1])}` : cellText(cells[0]);
+  const values = rows.map(cells => cells.slice(start).map((cell,col) => [heads[col + start] || '',value(cell)]).filter(([,text]) => text));
+  // Short key–value tables read best as one line per row.
+  if (values.every(list => list.length <= 1 && (list[0]?.[1].length || 0) <= 40 && !list[0]?.[1].includes('\n')))
+    return rows.map((cells,row) => [`*${title(cells)}*`,values[row][0]?.[1]].filter(Boolean).join(': ')).join('\n');
+  return rows.map((cells,row) => [
+    title(cells) && `*${title(cells)}*`,
+    ...values[row].map(([label,text]) => label ? `_${label}:_ ${text}` : text),
+  ].filter(Boolean).join('\n')).join('\n\n');
 }
 
 async function copyText(text, button) {

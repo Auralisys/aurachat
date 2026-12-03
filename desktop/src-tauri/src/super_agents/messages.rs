@@ -45,6 +45,8 @@ type Key = (String, String);
 /// Provenance of messages waiting for the next turn of a chat, and of the turn running in it.
 static PENDING: Mutex<BTreeMap<Key, Provenance>> = Mutex::new(BTreeMap::new());
 static ACTIVE: Mutex<BTreeMap<Key, Provenance>> = Mutex::new(BTreeMap::new());
+/// The agent that started the chain the last turn of a chat answered (absent: the user started it).
+static ORIGIN: Mutex<BTreeMap<Key, String>> = Mutex::new(BTreeMap::new());
 
 fn key(owner: &str, chat: &str) -> Key { (owner.into(), chat.into()) }
 
@@ -55,6 +57,10 @@ fn steer(owner: &str, chat: &str, provenance: Provenance) { ACTIVE.lock().unwrap
 /// A turn starts in a chat: it inherits the provenance of the messages it answers (none = the user).
 pub(crate) fn enter(owner: &str, chat: &str) {
     let pending = PENDING.lock().unwrap().remove(&key(owner, chat));
+    let _ = match pending.as_ref().and_then(|p| p.chain.first()) {
+        Some(first) => ORIGIN.lock().unwrap().insert(key(owner, chat), first.clone()),
+        None => ORIGIN.lock().unwrap().remove(&key(owner, chat)),
+    };
     let mut active = ACTIVE.lock().unwrap();
     match pending { Some(p) => { active.insert(key(owner, chat), p); } None => { active.remove(&key(owner, chat)); } }
 }
@@ -62,6 +68,8 @@ pub(crate) fn enter(owner: &str, chat: &str) {
 pub(crate) fn leave(owner: &str, chat: &str) { ACTIVE.lock().unwrap().remove(&key(owner, chat)); }
 
 pub(crate) fn provenance(owner: &str, chat: &str) -> Provenance { ACTIVE.lock().unwrap().get(&key(owner, chat)).cloned().unwrap_or_default() }
+
+pub(crate) fn origin(owner: &str, chat: &str) -> Option<String> { ORIGIN.lock().unwrap().get(&key(owner, chat)).cloned() }
 
 /// Counts one call to another agent in the current turn (`MAX_LINK_CALLS`, shared with linked chats).
 pub(crate) fn check_links(count: &mut usize) -> Result<(), String> {

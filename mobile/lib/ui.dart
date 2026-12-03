@@ -6,6 +6,11 @@ import 'package:flutter/material.dart';
 import 'agent_avatar.dart';
 import 'aura_icons.dart';
 import 'history_v3.dart' show agentChat;
+import 'glass_menu.dart';
+import 'rd_controls.dart';
+
+export 'glass_menu.dart';
+export 'rd_controls.dart';
 
 // Shared with the flat shell in desktop/ui/styles.css.
 const ink = Color(0xff08080a),
@@ -69,7 +74,7 @@ ThemeData auraTheme() => ThemeData(
     textColor: textColor,
   ),
   dividerColor: muted.withValues(alpha: .12),
-  splashFactory: InkSparkle.splashFactory,
+  splashFactory: NoSplash.splashFactory,
   bottomSheetTheme: BottomSheetThemeData(
     backgroundColor: panel,
     surfaceTintColor: Colors.transparent,
@@ -193,9 +198,8 @@ class GlassSurface extends StatelessWidget {
         ),
       );
     }
-    // iOS dark material: the blurred backdrop is darkened and saturated, not
-    // covered, so the colour of what passes under still shows through; a
-    // half-strength grey and a hairline rim lit from above sit on top.
+    // Compress luminance, not chroma: bright text stays readable without
+    // turning the colour behind the control into an almost opaque grey.
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
@@ -206,7 +210,7 @@ class GlassSurface extends StatelessWidget {
             emphasized ? orchid : Colors.white,
           ),
           child: ColoredBox(
-            color: (emphasized ? bubble : glass).withValues(alpha: .5),
+            color: (emphasized ? orchid : glass).withValues(alpha: .10),
             child: Material(type: MaterialType.transparency, child: child),
           ),
         ),
@@ -215,13 +219,12 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
-/// iOS dark-material grey (systemGray3 dark).
-const glass = Color(0xff48484a);
+const glass = Color(0xfff0f0f2);
 
-// Dimming to 22% keeps muted text above 4.5:1 even over a white backdrop.
+// Near-unit chroma gain with a low luminance gain, plus a light neutral veil.
 final _material = ImageFilter.compose(
-  outer: ColorFilter.matrix(_saturateDim(1.8, .22)),
-  inner: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+  outer: ColorFilter.matrix(_saturateDim(5.5, .18)),
+  inner: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
 );
 
 List<double> _saturateDim(double saturation, double scale) {
@@ -293,7 +296,10 @@ class _EdgeBlur extends StatelessWidget {
         children: [
           // Two nested bands approximate a blur that grows toward the edge.
           // A light outer band keeps the sharp-to-blurred seam invisible.
-          for (final (extent, sigma) in const [(1.0, 1.2), (.6, 6.0)])
+          for (final (extent, sigma)
+              in top
+                  ? const [(1.0, 3.0), (.9, 12.0)]
+                  : const [(1.0, 1.2), (.6, 6.0)])
             Align(
               alignment: edge,
               child: FractionallySizedBox(
@@ -313,11 +319,11 @@ class _EdgeBlur extends StatelessWidget {
                 begin: edge,
                 end: inner,
                 colors: [
-                  ink.withValues(alpha: .82),
-                  ink.withValues(alpha: .4),
+                  ink.withValues(alpha: top ? .7 : .5),
+                  ink.withValues(alpha: top ? .4 : .12),
                   ink.withValues(alpha: 0),
                 ],
-                stops: const [0, .55, 1],
+                stops: [0, top ? .72 : .55, 1],
               ),
             ),
           ),
@@ -366,16 +372,7 @@ ButtonStyle glassButtonStyle() =>
       minimumSize: const Size(48, 48),
       shape: const StadiumBorder(),
     ).copyWith(
-      overlayColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.pressed)) {
-          return textColor.withValues(alpha: .08);
-        }
-        if (states.contains(WidgetState.focused) ||
-            states.contains(WidgetState.hovered)) {
-          return textColor.withValues(alpha: .05);
-        }
-        return Colors.transparent;
-      }),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
       side: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.focused)
             ? const BorderSide(color: orchid, width: 2)
@@ -413,7 +410,7 @@ class RoundButton extends StatelessWidget {
             bottom: compact ? 4 : 0,
             child: const GlassSurface(child: SizedBox.expand()),
           ),
-          IconButton(
+          RDButton.icon(
             tooltip: label,
             onPressed: onPressed,
             style: glassButtonStyle().copyWith(
@@ -460,7 +457,7 @@ class _ComposerButton extends StatelessWidget {
   final Color foregroundColor, backgroundColor;
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => RDButton.icon(
     tooltip: label,
     onPressed: onPressed,
     style: IconButton.styleFrom(
@@ -495,7 +492,7 @@ class ComposerChoice {
   final bool enabled;
 }
 
-/// Icon that opens a compact purple menu instead of a full-width sheet.
+/// A compact selector using the same translucent popover as chat actions.
 class ComposerDropdown extends StatefulWidget {
   const ComposerDropdown({
     super.key,
@@ -526,134 +523,48 @@ class ComposerDropdown extends StatefulWidget {
 }
 
 class _ComposerDropdownState extends State<ComposerDropdown> {
-  final controller = MenuController();
   final anchorKey = GlobalKey();
 
-  /// Opens the menu centred in the viewport with 20 px side margins, instead
-  /// of hanging off the icon's edge.
-  void toggleMenu(double width) {
-    if (controller.isOpen) {
-      controller.close();
-      return;
-    }
-    final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
-    final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-    final screen = MediaQuery.sizeOf(context).width;
-    final left = (screen - width) / 2;
-    controller.open(
-      position: Offset(left - origin.dx, (box?.size.height ?? 40) + 8),
+  Future<void> open() async {
+    final value = await showGlassMenu<String>(
+      context: anchorKey.currentContext!,
+      title: widget.label,
+      width: (MediaQuery.sizeOf(context).width - 40).clamp(0, 480),
+      entries: [
+        for (final choice in widget.choices)
+          GlassMenuEntry(
+            value: choice.value,
+            label: choice.label,
+            subtitle: choice.description,
+            enabled: choice.enabled,
+            selected: choice.value == widget.selected,
+          ),
+      ],
     );
+    if (mounted && value != null) widget.onSelected(value);
   }
 
   @override
   Widget build(BuildContext context) {
-    final width = (MediaQuery.sizeOf(context).width - 40).clamp(220.0, 480.0);
-    return MenuAnchor(
-      controller: controller,
-      style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(panel),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        shadowColor: const WidgetStatePropertyAll(Colors.black54),
-        elevation: const WidgetStatePropertyAll(16),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
-        minimumSize: WidgetStatePropertyAll(Size(width, 0)),
-        maximumSize: WidgetStatePropertyAll(Size(width, double.infinity)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: violet.withValues(alpha: .5)),
-          ),
-        ),
-      ),
-      menuChildren: [
-        for (final choice in widget.choices)
-          SizedBox(
-            width: width - 12,
-            child: MenuItemButton(
-              onPressed: choice.enabled
-                  ? () {
-                      controller.close();
-                      widget.onSelected(choice.value);
-                    }
-                  : null,
-              style: MenuItemButton.styleFrom(
-                foregroundColor: textColor,
-                backgroundColor: choice.value == widget.selected
-                    ? violet.withValues(alpha: .22)
-                    : Colors.transparent,
-                disabledForegroundColor: muted.withValues(alpha: .45),
-                minimumSize: const Size.fromHeight(48),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          choice.label,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 1.3,
-                            fontWeight: choice.value == widget.selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
-                        ),
-                        if (choice.description != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              choice.description!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                height: 1.3,
-                                color: muted,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (choice.value == widget.selected)
-                    const Icon(Icons.check_rounded, size: 18, color: orchid),
-                ],
-              ),
-            ),
-          ),
-      ],
-      builder: (context, controller, child) => widget.chip != null
-          ? ComposerChip(
-              key: anchorKey,
-              icon: widget.icon,
-              label: widget.chip!,
-              semanticsLabel: widget.label,
-              enabled: widget.enabled && widget.choices.isNotEmpty,
-              onTap: widget.enabled && widget.choices.isNotEmpty
-                  ? () => toggleMenu(width)
-                  : widget.onDisabledTap,
-            )
-          : _ComposerButton(
-              key: anchorKey,
-              label: widget.label,
-              onPressed: widget.enabled && widget.choices.isNotEmpty
-                  ? () => toggleMenu(width)
-                  : null,
-              icon: widget.icon,
-            ),
-    );
+    return widget.chip != null
+        ? ComposerChip(
+            key: anchorKey,
+            icon: widget.icon,
+            label: widget.chip!,
+            semanticsLabel: widget.label,
+            enabled: widget.enabled && widget.choices.isNotEmpty,
+            onTap: widget.enabled && widget.choices.isNotEmpty
+                ? open
+                : widget.onDisabledTap,
+          )
+        : _ComposerButton(
+            key: anchorKey,
+            label: widget.label,
+            onPressed: widget.enabled && widget.choices.isNotEmpty
+                ? open
+                : null,
+            icon: widget.icon,
+          );
   }
 }
 
@@ -677,15 +588,13 @@ class ComposerChip extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: enabled,
+  Widget build(BuildContext context) => RDGestureDetector(
     label: semanticsLabel ?? label,
     excludeSemantics: true,
     onTap: onTap,
-    child: InkWell(
-      onTap: onTap,
-      customBorder: const StadiumBorder(),
+    borderRadius: BorderRadius.circular(999),
+    child: Semantics(
+      enabled: enabled,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Container(
@@ -1231,7 +1140,7 @@ class ChatContextLabel extends StatelessWidget {
         ],
       ],
     );
-    return Semantics(
+    return RDGestureDetector(
       label: [
         if (projectName.isNotEmpty) projectName,
         '$pcName, ${online ? 'collegato' : 'non raggiungibile'}',
@@ -1244,16 +1153,10 @@ class ChatContextLabel extends StatelessWidget {
           ? label
           : Tooltip(
               message: tooltip,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  child: label,
-                ),
+              triggerMode: TooltipTriggerMode.manual,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                child: label,
               ),
             ),
     );
@@ -1301,15 +1204,19 @@ class _LibrarySearchState extends State<LibrarySearch> {
                   for (final option in LibraryScope.values)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(option.label),
-                        selected: option == scope,
-                        showCheckmark: false,
-                        side: BorderSide.none,
-                        shape: const StadiumBorder(),
-                        backgroundColor: ink,
-                        selectedColor: raised,
-                        onSelected: (_) => setState(() => scope = option),
+                      child: RDControl(
+                        button: false,
+                        onTap: () => setState(() => scope = option),
+                        child: ChoiceChip(
+                          label: Text(option.label),
+                          selected: option == scope,
+                          showCheckmark: false,
+                          side: BorderSide.none,
+                          shape: const StadiumBorder(),
+                          backgroundColor: ink,
+                          selectedColor: raised,
+                          onSelected: (_) => setState(() => scope = option),
+                        ),
                       ),
                     ),
                 ],
@@ -1334,7 +1241,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
                         prefixIcon: const Icon(Icons.search_rounded),
                         suffixIcon: input.text.isEmpty
                             ? null
-                            : IconButton(
+                            : RDButton.icon(
                                 tooltip: 'Cancella ricerca',
                                 icon: const Icon(Icons.cancel_rounded),
                                 onPressed: () => setState(input.clear),
@@ -1428,7 +1335,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
     return Semantics(
       button: true,
       expanded: open(section),
-      child: ListTile(
+      child: RDTile(
         minTileHeight: 48,
         contentPadding: const EdgeInsets.symmetric(horizontal: 4),
         title: title,
@@ -1496,7 +1403,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
       final role = (agent['role'] as String?)?.trim() ?? '';
       rows
         ..add(
-          ListTile(
+          RDTile(
             key: ValueKey('agent-$id'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 4),
             minLeadingWidth: 28,
@@ -1547,7 +1454,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
         .firstOrNull;
     if (team != null) {
       rows.add(
-        ListTile(
+        RDTile(
           key: const ValueKey('agent-team'),
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           minLeadingWidth: 28,
@@ -1585,7 +1492,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
     return [
       heading(LibraryScope.agents, 'Super agents'),
       if (rows.isEmpty)
-        const ListTile(title: Text('Nessun Super agent.'))
+        const RDTile(title: Text('Nessun Super agent.'))
       else
         ...rows,
       const SizedBox(height: 16),
@@ -1630,15 +1537,15 @@ class _ChatLibraryState extends State<ChatLibrary> {
         ?widget.drawerHeader,
         ...agentRows,
         if (widget.scope == LibraryScope.agents && agentRows.isEmpty)
-          const ListTile(title: Text('Nessun agente trovato.')),
+          const RDTile(title: Text('Nessun agente trovato.')),
         if (widget.scope == LibraryScope.projects && projects.isEmpty)
-          const ListTile(title: Text('Nessun progetto trovato.')),
+          const RDTile(title: Text('Nessun progetto trovato.')),
         if ((widget.scope == LibraryScope.all ||
                 widget.scope == LibraryScope.projects) &&
             (projects.isNotEmpty || drawer)) ...[
           heading(LibraryScope.projects, 'Progetti'),
           if (open(LibraryScope.projects) && projects.isEmpty)
-            const ListTile(title: Text('Nessun progetto sul PC.')),
+            const RDTile(title: Text('Nessun progetto sul PC.')),
           if (open(LibraryScope.projects))
             ...projects.map((p) {
               final open = expanded.contains(p.key) || query.isNotEmpty;
@@ -1659,7 +1566,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
                   Row(
                     children: [
                       Expanded(
-                        child: ListTile(
+                        child: RDTile(
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 4,
                           ),
@@ -1785,7 +1692,7 @@ class _ChatLibraryState extends State<ChatLibrary> {
 
   Widget chatRow(Map<String, dynamic> chat, {double indent = 0}) => Padding(
     padding: EdgeInsets.only(left: indent),
-    child: ListTile(
+    child: RDTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       selected: widget.selectedId == chat['id'],

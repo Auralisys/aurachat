@@ -62,7 +62,7 @@ void main() {
     expect(find.text('uno.png'), findsOneWidget);
     expect(find.text('1 di 2'), findsOneWidget);
 
-    await tester.tap(find.byType(CloseButton));
+    await tester.tap(find.byTooltip('Chiudi'));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(tester.takeException(), isNull);

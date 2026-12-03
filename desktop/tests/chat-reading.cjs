@@ -95,6 +95,18 @@ async function run() {
     assert.equal(await live.locator('.turn-step').getAttribute('data-status'),'completed');
     await live.getByRole('button',{name:'Copia codice',exact:true}).click();
     assert.match(await page.evaluate(()=>__copied.at(-1)),/const risultato/);
+    // Tables copy as chat-ready text, and the wheel over them keeps moving the transcript.
+    await live.getByRole('button',{name:'Copia tabella come messaggio'}).click();
+    assert.equal(await page.evaluate(()=>__copied.at(-1)),'*chat.js*: pronto');
+    assert.equal(await page.evaluate(()=>{
+      const box=document.createElement('div');
+      box.innerHTML=markdownHTML('| # | Decisione | Nota | Stato |\n|---|---|---|---|\n| 1 | **Bozza?** | Sì, *davvero* [doc](https://e.com) | ~~vecchio~~ `ok` |\n| 2 | Pubblica | | fatto |');
+      return tableMessage(box.querySelector('table'));
+    }),'*1. Bozza?*\n_Nota:_ Sì, _davvero_ doc (https://e.com)\n_Stato:_ ~vecchio~ `ok`\n\n*2. Pubblica*\n_Stato:_ fatto');
+    const tableBox=await live.locator('.markdown-table').boundingBox(),wheelTop=await page.locator('#messages').evaluate(el=>el.scrollTop);
+    await page.mouse.move(tableBox.x+tableBox.width/2,tableBox.y+tableBox.height/2);await page.mouse.wheel(0,-200);
+    await page.waitForFunction(top=>document.querySelector('#messages').scrollTop<top,wheelTop);
+    await page.evaluate(()=>chatScroll.follow());
     await live.getByRole('link',{name:'documentazione'}).click({modifiers:['Control']});
     assert.equal(await page.evaluate(()=>__calls.filter(call=>call.cmd==='open_external_url').at(-1).args.url),'https://example.com/');
     await page.evaluate(()=>{
@@ -168,6 +180,7 @@ async function run() {
       assert.equal(await page.locator('#messages').evaluate(el=>el.scrollWidth>el.clientWidth),false);
       await page.click('#sidebar-collapse');assert.equal(await page.locator('.sidebar').isVisible(),true);
       await page.keyboard.press('Escape');assert.equal(await page.locator('.sidebar').isVisible(),false);
+      if(width===390)assert.equal(await final.locator('.markdown-table tbody tr').first().evaluate(el=>getComputedStyle(el).display),'block','Narrow tables show each row as a card');
       await page.screenshot({path:resolve(shots,`compact-${width}.png`)});
     }
     // A server-side output limit remains an error with the partial text visible.

@@ -52,7 +52,7 @@ class SkillPicker extends StatelessWidget {
                   padding: EdgeInsets.zero,
                   children: [
                     for (final skill in matches)
-                      ListTile(
+                      RDTile(
                         dense: true,
                         title: Text('/${skill['name']}'),
                         subtitle: Text(

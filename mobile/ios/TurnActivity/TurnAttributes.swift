@@ -22,7 +22,7 @@ struct TurnAttributes: ActivityAttributes {
       case "cancelled": return "stop.circle"
       case "failed": return "exclamationmark.circle"
       case "stale": return "clock"
-      default: return "bubble.left.fill"
+      default: return "ellipsis"
       }
     }
   }
@@ -32,6 +32,7 @@ struct TurnAttributes: ActivityAttributes {
   let turn: String
   let title: String
   let started: Date
+  let avatar: Data?
   var chatURL: URL? {
     var url = URLComponents()
     url.scheme = "aurachat"

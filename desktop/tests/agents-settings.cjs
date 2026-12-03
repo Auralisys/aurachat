@@ -2,7 +2,7 @@
 // fallback, per-field saves
 // with backend error codes shown as errors.<code>, pause/stop/resume, delete with preview, and create.
 const assert = require('node:assert/strict');
-const {openAgentsApp} = require('./fixtures/agents-app.cjs');
+const {openAgentsApp, choose} = require('./fixtures/agents-app.cjs');
 
 const calls = (page, cmd) => page.evaluate(name => window.__agentsFixture.calls.filter(([n]) => n === name).map(([, args]) => args), cmd);
 const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part]) =>
@@ -24,7 +24,9 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   assert.equal(await page.getAttribute('[data-sa-key="gear-greta"]', 'aria-pressed'), 'true');
   assert.equal(await page.inputValue('#sa-set-name'), 'Greta');
   assert.equal(await page.inputValue('#sa-set-hex'), '#2FA79A');
-  assert.equal(await page.inputValue('#sa-set-boss'), 'rodrigo');
+  assert.equal(await page.inputValue('#sa-set-boss-native'), 'rodrigo');
+  assert.equal(await page.locator('#sa-set-boss .sa-pick__main').textContent(), 'Rodrigo');
+  assert.equal(await page.locator('#sa-set-boss .agent-avatar').count(), 1);
   // At rest the panel matches screen 02: the other settings wait in a closed group and the footer stays in view.
   assert.equal(await page.getAttribute('#sa-set-more', 'open'), null);
   assert.equal(await page.locator('#sa-set-tokens').isVisible(), false);
@@ -116,16 +118,38 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   await page.press('#sa-set-name', 'Tab');
   await page.waitForFunction(() => document.querySelector('[data-sa-key="row-greta"] .sa-agent__name')?.textContent === 'Greta B');
   assert.equal(await page.locator('#sa-set-name-err').isHidden(), true);
+  await page.fill('#sa-set-tags', 'revisione, #sicurezza');
+  await page.press('#sa-set-tags', 'Tab');
+  await waitCall(page, 'agent_update', '"tags":"revisione, #sicurezza"');
   await page.click('#sa-set-more > summary');
   assert.equal(await page.locator('#sa-set-tokens').isVisible(), true);
-  await page.selectOption('#sa-set-cadence', 'on_decision');
+  await choose(page, '#sa-set-cadence', 'on_decision');
   await waitCall(page, 'agent_update', '"report_cadence":"on_decision"');
   await page.fill('#sa-set-tokens', '50000');
   await page.press('#sa-set-tokens', 'Tab');
   await waitCall(page, 'agent_update', '"budget":{"daily_tokens":50000,"monthly_cost":null}');
   await page.waitForFunction(() => !document.querySelector('#sa-set-perm').disabled);
-  await page.selectOption('#sa-set-perm', 'auto');
+  await choose(page, '#sa-set-perm', 'auto');
   await waitCall(page, 'set_agent_permission_mode', '"mode":"auto"');
+
+  // Keyboard on the custom dropdown: arrows open it, End/Enter pick, Escape closes only the list, not the panel.
+  await page.focus('#sa-set-cadence');
+  await page.keyboard.press('ArrowDown');
+  const cadenceMenu = page.locator(`#${await page.getAttribute('#sa-set-cadence', 'aria-controls')}`);
+  await cadenceMenu.waitFor();
+  assert.equal(await cadenceMenu.locator('.is-active').getAttribute('data-value'), 'on_decision');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await waitCall(page, 'agent_update', '"report_cadence":"on_task"');
+  assert.equal(await page.inputValue('#sa-set-cadence-native'), 'on_task');
+  assert.equal(await page.locator('#sa-set-cadence').textContent(), locales['agents.cadence.on_task']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sa-set-cadence');
+  await page.keyboard.press('ArrowDown');
+  await cadenceMenu.waitFor();
+  await page.keyboard.press('Escape');
+  await cadenceMenu.waitFor({state:'hidden'});
+  assert.equal(await page.getAttribute('#sa-set-cadence', 'aria-expanded'), 'false');
+  assert.equal(await page.locator('#sa-side.is-settings').isVisible(), true);
 
   // Pause, stop (only while paused), resume.
   const pause = side.locator('[data-sa-key="set-pause"]');
@@ -184,12 +208,14 @@ const waitCall = (page, cmd, fragment = '') => page.waitForFunction(([name, part
   assert.equal(await page.locator('#sa-set-name-err').textContent(), locales['errors.name_required']);
   await page.fill('#sa-set-name', 'Nadia');
   await page.fill('#sa-set-role', 'Copy');
-  await page.selectOption('#sa-set-boss', 'olga');
+  await page.fill('#sa-set-tags', 'testi, newsletter');
+  await choose(page, '#sa-set-boss', 'olga');
   await page.click('#sa-set-create');
   await page.waitForFunction(() => document.querySelector('#view-chat .sa-chat-head strong')?.textContent === 'Addestramento · Nadia');
   const [, created] = await calls(page, 'agent_create');
   assert.equal(created.draft.name, 'Nadia');
   assert.equal(created.draft.role, 'Copy');
+  assert.equal(created.draft.tags, 'testi, newsletter');
   assert.equal(created.draft.reports_to, 'olga');
   assert.match(created.draft.avatar_color, /^#[0-9A-F]{6}$/);
   assert.equal(typeof created.idempotency_key, 'string');

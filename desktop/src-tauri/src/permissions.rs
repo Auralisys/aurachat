@@ -96,7 +96,9 @@ impl Permissions {
     pub fn forget(&mut self, uid: &str) { self.0.remove(uid); }
     pub fn get(&self, uid: &str, project: &str) -> Mode { self.get_scope(uid, &Self::scope(project)) }
     pub fn get_scope(&self, uid: &str, scope: &str) -> Mode {
-        match self.0.get(uid).and_then(|p|p.get(scope)).copied().unwrap_or_default() {
+        // An agent's mode is only a ceiling: never set, the chat's or project's mode decides alone.
+        let unset = if scope.starts_with("agent:") { Mode::Full } else { Mode::Ask };
+        match self.0.get(uid).and_then(|p|p.get(scope)).copied().unwrap_or(unset) {
             Mode::Full if scope == "chats" => Mode::Auto,
             mode => mode,
         }
@@ -123,8 +125,8 @@ fn mode_name(mode: Mode) -> &'static str { match mode { Mode::Ask => "ask", Mode
 
 #[derive(Clone)]
 pub struct Execution { pub app: tauri::AppHandle, pub owner: String, pub project: String, pub conversation: String, pub turn_id:String, pub intent:String, pub agent_id:Option<String>, pub cancellation:Option<std::sync::Arc<crate::agent_runs::Cancellation>>,
-    /// Super agent working in this chat: the stricter of its own `agent:{id}` mode and the chat's scope
-    /// applies, never the boss's: the hierarchy does not transfer permissions.
+    /// Super agent working in this chat: the stricter of its own `agent:{id}` mode (no limit until the
+    /// user sets one) and the chat's scope applies, never the boss's: the hierarchy does not transfer permissions.
     pub super_agent:Option<String> }
 impl Execution {
     pub fn mode(&self) -> Result<Mode, String> {
@@ -295,9 +297,11 @@ fn routine_command(program: &str, args: &[String]) -> bool {
         assert_eq!(reloaded.get("u","p"),Mode::Auto);assert_eq!(reloaded.get("u","q"),Mode::Full);assert_eq!(reloaded.get("u","other"),Mode::Ask);
         assert!(requires_approval(Mode::Ask,true));assert!(!requires_approval(Mode::Auto,true));assert!(requires_approval(Mode::Auto,false));assert!(!requires_approval(Mode::Full,false));
         assert!(permissions.set(&db,"u",CHAT_KEY,Mode::Full).is_err());
-        permissions.set_scope(&db,"u",&Permissions::agent_scope("a"),Mode::Full).unwrap();
-        assert_eq!(permissions.get_scope("u","agent:a"),Mode::Full);
-        permissions.remove_scope(&db,"u","agent:a").unwrap();assert_eq!(permissions.get_scope("u","agent:a"),Mode::Ask);
+        // An agent never configured does not cap the project's full access; one set by the user does.
+        assert_eq!(permissions.get_scope("u","agent:a").min(permissions.get("u","q")),Mode::Full);
+        permissions.set_scope(&db,"u",&Permissions::agent_scope("a"),Mode::Ask).unwrap();
+        assert_eq!(permissions.get_scope("u","agent:a").min(permissions.get("u","q")),Mode::Ask);
+        permissions.remove_scope(&db,"u","agent:a").unwrap();assert_eq!(permissions.get_scope("u","agent:a"),Mode::Full);
         assert!(routine_command("git", &["status".into(),"--short".into()]));
         for args in [vec!["push".into()],vec!["-c".into(),"core.fsmonitor=evil".into(),"status".into()],vec!["commit".into()]] {assert!(!routine_command("git",&args));}
         assert!(!routine_command("powershell", &["git status".into()]));

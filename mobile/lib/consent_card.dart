@@ -67,13 +67,13 @@ class ConsentCard extends StatelessWidget {
       String label,
       String? scope, {
       bool primary = false,
-    }) => FilledButton(
+    }) => RDButton.filled(
       key: ValueKey('consent-$key'),
       style: primary ? filled(violet, Colors.white) : filled(input, textColor),
       onPressed: () => onDecide(true, scope),
       child: Text(label),
     );
-    final deny = TextButton(
+    final deny = RDButton.text(
       key: const ValueKey('consent-deny'),
       style: TextButton.styleFrom(
         foregroundColor: _danger,
@@ -162,7 +162,7 @@ class ConsentCard extends StatelessWidget {
                 ),
               ),
             ),
-          ExpansionTile(
+          RDDisclosure(
             tilePadding: EdgeInsets.zero,
             title: const Text('Dettagli operazione'),
             children: [
@@ -192,12 +192,12 @@ class ConsentCard extends StatelessWidget {
               alignment: WrapAlignment.end,
               spacing: 8,
               children: [
-                TextButton(
+                RDButton.text(
                   key: const ValueKey('consent-deny'),
                   onPressed: () => onDecide(false, null),
                   child: const Text('Rifiuta'),
                 ),
-                FilledButton(
+                RDButton.filled(
                   key: const ValueKey('consent-once'),
                   onPressed: () => onDecide(true, null),
                   child: const Text('Consenti una volta'),

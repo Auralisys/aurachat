@@ -59,4 +59,12 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
   return {browser, context, page, errors, locales};
 }
 
-module.exports = {openAgentsApp, locales};
+// Picks a value through the custom dropdown (the native select behind it is hidden).
+async function choose(page, selector, value) {
+  await page.click(selector);
+  const menu = page.locator(`#${await page.getAttribute(selector, 'aria-controls')}`);
+  await menu.locator(`[role="option"][data-value="${value}"]`).click();
+  await page.waitForFunction(id => document.getElementById(id).getAttribute('aria-expanded') === 'false', selector.slice(1));
+}
+
+module.exports = {openAgentsApp, choose, locales};

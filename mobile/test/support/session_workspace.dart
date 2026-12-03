@@ -64,6 +64,8 @@ class SessionCompanion extends Fake implements Companion {
   final controls =
       <({String device, String conversation, String action, Json arguments})>[];
   Completer<Json>? closeReply;
+  Map<String, Json> projectFixtures = {}, extraChats = {};
+  String? avatarUrl;
 
   Json get chat => {
     'id': id,
@@ -95,16 +97,22 @@ class SessionCompanion extends Fake implements Companion {
   });
 
   @override
-  Stream<QuerySnapshot<Json>> get projects => Stream.value(_QuerySnapshot({}));
+  Stream<QuerySnapshot<Json>> get projects =>
+      Stream.value(_QuerySnapshot(projectFixtures));
 
   @override
   Stream<QuerySnapshot<Json>> get conversations =>
-      Stream.value(_QuerySnapshot({id: chat}));
+      Stream.value(_QuerySnapshot({id: chat, ...extraChats}));
 
   @override
   Stream<QuerySnapshot<Json>> get agents => Stream.value(
     _QuerySnapshot({
-      'lia': {'name': 'Lia', 'avatar_text': 'L', 'avatar_color': '#9b7aff'},
+      'lia': {
+        'name': 'Lia',
+        'avatar_text': 'L',
+        'avatar_color': '#9b7aff',
+        'avatar_url': avatarUrl,
+      },
     }),
   );
 

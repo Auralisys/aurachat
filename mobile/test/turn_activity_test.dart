@@ -1,6 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:aurachat_mobile/turn_activity.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FixtureHttp extends HttpOverrides {}
 
 void main() {
   const run = <String, dynamic>{
@@ -63,9 +69,75 @@ void main() {
     },
   );
 
+  test(
+    'ActivityKit gets a bounded portrait and ignores a cancelled download',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final events = <Map>[];
+      messenger.setMockMethodCallHandler(TurnActivity.channel, (call) async {
+        events.add(call.arguments as Map);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(TurnActivity.channel, null),
+      );
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final waiting = Completer<void>(), release = Completer<void>();
+      server.listen((request) async {
+        if (request.uri.path == '/delay') {
+          waiting.complete();
+          await release.future;
+        }
+        request.response.add(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          ),
+        );
+        await request.response.close();
+      });
+      final activity = TurnActivity(
+        'owner',
+        (_) async {},
+        (error) => fail('$error'),
+      );
+      TurnBadge photo(String path) => turnBadge(
+        'pc',
+        'chat',
+        'Lia',
+        {...run, 'turn_id': path},
+        now: 100001,
+        avatarUrl: 'http://127.0.0.1:${server.port}/$path',
+      )!;
+      try {
+        activity.show(photo('photo'), allowStart: true);
+        await TurnActivity.tail;
+        final avatar = events.single['avatar'] as Uint8List;
+        expect(avatar.length, lessThanOrEqualTo(1400));
+        expect(avatar.take(2), [0xff, 0xd8]);
+        activity.show(photo('delay'), allowStart: true);
+        await waiting.future.timeout(const Duration(seconds: 5));
+        activity.show(null, force: true);
+        release.complete();
+        await TurnActivity.tail;
+        expect(events, hasLength(2));
+        expect(events.last, {'owner': 'owner'});
+      } finally {
+        if (!release.isCompleted) release.complete();
+        activity.dispose();
+        await TurnActivity.tail;
+        await server.close(force: true);
+      }
+    }, _FixtureHttp()),
+  );
+
   testWidgets(
     'a late heartbeat cannot reopen an ended activity, even on resume',
     (tester) async {
+      TurnActivity.tail = Future.value();
       final messenger = tester.binding.defaultBinaryMessenger;
       final events = <Map>[];
       messenger.setMockMethodCallHandler(TurnActivity.channel, (call) async {
@@ -100,6 +172,7 @@ void main() {
         );
         await tester.pump();
       }
+
       expect(events.map((e) => e['phase']), ['running', 'failed']);
       expect(events.last['preview'], '');
       expect(events.last['allowStart'], false);

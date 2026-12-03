@@ -18,6 +18,7 @@ class LibraryDrawer extends StatelessWidget {
     required this.onSelect,
     required this.onNew,
     required this.onSignOut,
+    required this.onClose,
     this.selectedId,
     this.working = const {},
   });
@@ -28,24 +29,19 @@ class LibraryDrawer extends StatelessWidget {
   final bool libraryVisible;
   final String? selectedId;
   final Set<String> working;
-  final VoidCallback onLibrary, onSearch, onSkills, onSignOut;
+  final VoidCallback onLibrary, onSearch, onSkills, onSignOut, onClose;
   final ValueChanged<Map<String, dynamic>> onSelect;
   final ValueChanged<String?>? onNew;
 
   @override
   Widget build(BuildContext context) {
     void choose(VoidCallback action) {
-      Scaffold.of(context).closeDrawer();
+      onClose();
       action();
     }
 
-    return Drawer(
-      width: (MediaQuery.sizeOf(context).width * .82).clamp(0, 390),
-      backgroundColor: sidebar,
-      surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(28)),
-      ),
+    return Material(
+      color: sidebar,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -88,7 +84,7 @@ class LibraryDrawer extends StatelessWidget {
                     : (project) => choose(() => onNew!(project)),
                 drawerHeader: Column(
                   children: [
-                    ListTile(
+                    RDTile(
                       leading: const Icon(Icons.folder_open_outlined),
                       title: const Text('Chat e progetti'),
                       selected: libraryVisible,
@@ -99,7 +95,7 @@ class LibraryDrawer extends StatelessWidget {
                       ),
                       onTap: () => choose(onLibrary),
                     ),
-                    ListTile(
+                    RDTile(
                       leading: const Icon(Icons.description_outlined),
                       title: const Text('Skill'),
                       onTap: () => choose(onSkills),
@@ -122,7 +118,7 @@ class LibraryDrawer extends StatelessWidget {
                           heightFactor: 1,
                           child: GlassSurface(
                             emphasized: onNew != null,
-                            child: TextButton.icon(
+                            child: RDButton.textIcon(
                               style: glassButtonStyle(),
                               onPressed: onNew == null
                                   ? null

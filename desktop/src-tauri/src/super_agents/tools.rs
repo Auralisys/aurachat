@@ -60,7 +60,7 @@ fn manage_definition(can_apply: bool) -> Value {
             "op": {"type": "string", "enum": packages::OPS},
             "agent_id": {"type": "string", "description": "Agent to change (update, move, pause, resume)."},
             "ref": {"type": "string", "description": "Name for an agent created here; later changes use \"ref:<name>\" as reports_to."},
-            "draft": {"type": "object", "description": "create: name (required), role, intro, avatar_text, avatar_color (#RRGGBB), avatar_url (https image URL shown instead of the monogram; \"\" clears it), reports_to (agent id, \"ref:<name>\" or null = the user), report_cadence (on_task | on_decision | daily@HH:MM), budget {daily_tokens, monthly_cost}."},
+            "draft": {"type": "object", "description": "create: name (required), role, tags (areas of work, up to 12 short labels, e.g. [\"backend\",\"pagamenti\"]), intro, avatar_text, avatar_color (#RRGGBB), avatar_url (https image URL shown instead of the monogram; \"\" clears it), reports_to (agent id, \"ref:<name>\" or null = the user), report_cadence (on_task | on_decision | daily@HH:MM), budget {daily_tokens, monthly_cost}."},
             "patch": {"type": "object", "description": "update: the fields to change, same names as draft."},
             "reports_to": {"type": ["string", "null"], "description": "move: the new boss (null = the user)."}
         }, "required": ["op"]}},

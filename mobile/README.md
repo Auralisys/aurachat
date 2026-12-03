@@ -115,10 +115,11 @@ bloccato e i tre esiti del turno; i test sintetici non verificano la consegna Ap
 
 ### Controlli glass e navigazione — 3 dicembre 2026
 
-`GlassSurface` e `RoundButton` in `lib/ui.dart` condividono il materiale dei
-riferimenti ChatGPT per iPhone: sfondo sfocato (sigma 30), saturato ×1,8 e attenuato
-(`ColorFilter`), sotto una tinta systemGray3 #48484A al 50%. Sul nero risulta
-circa #242424 come il composer ChatGPT, mentre sopra una bolla ne prende il colore.
+`GlassSurface` e `RoundButton` in `lib/ui.dart` seguono i riferimenti ChatGPT
+per iPhone forniti dall'utente: sfondo sfocato (sigma 24), luminanza attenuata
+senza perdere il colore (`ColorFilter`, saturazione ×5,5 e scala 0,18),
+sotto una tinta neutra #F0F0F2 al 10%. Una bolla sotto il menu ne colora
+visibilmente il materiale, invece di restare coperta da un pannello grigio.
 Il bordo speculare da 1 dp è appena visibile e un po' più chiaro in alto. Nessun
 gradiente di riempimento né ombre, che il blur catturerebbe. A tastiera chiusa il
 composer è una capsula a una riga
@@ -134,7 +135,7 @@ chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
 Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,
 con glifo chiaro #F5F0FF come l'occhio della password nel login. Invio, stop e
 conferma della dettatura sono un disco bianco #F5F0FF con glifo #1B191F (invio
-disabilitato: #3A3542 con glifo #9D97A6), come nel prototipo approvato. Mentre
+disabilitato: #3A3542 con glifo #9D97A6). Mentre
 si detta, testo e strumenti sono sostituiti da un’onda chiara che segue il
 livello reale del microfono (statica con movimento ridotto), X e ✓: X
 (`cancelDictation`) annulla la registrazione senza trascriverla né inviarla,
@@ -150,6 +151,24 @@ Anche la home ha sezioni richiudibili: home e menu ricordano le proprie scelte
 durante la sessione. La ricerca è indipendente dalle sezioni chiuse:
 filtra l’indice per Tutti, Chat,
 Progetti o Super agents, senza cercare nel contenuto dei messaggi.
+
+**Opzioni chat** apre un pannello glass arrotondato alla quota del pulsante,
+con titolo e azioni leggibili; la pillola sottostante resta nascosta finché
+il pannello è aperto. Menu della coda e selettori usano lo stesso componente
+(`lib/glass_menu.dart`), non il popup Material.
+`LibraryReveal` tiene la sidebar dietro al contenuto: la chat si sposta
+dell'82% della larghezza (massimo 390 dp), senza cambiare posizione di lettura.
+Il bordo sinistro consente il trascinamento; striscia della chat e Indietro
+richiudono il menu. La molla è interrompibile e termina su una posizione
+esatta, per riabilitare sempre i tocchi nella chat dopo la chiusura.
+
+I controlli dell'app usano `RDGestureDetector`, adattato dal file fornito
+dall'utente **senza analytics**: opacità 0,6 mantenuta durante la pressione,
+rilascio in 200 ms e feedback aptico alla conferma. Un trascinamento annulla
+il tap, non lo esegue. Restano focus, Invio/Spazio, semantica e stati disabilitati.
+`rd_controls.dart` riusa i widget standard solo per layout e stile; i tocchi
+sono gestiti da RD, senza splash InkWell. Checkbox, radio, switch, disclosure,
+chip, immagini e azioni delle schede seguono lo stesso criterio.
 
 Durante un aggiornamento live o della cronologia, la chat segue il fondo solo
 se il contenuto cresce e la lista era vicina al fondo e ferma. Un dito sullo
@@ -215,8 +234,10 @@ $env:AURACHAT_TEST_SHOTS = 'C:\temp\aurachat-glass'
 flutter drive --driver=test_driver\skills_ui.dart --target=integration_test\glass_controls_test.dart -d emulator-5554
 ```
 
-Il driver salva sette PNG della fixture: chat a riposo, chat con testo, dettatura,
-allegati, menu laterale e varianti di chat/menu con contrasto elevato e testo 200%.
+Il driver usa il vero `Workspace` con trasporto fittizio e salva le preview
+di chat, menu glass e sidebar sotto il contenuto, oltre alle sessioni descritte
+qui sotto. Verifica apertura/chiusura, sezioni, gesto dal bordo, Indietro e
+scorrimento verticale senza cambiare chat o dati reali.
 Le prove widget coprono anche 320 dp, testo al 200%, tastiera, coda/stop,
 accessibilita e contrasto su sfondi bianchi/neri. L'emulatore non certifica
 fluidita o consumo GPU su telefono reale; build e resa iOS richiedono macOS/device.
@@ -234,6 +255,30 @@ I test usano il vero `Workspace`, con trasporto companion e notifiche fittizi:
 nessun collegamento Firebase o gateway. Gli stessi percorsi si eseguono come
 widget test in `test/workspace_sessions_test.dart`, includendo errori di chiusura,
 ritorno a card lontane e testi IT/EN.
+
+### Avatar URL, notifiche e Live Activity
+
+Gli avatar URL dei Super agent compaiono in sidebar, menzioni, autori dei
+messaggi e intestazione della chat diretta. Sigla e colore restano il fallback.
+Le notifiche Android e le scorciatoie conversazione usano la foto dell'agente.
+Per i payload precedenti senza `avatar_url`, il telefono legge l'agente
+sincronizzato; ricontrolla l'account dopo le operazioni asincrone.
+La chiave Person mantiene URL e identità anche nello storico della notifica:
+una foto aggiornata non trasforma lo stesso agente in un gruppo.
+
+`agent_photo.dart` limita download e decodifica (HTTP(S), 3 s, 2 MiB, 16 MP);
+il resize avviene fuori dall'isolate UI e la cache è solo in memoria.
+ActivityKit riceve una piccola miniatura JPEG negli attributi del turno;
+il bridge applica il limite di 1400 byte e il budget JSON prima dell'avvio.
+Lock screen e Dynamic Island espansa mostrano la foto; il logo ufficiale
+Auralisys sostituisce l'icona generica dei messaggi, anche in compact/minimal.
+Gli attributi sono immutabili: un nuovo avatar compare al prossimo avvio.
+
+Su iOS foreground la notifica può includere la foto come allegato, non come
+ritratto di comunicazione nativo. In background resta l'alert APNs esistente:
+per il ritratto servono Notification Service Extension e `INSendMessageIntent`,
+non aggiunti qui. Firma, build Swift, APNs, Live Activity e feedback aptico
+fisico richiedono ancora verifica su un iPhone; l'emulatore Android non li certifica.
 
 Le chat avviate da Android usano gli stessi tool MCP del PC: discovery delle
 configurazioni globali di altri client, importazione della singola integrazione
@@ -584,3 +629,19 @@ fissava `shared_preferences_android` 2.5.0, che nelle release lancia
 `NoSuchMethodError` su `SharedPreferences.getInstance()` (corretto dalla 2.5.2).
 Il lock ora usa la 2.5.4, e con lo SDK installato si sono riallineati anche
 `matcher`, `meta`, `test_api` e `vector_math`. Serve una nuova build mobile.
+
+## Tabelle nei messaggi — 3 dicembre 2026
+
+Una tabella markdown della risposta diventa una card per riga
+(`lib/markdown_table.dart`), perché una griglia non sta nello schermo del
+telefono. Le regole sono quelle del desktop (`tableMessage` in
+`desktop/ui/app.js`): colonna indice (`1`, `#2`, `3.`) unita al titolo, tabelle
+chiave–valore brevi su una riga, tabelle a una colonna come elenco, celle vuote
+omesse. Il pulsante copia mette negli appunti un testo con la sintassi di
+WhatsApp (`*titolo*`, `_etichetta:_ valore`, link come `testo (url)`), perché
+le app di chat non incollano HTML o griglie. Vale per le risposte e per la
+cronologia dei turni (`turn_history.dart`); aggiunta la dipendenza diretta
+`markdown`.
+
+Test: `test/markdown_table_test.dart`. Non verificato l'incolla in WhatsApp
+reale.

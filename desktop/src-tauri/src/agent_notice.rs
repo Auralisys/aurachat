@@ -114,6 +114,32 @@ pub fn avatar_png(avatar_text: &str, name: &str, color: &str, disc: u32, canvas:
     png(&out, canvas)
 }
 
+/// The picture of `avatar_url` as the toast avatar: the centred square, scaled to `disc` and cut round
+/// on the transparent `canvas`, like `avatar_png`. Only the formats of the `image` features (no SVG).
+pub fn photo_avatar_png(bytes: &[u8], disc: u32, canvas: u32) -> Result<Vec<u8>, String> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    reader.limits(limits);
+    let picture = reader.decode().map_err(|e| e.to_string())?;
+    let side = picture.width().min(picture.height());
+    if side == 0 { return Err("avatar_image_empty".into()); }
+    let square = picture.crop_imm((picture.width() - side) / 2, (picture.height() - side) / 2, side, side)
+        .resize_exact(disc, disc, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let canvas = canvas.max(disc);
+    let offset = (canvas - disc) / 2;
+    let radius = disc as f64 / 2.0;
+    let mut out = image::RgbaImage::new(canvas, canvas);
+    for (x, y, pixel) in square.enumerate_pixels() {
+        let distance = ((x as f64 + 0.5 - radius).powi(2) + (y as f64 + 0.5 - radius).powi(2)).sqrt();
+        let mut pixel = *pixel;
+        pixel[3] = (pixel[3] as f64 * (radius - distance + 0.5).clamp(0.0, 1.0)).round() as u8;
+        out.put_pixel(x + offset, y + offset, pixel);
+    }
+    png(out.as_raw(), canvas)
+}
+
 fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
@@ -362,6 +388,25 @@ mod tests {
         assert_eq!((decoded.get_pixel(0, 0)[3], decoded.get_pixel(7, 40)[3], decoded.get_pixel(40, 40)[3]), (0, 0, 255));
         #[cfg(windows)]
         assert!(decoded.pixels().any(|p| p[0] > 240 && p[1] > 240 && p[2] > 240), "white monogram drawn");
+    }
+
+    #[test]
+    fn photo_avatar_is_the_centred_square_cut_round() {
+        // 120x80: red side bands, blue centre square; the crop keeps only the blue.
+        let mut source = image::RgbaImage::from_pixel(120, 80, image::Rgba([255, 0, 0, 255]));
+        for x in 20..100 { for y in 0..80 { source.put_pixel(x, y, image::Rgba([0, 0, 255, 255])); } }
+        let png = photo_avatar_png(&png_of(&source), 64, 80).unwrap();
+        let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (80, 80));
+        assert_eq!((decoded.get_pixel(0, 0)[3], decoded.get_pixel(9, 9)[3], decoded.get_pixel(40, 40).0), (0, 0, [0, 0, 255, 255]));
+        assert!(decoded.pixels().all(|p| p[3] == 0 || p[0] < 16), "no side band left");
+        assert!(photo_avatar_png(b"<svg/>", 64, 80).is_err());
+    }
+
+    fn png_of(image: &image::RgbaImage) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes).write_image(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8).unwrap();
+        bytes
     }
 
     #[test]

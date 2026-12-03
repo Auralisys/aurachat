@@ -378,7 +378,7 @@ class SessionCard extends StatelessWidget {
       color: panel,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: RDGestureDetector(
         onTap: onOpen,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
@@ -462,7 +462,7 @@ class SessionBar extends StatelessWidget implements PreferredSizeWidget {
             height: 48,
             child: Row(
               children: [
-                TextButton.icon(
+                RDButton.textIcon(
                   onPressed: onBack,
                   icon: const Icon(Icons.chevron_left_rounded, size: 22),
                   label: Text(
@@ -534,36 +534,33 @@ class SessionUsageLabel extends StatelessWidget {
     final text = usage == null
         ? exactTokens(0, english: english)
         : usageText(usage, english: english);
-    return Semantics(
-      button: true,
+    return RDGestureDetector(
+      onTap: () => showSessionUsage(context, session),
       label: [
         '${english ? 'Usage' : 'Utilizzo'} · ${session.title}: ${exactTokens(usage?.total ?? 0, english: english)}',
         if (usage?.cost case final cost?)
           '${english ? 'estimated cost' : 'costo stimato'} ${formatUsd(cost, english: english)}',
       ].join(' · '),
       excludeSemantics: true,
-      child: InkWell(
-        onTap: () => showSessionUsage(context, session),
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.data_usage_rounded, size: 12, color: muted),
-              const SizedBox(width: 4),
-              Text(
-                text,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.2,
-                  fontWeight: FontWeight.w500,
-                  color: muted,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.data_usage_rounded, size: 12, color: muted),
+            const SizedBox(width: 4),
+            Text(
+              text,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.2,
+                fontWeight: FontWeight.w500,
+                color: muted,
+                fontFeatures: [FontFeature.tabularFigures()],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
