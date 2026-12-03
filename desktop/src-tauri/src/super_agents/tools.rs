@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-pub const NAMES: [&str; 10] = ["manage_agents", "train_agent", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
+pub const NAMES: [&str; 12] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
     "schedule_check", "cancel_check"];
 
 pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
@@ -46,7 +46,7 @@ pub(crate) fn remember_request(owner: &str, conversation: &str, messages: &[Chat
     REQUESTS.lock().unwrap().insert((owner.into(), conversation.into()), request_ref(conversation, messages));
 }
 
-fn current_request(owner: &str, conversation: &str) -> Value {
+pub(crate) fn current_request(owner: &str, conversation: &str) -> Value {
     REQUESTS.lock().unwrap().get(&(owner.to_string(), conversation.to_string())).cloned().unwrap_or(Value::Null)
 }
 
@@ -90,13 +90,25 @@ fn train_definition(seat_agent: bool, can_apply: bool) -> Value {
 
 fn agent_definitions() -> Vec<Value> {
     vec![
+        function("list_project_chats", "List real chats in an AuraChat project, including their ids, assigned agents, linked source, tasks and whether work is still open. \
+            Use this before cleanup; never invent ids or infer task membership from the agent alone. Archive is not currently supported.",
+            json!({"type":"object","properties":{"project":{"type":"string","description":"Project id or exact name."},
+                "query":{"type":"string","description":"Optional title filter."},"offset":{"type":"integer","minimum":0,"description":"next_offset from the previous page."}},
+                "required":["project"],"additionalProperties":false})),
+        function("delete_project_chats", "Delete only explicitly selected project chats when the user asks for cleanup. A native confirmation lists every chat and is required even in full access. \
+            This deletes messages, not an archive; it does not delete project files. Current, training, team, busy or unfinished-task chats cannot be deleted. \
+            Never retry or work around a denial. Success is reported only after the confirmed selection is deleted.",
+            json!({"type":"object","properties":{"project":{"type":"string","description":"Project id or exact name."},
+                "conversation_ids":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string"},"description":"Exact ids returned by list_project_chats; no wildcard or all option."}},
+                "required":["project","conversation_ids"],"additionalProperties":false})),
         function("message_agent", "Write to another Super agent (boss, report or sibling directly; others through the agents in between). Does not wait for a reply.",
             json!({"type": "object", "properties": {"to": {"type": "string", "description": "Agent id or name."}, "text": {"type": "string"},
                 "kind": {"type": "string", "enum": messages::KINDS, "default": "message"}}, "required": ["to", "text"], "additionalProperties": false})),
         function("ask_agent", "Ask your boss, a report or a sibling a question and get its answer now.",
             json!({"type": "object", "properties": {"to": {"type": "string", "description": "Agent id or name."}, "question": {"type": "string"}},
                 "required": ["to", "question"], "additionalProperties": false})),
-        function("delegate", "Give a task to one of your reports. Its result comes back to you as a report.",
+        function("delegate", "Give a concrete objective to one of your reports. Its result comes back to you as a report. It appears automatically in Activities; \
+            delegations within your current objective stay inside it. Use update_plan for checklist steps, not a new delegation for each step.",
             json!({"type": "object", "properties": {"to": {"type": "string", "description": "Report id or name."}, "task": {"type": "string"}},
                 "required": ["to", "task"], "additionalProperties": false})),
         function("follow_chat", "Follow a chat, or stop following it, when the user asks you to. \"ext:registry\" follows the coding sessions of Codex, \
@@ -222,7 +234,10 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
                     Ok(sent_outcome(runtime, &db, &me, &to, sent, None)?)
                 }
                 "delegate" => {
-                    let (sent, task) = messages::delegate(&cx, &me, &to, args["task"].as_str().unwrap_or_default(), &current)?;
+                    if let Some(source) = request {
+                        db.write(|tx| super::tasks::ensure(tx, &me, &runtime.conversation, source, &runtime.execution.intent, None))?;
+                    }
+                    let (sent, task) = messages::delegate(&cx, &me, &to, args["task"].as_str().unwrap_or_default(), &current, request)?;
                     let (mut result, cards) = sent_outcome(runtime, &db, &me, &to, sent, task["id"].as_str())?;
                     result["task"] = task;
                     Ok((result, cards))
@@ -248,6 +263,7 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
             messages::check_links(links)?;
             Ok((open_project_chat(runtime, &cx, &me, args).await?, vec![]))
         }
+        "list_project_chats" | "delete_project_chats" => Ok((super::project_chats::dispatch(runtime, name, args).await?, vec![])),
         "schedule_check" => Ok((super::checks::schedule(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args, request)?, vec![])),
         "cancel_check" => Ok((super::checks::cancel(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args)?, vec![])),
         _ => Err("tool_unavailable".into()),
@@ -292,8 +308,11 @@ async fn open_project_chat(runtime: &Runtime, cx: &Ctx<'_>, me: &str, args: &Val
         *state.data.lock().unwrap() = state.store.refreshed(&runtime.owner, &local)?;
         project
     };
-    db.write(|tx| sql(tx.execute("UPDATE agent_tasks SET conversation_id=?3, project_id=?4 WHERE agent_id=?1 AND state='running' AND coalesce(conversation_id, ?2)=?2",
-        rusqlite::params![me, runtime.conversation, id, project])).map(|_| ()))?;
+    db.write(|tx| {
+        super::tasks::ensure(tx, me, &runtime.conversation, &current_request(&runtime.owner, &runtime.conversation), &request.message, Some(&request.title))?;
+        super::tasks::move_to_project(tx, me, &runtime.conversation, &id, &project)
+    })?;
+    super::tasks::changed(&runtime.app);
     let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: me.into(), via: vec![], on_behalf_of_user: false }), profile_version: None,
         role: "user".into(), content: format!("[Compito aperto da {name} dalla sua chat diretta, non scritto dall'utente]\n\n{}", request.message),
         attachments: vec![], feedback: None, activity: vec![], created_at: Some(crate::data::now_millis()), pastes: vec![] };

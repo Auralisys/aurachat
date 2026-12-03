@@ -13,6 +13,17 @@ function approvalLabel(item) {
 
 function approvalDetails(item) {
   const details = document.createElement('details');details.className = 'approval-details';
+  if (item.action?.kind === 'delete_project_chats') {
+    details.open = true;
+    const summary = document.createElement('summary');summary.textContent = t('permissions.delete_chats_list');
+    const list = document.createElement('ul');
+    for (const chat of item.action.chats || []) {
+      const row = document.createElement('li');row.textContent = `${chat.title} (${chat.id})`;list.append(row);
+    }
+    const note = document.createElement('p');note.textContent = t('permissions.delete_chats_note');
+    details.append(summary, list, note);
+    return details;
+  }
   const isMcp = item.action?.kind?.startsWith('mcp'), isHttp = item.action?.kind === 'http';
   const summary = document.createElement('summary');summary.textContent = t(item.action?.kind === 'write' ? 'permissions.show_change' : isMcp ? 'permissions.show_mcp' : isHttp ? 'permissions.show_http' : 'permissions.show_command');details.append(summary);
   const action = item.action || {};
@@ -39,13 +50,14 @@ function renderPermissionRequests() {
   const existing = new Map([...tray.children].map(el => [el.dataset.requestId, el]));
   for (const item of requests) {
     const reference = item.action?.kind === 'reference_access', computer = item.action?.kind === 'computer', chatScoped = reference || computer;
+    const deletingChats = item.action?.kind === 'delete_project_chats';
     let card = existing.get(item.id);existing.delete(item.id);
     if (card && card.dataset.status === item.status) continue;
     const replacement = document.createElement('article');replacement.className = 'approval-card';replacement.dataset.requestId = item.id;replacement.dataset.status = item.status;
     const title = document.createElement('div');title.className = 'approval-card__title';
-    const label = document.createElement('strong');label.textContent = reference ? t('permissions.reference_title') : computer ? t('permissions.computer_title') : approvalLabel(item);if (item.status === 'reviewing') label.className = 'is-working-text';
+    const label = document.createElement('strong');label.textContent = deletingChats ? t('permissions.delete_chats_title') : reference ? t('permissions.reference_title') : computer ? t('permissions.computer_title') : approvalLabel(item);if (item.status === 'reviewing') label.className = 'is-working-text';
     title.append(icon('shield'), label);
-    const path = document.createElement('p');path.className = 'approval-card__path';path.textContent = item.action?.kind?.startsWith('mcp') ? [item.action.server,item.action.tool].filter(Boolean).join(' · ') : item.action?.path || item.action?.url || '';path.title = path.textContent;
+    const path = document.createElement('p');path.className = 'approval-card__path';path.textContent = deletingChats ? item.action.project : item.action?.kind?.startsWith('mcp') ? [item.action.server,item.action.tool].filter(Boolean).join(' · ') : item.action?.path || item.action?.url || '';path.title = path.textContent;
     replacement.append(title, path);
     if (item.reason) {const reason = document.createElement('p');reason.className = 'approval-card__reason';reason.textContent = item.reason === 'review_unavailable' ? t('permissions.review_unavailable') : item.reason;replacement.append(reason);}
     if (chatScoped) {
@@ -56,7 +68,7 @@ function renderPermissionRequests() {
       // Plan §12: references and computer use can be allowed once, for this chat or for 10 minutes.
       const choices = chatScoped
         ? [[false,'permissions.deny',null,'approval-deny'],[true,'permissions.allow_this_time','once','approval-option'],[true,'permissions.allow_chat','chat_session','approval-option'],[true,'permissions.allow_ten_minutes','ten_minutes','approval-allow']]
-        : [[false,'permissions.deny',null,'approval-deny'],[true,'permissions.allow_once',null,'approval-allow']];
+        : [[false,'permissions.deny',null,'approval-deny'],[true,deletingChats ? 'permissions.delete_chats_confirm' : 'permissions.allow_once',null,'approval-allow']];
       for (const [allow, key, scope, className] of choices) {
         const button = document.createElement('button');button.type = 'button';button.textContent = t(key);button.className = className;
         button.onclick = async () => {

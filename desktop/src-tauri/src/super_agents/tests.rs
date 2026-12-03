@@ -377,8 +377,8 @@ fn messages_respect_hops_link_calls_and_cycles() {
     for _ in 0..crate::chat_links::MAX_LINK_CALLS { messages::check_links(&mut links).unwrap(); }
     assert_eq!(messages::check_links(&mut links).unwrap_err(), "link_limit");
 
-    assert_eq!(messages::delegate(&cx, &a, &r, "Fai X", &Provenance::default()).unwrap_err(), "not_a_report");
-    let (sent, task) = messages::delegate(&cx, &b, &r, "Prepara il report", &Provenance::default()).unwrap();
+    assert_eq!(messages::delegate(&cx, &a, &r, "Fai X", &Provenance::default(), None).unwrap_err(), "not_a_report");
+    let (sent, task) = messages::delegate(&cx, &b, &r, "Prepara il report", &Provenance::default(), None).unwrap();
     assert_eq!((task["state"].as_str(), sent.message["task_id"].clone()), (Some("queued"), task["id"].clone()));
     assert_eq!(cx.db().unwrap().read(|c| runtime::current(c, &r)).unwrap(), json!({"kind": "queued", "queued": 1}));
     let listed = cx.db().unwrap().read(|c| messages::list(c, &b, Some(&r), 10)).unwrap();
@@ -391,7 +391,7 @@ fn delegated_task_reports_back_after_the_turn() {
     let cx = Ctx::new(&s, UID);
     let boss = create(&cx, "Boss", None);
     let report = create(&cx, "Report", Some(&boss));
-    messages::delegate(&cx, &boss, &report, "Scrivi la bozza", &Provenance::default()).unwrap();
+    messages::delegate(&cx, &boss, &report, "Scrivi la bozza", &Provenance::default(), None).unwrap();
     let turn = AgentTurn::start(cx.db().unwrap(), None, UID, &direct_id(&report)).unwrap().unwrap();
     let db = cx.db().unwrap();
     assert_eq!(db.read(|c| runtime::current(c, &report)).unwrap()["kind"], "working");
@@ -1027,6 +1027,186 @@ fn tasks_close_in_the_chat_where_they_run() {
     let sent = db.write(|tx| messages::close_tasks(tx, &report, "pc", "cancelled", "")).unwrap();
     assert_eq!((sent.len(), state("project")), (1, "cancelled".to_string()));
     assert!(sent[0].text.contains("non completato"));
+}
+
+#[test]
+fn task_board_groups_delegations_without_automatically_accepting_delivery() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Responsabile", None);
+    let report = create(&cx, "Sviluppo", Some(&boss));
+    let db = cx.db().unwrap();
+    let chat = direct_id(&boss);
+    let source = say(&cx, &chat, message("user", "Correggi le notifiche", None));
+    let root = db.write(|tx| tasks::ensure(tx, &boss, &chat, &source, "Correggi le notifiche", None)).unwrap().unwrap();
+    let plan = crate::plan::apply(&[], &json!({"items":[{"id":"verify","title":"Verificare il risultato","status":"in_progress"}]})).unwrap().0;
+    db.write(|tx| tasks::set_plan(tx, &boss, &chat, &plan)).unwrap();
+    let (_, child) = messages::delegate(&cx, &boss, &report, "Collega le notifiche native", &Provenance::default(), Some(&source)).unwrap();
+    let child_id = child["id"].as_str().unwrap();
+    let child_chat = direct_id(&report);
+    let turn = AgentTurn::start(db.clone(), None, UID, &child_chat).unwrap().unwrap();
+    let live = HashSet::from([chat.clone(), child_chat.clone()]);
+    let board = || db.read(|c| Ok(tasks::list(c, &live))).unwrap().unwrap();
+    assert_eq!(board().len(), 1, "one objective, not one board card per delegated step");
+    assert_eq!(board()[0]["children"][0]["id"], child_id);
+    assert_eq!(board()[0]["performer_id"], child_id);
+    db.write(|tx| messages::close_tasks(tx, &boss, &chat, "done", "Ho delegato il lavoro")).unwrap();
+    assert_eq!(board()[0]["stage"], "active", "delegation is not delivery");
+    assert_eq!(board()[0]["activity"]["reason"], "delegation");
+    runtime::wait_activity(&db, &child_chat, Some("question")).unwrap();
+    assert_eq!(board()[0]["children"][0]["activity"]["kind"], "waiting");
+    assert_eq!(board()[0]["needs_input"], true);
+    runtime::wait_activity(&db, &child_chat, None).unwrap();
+    turn.finish(&Usage::default(), "Notifiche collegate");
+    let done = crate::plan::apply(&plan, &json!({"items":[{"id":"verify","status":"done"}]})).unwrap().0;
+    db.write(|tx| { tasks::set_plan(tx, &boss, &chat, &done)?; messages::close_tasks(tx, &boss, &chat, "done", "Risultato verificato") }).unwrap();
+    assert_eq!(board()[0]["stage"], "review");
+    assert_eq!(board()[0]["children"][0]["activity"]["kind"], "idle");
+    let revision = board()[0]["revision"].as_i64().unwrap();
+    assert_eq!(db.write(|tx| tasks::review(tx, &model(&boss), &root, revision, "accept", "")).err().as_deref(), Some("user_decision_required"));
+    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision - 1, "accept", "")).err().as_deref(), Some("task_revision_conflict"));
+    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).unwrap();
+    assert_eq!(board()[0]["stage"], "done");
+    let detail = db.read(|c| Ok(tasks::detail(c, &root, &live))).unwrap().unwrap();
+    assert_eq!(detail["result"], "Risultato verificato");
+    assert_eq!(detail["events"].as_array().unwrap().last().unwrap()["kind"], "accepted");
+}
+
+#[test]
+fn project_chat_cleanup_is_explicit_scoped_and_revision_checked() {
+    use super::project_chats;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Responsabile", None);
+    s.edit_tree(UID, |tree| {
+        tree.projects.push(project("p", "Progetto", vec![chat("one", Some(&a)), chat("two", Some(&a))]));
+        tree.projects.push(project("other", "Altro", vec![chat("outside", None)]));
+        Ok(())
+    }).unwrap();
+    say(&cx, "one", message("user", "Contenuto da conservare fino alla conferma", None));
+    let db = cx.db().unwrap();
+    let args = json!({"project":"Progetto","conversation_ids":["one","two"]});
+    let empty = HashSet::new();
+    let preview = |args: &Value, live: &HashSet<String>| db.read(|c| Ok(project_chats::preview(c, &direct_id(&a), args, live))).unwrap();
+    let selected = preview(&args, &empty).unwrap();
+    assert!(preview(&json!({"project":"p","conversation_ids":[]}), &empty).is_err());
+    assert!(preview(&json!({"project":"p","conversation_ids":["outside"]}), &empty).is_err());
+    assert!(preview(&args, &HashSet::from(["two".into()])).is_err());
+    assert!(db.read(|c| Ok(project_chats::preview(c, "one", &args, &empty))).unwrap().is_err());
+    let listed = db.read(|c| Ok(project_chats::list(c, &json!({"project":"p"}), &empty))).unwrap().unwrap();
+    assert_eq!(listed["total"], 2);
+    assert_eq!(listed["archive_supported"], false);
+    s.edit_conversation(UID, "two", |chat| chat.title = "Rinominata mentre chiede conferma".into()).unwrap();
+    assert_eq!(db.write(|tx| project_chats::remove(tx, &direct_id(&a), &selected, &empty)).unwrap_err(), "conversation_changed");
+    assert_eq!(s.load_conversation(UID, "one").unwrap().messages.len(), 1, "no partial deletion");
+    let selected = preview(&args, &empty).unwrap();
+    say(&cx, "one", message("user", "Un nuovo messaggio invalida la selezione approvata", None));
+    assert_eq!(db.write(|tx| project_chats::remove(tx, &direct_id(&a), &selected, &empty)).unwrap_err(), "conversation_changed");
+    let selected = preview(&args, &empty).unwrap();
+    db.write(|tx| project_chats::remove(tx, &direct_id(&a), &selected, &empty)).unwrap();
+    assert!(s.load_conversation(UID, "one").is_err());
+    assert!(s.load_conversation(UID, "two").is_err());
+    assert!(s.load_conversation(UID, "outside").is_ok());
+    assert!(s.load_conversation(UID, &direct_id(&a)).is_ok());
+    assert_eq!(db.read(|c| c.query_row("SELECT count(*) FROM messages WHERE conversation_id IN ('one','two')", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+    assert_eq!(db.read(|c| c.query_row("SELECT count(*) FROM outbox WHERE key IN ('conversation:one','conversation:two')", [], |r| r.get::<_, i64>(0))).unwrap(), 2);
+}
+
+#[test]
+fn task_plans_and_waits_are_scoped_to_the_task_not_the_agent() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Responsabile", None);
+    let a = create(&cx, "Sviluppo", Some(&boss));
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Progetto", vec![chat("pc", Some(&a))])); Ok(()) }).unwrap();
+    let source = say(&cx, &direct, message("user", "Obiettivo diretto", None));
+    let source2 = say(&cx, "pc", message("user", "Obiettivo progetto", None));
+    let first = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Obiettivo diretto", None)).unwrap().unwrap();
+    let second = db.write(|tx| tasks::ensure(tx, &a, "pc", &source2, "Obiettivo progetto", None)).unwrap().unwrap();
+    let plan = crate::plan::apply(&[], &json!({"items":[{"id":"read","title":"Leggere","status":"done"},{"id":"write","title":"Scrivere","status":"in_progress"}]})).unwrap().0;
+    db.write(|tx| tasks::set_plan(tx, &a, &direct, &plan)).unwrap();
+    runtime::set_activity(&db, &a, json!({"kind":"working","conversation_id":"pc"})).unwrap();
+    runtime::wait_activity(&db, &direct, Some("approval")).unwrap();
+    let one = db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap();
+    let two = db.read(|c| Ok(tasks::get(c, &second))).unwrap().unwrap();
+    assert_eq!(one.plan, plan);
+    assert_eq!(one.activity["reason"], "approval", "another chat's agent activity must not hide this wait");
+    assert!(two.plan.is_empty());
+    assert_eq!(two.activity["kind"], "working");
+    let (_, third) = messages::delegate(&cx, &boss, &a, "Altro obiettivo", &Provenance::default(), None).unwrap();
+    let third_id = third["id"].as_str().unwrap();
+    db.write(|tx| { tasks::activate(tx, third_id)?; tasks::set_plan(tx, &a, &direct, &[]) }).unwrap();
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().plan, plan, "an ambiguous shared plan is not copied");
+    assert!(db.read(|c| Ok(tasks::get(c, third_id))).unwrap().unwrap().plan.is_empty());
+    let board = db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap();
+    assert!(board.iter().all(|t| t["activity"]["kind"] != "working"), "a persisted working snapshot without a live turn must not spin");
+}
+
+#[test]
+fn task_feedback_preserves_failed_attempts_and_reopens_only_the_objective() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let boss = create(&cx, "Responsabile", None);
+    let report = create(&cx, "Sviluppo", Some(&boss));
+    let db = cx.db().unwrap();
+    let chat = direct_id(&boss);
+    let source = say(&cx, &chat, message("user", "Correggi il problema", None));
+    let root = db.write(|tx| tasks::ensure(tx, &boss, &chat, &source, "Correggi il problema", None)).unwrap().unwrap();
+    let (_, child) = messages::delegate(&cx, &boss, &report, "Riproduci il problema", &Provenance::default(), Some(&source)).unwrap();
+    let child_id = child["id"].as_str().unwrap();
+    db.write(|tx| { tasks::fail_chat(tx, &direct_id(&report), "model_not_found")?; messages::close_tasks(tx, &boss, &chat, "done", "Non ho finito") }).unwrap();
+    let current = || db.read(|c| Ok(tasks::get(c, &root))).unwrap().unwrap();
+    assert_eq!(current().state, "running");
+    let revision = current().revision;
+    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).err().as_deref(), Some("task_not_delivered"));
+    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "changes", " ")).err().as_deref(), Some("task_feedback_required"));
+    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "changes", "Riprendi dal caso che fallisce")).unwrap();
+    assert_eq!((current().state.as_str(), current().review.as_str()), ("queued", "changes_requested"));
+    let previous = db.read(|c| Ok(tasks::get(c, child_id))).unwrap().unwrap();
+    assert_eq!((previous.state.as_str(), previous.review.as_str()), ("failed", "superseded"));
+    db.write(|tx| { tasks::start(tx, &boss, &chat)?; messages::close_tasks(tx, &boss, &chat, "done", "Corretto anche il caso segnalato") }).unwrap();
+    assert_eq!(current().state, "done");
+    let revision = current().revision;
+    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).unwrap();
+    let board = db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap();
+    assert_eq!(board[0]["stage"], "done");
+    assert_eq!(board[0]["needs_input"], false);
+    assert_eq!(board[0]["children"][0]["state"], "failed");
+}
+
+#[test]
+fn task_move_keeps_the_objective_and_source_and_closes_only_in_its_project() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Progetto", vec![chat("pc", Some(&a))])); Ok(()) }).unwrap();
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let source = say(&cx, &direct, message("user", "Lavora nel progetto", None));
+    let id = db.write(|tx| {
+        let id = tasks::ensure(tx, &a, &direct, &source, "Lavora nel progetto", Some("Correggere il salvataggio"))?.unwrap();
+        tasks::move_to_project(tx, &a, &direct, "pc", "p")?;
+        Ok(id)
+    }).unwrap();
+    assert!(db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Lavora nel progetto", None)).unwrap().is_none());
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Lavoro spostato")).unwrap();
+    let task = db.read(|c| Ok(tasks::get(c, &id))).unwrap().unwrap();
+    assert_eq!(task.state, "running");
+    assert_eq!(task.source_ref, source);
+    db.write(|tx| messages::close_tasks(tx, &a, "pc", "cancelled", "Interrotto")).unwrap();
+    let shown = db.read(|c| Ok(tasks::detail(c, &id, &Default::default()))).unwrap().unwrap();
+    assert_eq!(shown["state"], "cancelled");
+    assert_eq!(shown["stage"], "active");
+    assert_eq!(shown["project_name"], "Progetto");
+    assert_eq!(shown["needs_input"], true);
 }
 
 #[test]

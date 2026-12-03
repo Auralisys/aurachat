@@ -13,6 +13,8 @@ mod profile;
 mod memory;
 mod mandates;
 mod messages;
+mod project_chats;
+pub(crate) mod tasks;
 pub(crate) mod mentions;
 pub(crate) mod assign;
 mod review;
@@ -70,8 +72,16 @@ CREATE TABLE IF NOT EXISTS agent_tasks(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, from_agent TEXT, title TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'queued', project_id TEXT, conversation_id TEXT, note TEXT,
   message_id TEXT, kind TEXT NOT NULL DEFAULT 'message',
+  parent_id TEXT, source_ref TEXT NOT NULL DEFAULT '{}',
+  review TEXT NOT NULL DEFAULT 'pending', revision INTEGER NOT NULL DEFAULT 1,
+  plan TEXT NOT NULL DEFAULT '[]', activity TEXT NOT NULL DEFAULT '{"kind":"idle"}',
+  result TEXT NOT NULL DEFAULT '', reviewed_at INTEGER,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS agent_tasks_agent ON agent_tasks(agent_id, state, created_at);
+CREATE TABLE IF NOT EXISTS agent_task_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, actor TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_task_events_task ON agent_task_events(task_id, created_at);
 CREATE TABLE IF NOT EXISTS agent_timers(
   id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, kind TEXT NOT NULL, spec TEXT NOT NULL,
   next_run_at INTEGER NOT NULL, payload TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL);

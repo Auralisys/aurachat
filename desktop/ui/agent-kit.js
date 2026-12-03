@@ -92,6 +92,7 @@ function agentAvatar(agent, {size = '', presence = true, tag = 'span'} = {}) {
   }
   const dot = presence && agent?.state === 'active' ? agentPresence(agent.activity) : '';
   if (dot) {
+    avatar.classList.add(dot === 'on' ? 'is-working' : 'is-waiting');
     const mark = document.createElement('i');
     mark.className = dot === 'wait' ? 'agent-presence wait' : 'agent-presence';
     avatar.append(mark);

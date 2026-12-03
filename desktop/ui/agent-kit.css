@@ -24,6 +24,8 @@
 .agent-presence { position:absolute; right:-1px; bottom:-1px; width:12px; height:12px; border-radius:50%; border:2.5px solid var(--c-shell); background:var(--c-done); }
 .agent-presence.wait { background:var(--c-warning); }
 .agent-avatar.sm .agent-presence,.agent-avatar.xs .agent-presence { width:9px; height:9px; border-width:2px; }
+.agent-avatar.is-working::after { content:''; position:absolute; inset:-4px; border:1.5px solid transparent; border-top-color:var(--c-done); border-right-color:var(--c-done); border-radius:50%; animation:agent-spin 1.2s linear infinite; pointer-events:none; }
+.agent-avatar.is-working .agent-presence { display:none; }
 
 .agent-status { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--c-muted); }
 .agent-status.is-accent { color:var(--c-glow); }
@@ -38,4 +40,4 @@
 @keyframes agent-dot { 0%,60%,100% { opacity:.3; transform:translateY(0); } 30% { opacity:1; transform:translateY(-2px); } }
 .agent-spin { display:inline-block; width:12px; height:12px; flex:none; border-radius:50%; border:1.8px solid rgba(187,147,251,.25); border-top-color:var(--c-glow); animation:agent-spin .9s linear infinite; vertical-align:-1px; }
 @keyframes agent-spin { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion:reduce) { .agent-dots i,.agent-spin { animation:none; } .agent-dots i { opacity:.7; } }
+@media (prefers-reduced-motion:reduce) { .agent-dots i,.agent-spin,.agent-avatar.is-working::after { animation:none; } .agent-dots i { opacity:.7; } }

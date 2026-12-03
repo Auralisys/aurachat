@@ -132,6 +132,7 @@ pub fn approve_scoped(execution: &crate::permissions::Execution, action: Value, 
 }
 
 fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value) -> (bool, bool) {
+    if action["kind"] == "delete_project_chats" { return (false, false); }
     // An automatic reviewer cannot expand the chat's file-reading scope or hand over the desktop.
     if matches!(action["kind"].as_str(), Some("reference_access" | "computer")) {
         return (mode == crate::permissions::Mode::Full, false);
@@ -141,6 +142,14 @@ fn approval_policy(mode: crate::permissions::Mode, routine: bool, action: &Value
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn chat_deletion_always_requires_a_human_once() {
+        use crate::permissions::Mode;
+        for mode in [Mode::Ask, Mode::Auto, Mode::Full] {
+            for routine in [false, true] {
+                assert_eq!(approval_policy(mode, routine, &json!({"kind":"delete_project_chats"})), (false, false));
+            }
+        }
+    }
     #[test] fn external_references_require_human_consent_except_in_full_mode() {
         use crate::permissions::Mode;
         let action = json!({"kind":"reference_access","path":"reference","access":"read","scope":"chat_session"});

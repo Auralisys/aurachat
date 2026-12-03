@@ -49,7 +49,28 @@
   const changed = ids => window.__emit?.('agents-changed', {ids});
   const clone = value => structuredClone(value);
   const calls = [];
+  const objectives = [];
   const handlers = {
+    agent_tasks_list:() => clone(objectives),
+    agent_task_get:({id}) => {
+      const task = objectives.find(task => task.id === id);
+      if (!task) throw 'task_not_found';
+      return clone(task);
+    },
+    agent_task_review:({id, revision, decision, feedback}) => {
+      const task = objectives.find(task => task.id === id);
+      if (!task) throw 'task_not_found';
+      if (revision !== task.revision) throw 'task_revision_conflict';
+      if (decision === 'accept' && task.state !== 'done') throw 'task_not_delivered';
+      if (decision === 'changes' && !feedback?.trim()) throw 'task_feedback_required';
+      task.revision++;
+      Object.assign(task, decision === 'accept' ? {stage:'done', review:'accepted', reviewed_at:now} :
+        {stage:'todo', state:'queued', review:'changes_requested', plan:[], result:'', activity:{kind:'queued'}});
+      task.events ||= [];
+      task.events.push({id:task.events.length + 1, task_id:id, kind:decision === 'accept' ? 'accepted' : 'changes_requested', actor:'user', body:feedback || '', created_at:now});
+      window.__emit?.('agent-tasks-changed', {});
+      return clone(task);
+    },
     agents_list:() => clone([...agents].sort((a, b) => a.position - b.position)),
     agent_get:({id}) => {const a = find(id);return clone({agent:a, profile:profiles[id] || null, tasks:tasks[id] || [], follows:[], mandates:[], permission_mode:'ask', reports:agents.filter(x => x.reports_to === id)});},
     agent_create:({draft}) => {
@@ -89,7 +110,7 @@
     agent_permission_mode:() => 'ask',
   };
   window.__agentsFixture = {
-    now, agents, profiles, tasks, calls,
+    now, agents, profiles, tasks, objectives, calls,
     handle(cmd, args = {}) {
       if (!Object.hasOwn(handlers, cmd)) return undefined;
       calls.push([cmd, clone(args)]);

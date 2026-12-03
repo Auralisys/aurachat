@@ -1913,6 +1913,11 @@ nessun provider reale chiamato nei test.
   tool del modello (`manage_agents`, `train_agent`, `message_agent`,
   `ask_agent`, `delegate`). L'attività degli agenti esce con l'evento
   `super-agent-activity`; `agent-activity` resta dei subagenti.
+- **Turno avviato da un messaggio di agente.** `hand_to_chat` salva il messaggio
+  nella chat prima di avviare il turno, quindi `companion-started` porta
+  `keep_count` = messaggi salvati − 1: la UI tiene la cronologia precedente e
+  aggiunge il messaggio una sola volta. Senza `keep_count` la card compariva due
+  volte finché il turno non finiva (test `desktop\tests\agent-message-start.cjs`).
 - **Notifiche.** Un messaggio dell'agente nella sua chat (`post_to_direct_chat`)
   e la fine di un suo turno usano `companion::notify_agent` con nome, sigla e
   colore. Il tipo viene dalla prima scheda: `report`, `question` (domanda,
@@ -2405,3 +2410,68 @@ risposta; `agents-cards.cjs` copre il thread. Screenshot controllati. Dopo
 l'ultimo aggiustamento CSS le due suite mirate passano; passano anche tutte le
 15 suite UI di regressione eseguite (`agents-*.cjs`, `chat-reading.cjs`,
 `chat-tools.cjs`, `ui-smoke.cjs`, `permissions.cjs`, `usage-panel.cjs`).
+
+### Attività: obiettivi, deleghe e revisione umana
+
+`super_agents/tasks.rs` estende gli `agent_tasks` esistenti, senza un secondo
+database di attività. La migrazione additiva introduce `parent_id`, `source_ref`,
+`review`, `revision`, `plan`, `activity`, `result` e `reviewed_at`, oltre alla
+cronologia `agent_task_events`. La persistenza rimane nel SQLite dell'account;
+non viene aggiunta una sincronizzazione cloud dei task.
+
+L'obiettivo nasce da una richiesta reale quando l'agente pianifica, delega o
+avvia il lavoro in un progetto. `messages.rs`, `runtime.rs`, `llm.rs` e il
+dispatcher degli strumenti registrano avvio, checklist, attività, attese,
+spostamenti nel progetto e consegna. Piani e azioni vengono associati solo a
+un incarico univoco nella chat, mai copiati sugli altri task dell'agente.
+Le deleghe sono figlie dell'obiettivo; la lista espone solo le radici e il
+dettaglio contiene la famiglia e la cronologia.
+
+Lo stato di esecuzione resta distinto dalla revisione: `done` significa
+consegnato, non accettato. Solo `review=accepted` porta in **Completate**.
+Checklist incomplete o deleghe ancora aperte impediscono la consegna;
+fallimenti e annullamenti rimangono riconoscibili. Un feedback umano rimette
+in coda lo stesso obiettivo; i tentativi figli precedenti sono marcati
+`superseded`, mantenendo i loro esiti invece di trasformarli in successi.
+
+I comandi Tauri `agent_tasks_list`, `agent_task_get` e `agent_task_review`
+servono il read model e la revisione. Quest'ultima richiede attore utente,
+ID e revisione esatti; il feedback viene recapitato alla chat responsabile.
+`agent-tasks-changed`, `agents-changed` e `companion-updated` aggiornano la UI.
+Richieste asincrone e bozze sono isolate per account.
+
+`agent-tasks.js` / `agent-tasks.css` implementano sidebar, Kanban, elenco,
+ricerca e filtri. L'header riusa `section-actions`, **Tutte** e un `picker`
+con pulsante **+**: selezionare un agente apre la chat diretta per scrivere la
+richiesta, senza inviarla automaticamente. Non crea card dimostrative.
+`agentAvatar` conserva gradienti, sigle e foto reali; anello e indicatore di
+attesa dipendono dall'attività dell'incarico, non dall'attività globale.
+Il drawer modale si sovrappone da destra, preservando scroll, bozza, focus e tab.
+I conflitti di revisione richiedono una rilettura esplicita prima di inviare.
+
+### Pulizia proposta dagli agenti
+
+`super_agents/project_chats.rs` aggiunge `list_project_chats` (pagine di 50,
+con indicazione dei task e dello stato occupato) e `delete_project_chats`.
+Non esiste un archivio ripristinabile: la risposta di discovery espone
+`archive_supported:false` e il consenso parla di cancellazione.
+
+La proposta contiene 1–20 ID dello stesso progetto. Sono rifiutate chat
+correnti, speciali o con turni/task ancora attivi. `Selection` fissa progetto,
+titoli, revisioni, timestamp e agente delle chat. Il consenso è sempre umano e
+singolo, anche in Full; non può essere sostituito dal reviewer automatico o
+da una concessione per tutta la sessione.
+
+Dopo l'approvazione vengono ricontrollati esecuzione, account, selezione e
+attività sotto i lock di salvataggio e dei turni. La transazione fallisce
+integralmente se un bersaglio è cambiato. Si riusa
+`store::tombstone_conversation`, con rimozione dei messaggi/FTS e outbox;
+i seguiti vengono fermati, i timer relativi rimossi e cache/riferimenti
+aggiornati. Nessun file del progetto viene cancellato. `permissions.js` e
+`mobile/lib/consent_card.dart` mostrano l'elenco esatto e l'avviso irreversibile.
+
+Le verifiche usano DB temporanei e fixture: test Rust `super_agents`,
+`localdb`, `approvals`; UI `agents-tasks.cjs` per flussi live, revisione,
+isolamento, avatar, hover/tastiera, errori e scroll reale; widget Flutter
+`mentions_test.dart` per il consenso mobile. Non è una prova con provider
+reale né una nuova installazione PROD.

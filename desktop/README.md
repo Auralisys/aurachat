@@ -2266,3 +2266,60 @@ $env:AURACHAT_DESKTOP_SMOKE='1'; & .\desktop\tests\run-native.ps1 -TestArguments
 
 La prova reale trova il campo e il pulsante tramite UI Automation, fa clic, digita
 testo Unicode e preme **Salva**; non usare la tastiera mentre è in esecuzione.
+
+## Attività dei Super agents
+
+La sezione **Attività**, sopra **Super agents**, raccoglie gli obiettivi reali:
+gli agenti li registrano quando preparano un piano, delegano o avviano un lavoro
+in un progetto. Ogni obiettivo ha una card; le deleghe e i passi della checklist
+rimangono nel dettaglio, senza moltiplicare le card della board.
+
+L'header riusa i controlli delle altre sezioni: **Tutte** azzera i filtri e apre
+la board; **+** permette di scegliere un Super agent e apre la sua chat diretta,
+dove scrivere la nuova richiesta. Non invia messaggi e non crea card vuote.
+Il selettore mostra gli avatar reali e distingue gli agenti in pausa o fermati;
+senza agenti propone di crearne uno. I controlli compaiono all'hover o al focus
+da tastiera e restano disponibili sui dispositivi senza hover.
+
+Il flusso è **Da fare → In corso → Da verificare → Completate**. La consegna
+dell'agente arriva in **Da verificare**: solo l'utente può confermare il
+completamento o rimandare il lavoro con un feedback. Errori, interruzioni e
+annullamenti non diventano completamenti. Le domande e i permessi si gestiscono
+nella chat di lavoro, raggiungibile dal dettaglio.
+
+La card mostra chi sta effettivamente lavorando, la sua attività corrente e i
+passi esplicitamente registrati per quell'obiettivo. Non deduce avanzamenti
+dagli altri lavori dello stesso agente. Avatar, sigle, colori e immagini sono
+quelli del profilo; l'anello di lavoro si ferma durante le attese e alla consegna.
+Senza checklist non viene mostrata una percentuale stimata.
+
+Ricerca, filtri per progetto/agente e vista elenco usano gli stessi dati.
+Il dettaglio si sovrappone da destra senza spostare la board; gli aggiornamenti
+mantengono bozza, focus, tab e scroll. Se la revisione è cambiata durante la
+scrittura, la bozza resta disponibile e occorre rileggere la versione aggiornata
+prima di inviare. La persistenza usa il database SQLite locale dell'account:
+non è introdotta una nuova sincronizzazione cloud dei task né una board Flutter.
+
+### Pulizia delle chat di progetto
+
+I Super agents possono usare `list_project_chats` per trovare ID, titoli e
+attività collegate, poi `delete_project_chats` per proporre una selezione esatta
+di 1–20 chat dello stesso progetto. La cancellazione richiede sempre una
+conferma umana singola, anche in **Accesso completo**. Desktop e companion mobile
+mostrano progetto, titoli e ID prima di consentire l'operazione.
+
+**È una cancellazione, non un'archiviazione ripristinabile.** I file del progetto
+non vengono toccati. Sono escluse la chat corrente, quelle speciali degli agenti
+e quelle con lavoro in corso o in coda. Dopo il consenso, l'intera selezione
+viene ricontrollata: se una chat è cambiata o non è più eliminabile, non viene
+cancellata nessuna chat del gruppo. Le eliminazioni riusano tombstone e outbox
+esistenti; anche seguiti e timer delle chat eliminate vengono aggiornati.
+
+Verifiche isolate, senza modificare chat reali:
+
+```powershell
+node .\desktop\tests\agents-tasks.cjs
+& .\desktop\tests\run-native.ps1 -TestArguments @('super_agents','localdb','approvals')
+# Dalla cartella mobile:
+flutter test --no-pub test\mentions_test.dart
+```

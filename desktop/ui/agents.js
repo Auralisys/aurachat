@@ -273,10 +273,11 @@
     listen();
     if (!S.loaded && !S.loading && !S.error) load();
     renderSidebarSection();
+    window.saTasks?.sync();
   }
 
   function isOpenChatOf(agent) {
-    if (S.page) return false;
+    if (S.page || $id('view-chat')?.hidden) return false;
     const conv = activeConv();
     return !!conv && (conv.agent_id === agent.id && !followed(conv) || conv.id === agent.direct_chat_id || conv.id === agent.training_chat_id);
   }
@@ -1002,6 +1003,7 @@
   }
 
   function openPage(view = 'list') {
+    window.saTasks?.close();
     const page = $id('view-agents');
     if (!page) return;
     const wasOpen = !!S.page;
@@ -1014,6 +1016,7 @@
   }
 
   function closePage() {
+    window.saTasks?.close();
     if (!S.page) return;
     switchPage(null);S.settings = null;S.clientSel = null;S.clientNew = false;
     const page = $id('view-agents');
@@ -1622,11 +1625,12 @@
   // Custom dropdown over a native <select>: the select keeps value, options and change events for the callers,
   // the trigger takes its id (so labels and tests address it) and the list opens in the top layer, inside the window.
   let pickSeq = 0;
-  function picker(select, decorate = null) {
+  function picker(select, decorate = null, icon = null) {
     const id = select.id, menuId = `sa-pick-${++pickSeq}`;
     const label = h('span', {class:'sa-pick__label'});
-    const trigger = h('button', {type:'button', id, class:'sa-pick', role:'combobox', 'aria-haspopup':'listbox', 'aria-expanded':'false',
-      'aria-controls':menuId, 'aria-describedby':select.getAttribute('aria-describedby'), dataset:{...select.dataset}}, label);
+    const trigger = h('button', {type:'button', id, class:icon ? 'sa-icon-btn' : 'sa-pick', role:'combobox', 'aria-haspopup':'listbox', 'aria-expanded':'false',
+      'aria-controls':menuId, 'aria-describedby':select.getAttribute('aria-describedby'),
+      'aria-label':select.getAttribute('aria-label'), 'aria-labelledby':select.getAttribute('aria-labelledby'), dataset:{...select.dataset}}, icon ? ic(icon) : label);
     const menu = h('div', {id:menuId, class:'sa-pick-menu', role:'listbox', popover:'manual', onmousedown:event => event.preventDefault()});
     select.id = `${id}-native`;
     select.hidden = true;
@@ -1669,10 +1673,10 @@
       }
     };
     const place = () => {
-      const r = trigger.closest('.sa-input').getBoundingClientRect(), gap = 6, pad = 8;
+      const r = (icon ? trigger : trigger.closest('.sa-input')).getBoundingClientRect(), gap = 6, pad = 8;
       const below = innerHeight - r.bottom - gap - pad, above = r.top - gap - pad;
       const down = Math.min(menu.scrollHeight, 320) <= below || below >= above;
-      Object.assign(menu.style, {minWidth:`${r.width}px`, maxHeight:`${Math.max(96, Math.min(320, down ? below : above))}px`, transformOrigin:down ? '50% 0' : '50% 100%'});
+      Object.assign(menu.style, {minWidth:`${Math.max(r.width, icon ? 180 : 0)}px`, maxHeight:`${Math.max(96, Math.min(320, down ? below : above))}px`, transformOrigin:down ? '50% 0' : '50% 100%'});
       menu.style.left = `${Math.max(pad, Math.min(r.left, innerWidth - menu.offsetWidth - pad))}px`;
       menu.style.top = `${down ? r.bottom + gap : Math.max(pad, r.top - gap - menu.offsetHeight)}px`;
     };
@@ -1726,7 +1730,7 @@
       else if (printable) seek(key);
     });
     paint();
-    return h('div', {class:'sa-input sa-select'}, trigger, select, ic('down'), menu);
+    return h('div', {class:icon ? 'sa-pick-action' : 'sa-input sa-select'}, trigger, select, icon ? null : ic('down'), menu);
   }
 
   function bossLabel(option, max) {
@@ -2239,6 +2243,7 @@
     }
     S.typingMoved = false;
     refreshCards();
+    window.saTasks?.render();
   }
 
   function refresh() {
@@ -2266,7 +2271,7 @@
     // Shared helpers for agent-cards.js.
     ui:{
       h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,
-      reportNote, noteKind, clampedText,
+      reportNote, noteKind, clampedText, picker, withFocus,
       packageById:id => need(S.misc, `package:${id}`, () => call('agent_package_get', {package_id:id})),
       refreshPackage:id => {S.misc.delete(`package:${id}`);queueRender();},
       // `@` mentions (mentions.js): the roster the sidebar already shows, deleted agents excluded by agents_list.

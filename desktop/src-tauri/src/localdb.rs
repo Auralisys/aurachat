@@ -37,7 +37,13 @@ CREATE TABLE IF NOT EXISTS permissions(scope TEXT PRIMARY KEY, mode TEXT NOT NUL
 fn schemas() -> [&'static str; 3] { [CORE_SCHEMA, crate::super_agents::SCHEMA, crate::registry::SCHEMA] }
 
 /// Columns added after their table shipped: `CREATE TABLE IF NOT EXISTS` never adds them to an existing file.
-const ADDED_COLUMNS: [(&str, &str, &str); 2] = [("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''"), ("agents", "tags", "TEXT NOT NULL DEFAULT '[]'")];
+const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''"), ("agents", "tags", "TEXT NOT NULL DEFAULT '[]'"),
+    ("agent_tasks", "parent_id", "TEXT"), ("agent_tasks", "source_ref", "TEXT NOT NULL DEFAULT '{}'"),
+    ("agent_tasks", "review", "TEXT NOT NULL DEFAULT 'pending'"), ("agent_tasks", "revision", "INTEGER NOT NULL DEFAULT 1"),
+    ("agent_tasks", "plan", "TEXT NOT NULL DEFAULT '[]'"), ("agent_tasks", "activity", "TEXT NOT NULL DEFAULT '{\"kind\":\"idle\"}'"),
+    ("agent_tasks", "result", "TEXT NOT NULL DEFAULT ''"), ("agent_tasks", "reviewed_at", "INTEGER"),
+];
 
 pub struct LocalDb { conn: Mutex<Connection>, pub path: PathBuf }
 
@@ -108,6 +114,33 @@ pub fn sql<T>(result: rusqlite::Result<T>) -> Result<T, String> { result.map_err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_review_migrates_old_tasks_and_survives_reopening() {
+        let dir = std::env::temp_dir().join(crate::super_agents::new_id("aurachat-task-migration-"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aurachat.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch("CREATE TABLE agent_tasks(
+            id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, from_agent TEXT, title TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'queued', project_id TEXT, conversation_id TEXT, note TEXT,
+            message_id TEXT, kind TEXT NOT NULL DEFAULT 'message', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            INSERT INTO agent_tasks(id,agent_id,title,state,created_at,updated_at) VALUES('legacy','a','Consegna precedente','done',1,1);").unwrap();
+        drop(old);
+        let db = LocalDb::open(&path).unwrap();
+        let task = db.read(|c| Ok(crate::super_agents::tasks::get(c, "legacy"))).unwrap().unwrap();
+        assert_eq!(task.review, "pending", "past execution success is not human acceptance");
+        assert!(task.plan.is_empty());
+        db.write(|tx| crate::super_agents::tasks::review(tx, &crate::super_agents::Actor::User, "legacy", task.revision, "accept", "")).unwrap();
+        drop(db);
+        let reopened = LocalDb::open(&path).unwrap();
+        let task = reopened.read(|c| Ok(crate::super_agents::tasks::get(c, "legacy"))).unwrap().unwrap();
+        assert_eq!(task.review, "accepted");
+        assert!(task.reviewed_at.is_some());
+        assert_eq!(task.title, "Consegna precedente");
+        drop(reopened);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn file_database_uses_wal_and_rolls_back_failed_writes() {

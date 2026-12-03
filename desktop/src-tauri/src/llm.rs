@@ -1126,7 +1126,7 @@ pub async fn chat_completion_steered(
         let at = history.iter().rposition(|m| m["role"] == "user").unwrap_or(history.len());
         history.insert(at, serde_json::json!({"role":"system","content":clock_note(&chrono::Local::now())}));
     }
-    let plan = runtime.is_some().then(|| crate::plan::current(messages));
+    let plan = runtime.as_ref().map(|runtime| crate::super_agents::runtime::initial_plan(runtime, crate::plan::current(messages))).transpose()?;
     if runtime.is_some() {
         history.insert(0, serde_json::json!({"role":"system","content":"Use ask_user for interactive questions and decisions. For multiple questions whose text/options are already known, send ONE call with questions:[{question,choices,multi_select},...] so the UI moves between them locally and returns all answers together. Never split a known questionnaire into one tool call per question. Only genuinely dependent questions requiring earlier answers need a new call; optional step:{current,total} marks those. UI supplies custom answers, Skip, Discuss and close. Do not add them as choices. Ambiguous custom answers require clarification; skipped or unasked questions are not approved. Discuss pauses the planned action. Respect the exact answers. A compact user message summarizing the questionnaire is added automatically; do not repeat it unnecessarily."}));
         history.insert(0, serde_json::json!({"role":"system","content":crate::plan::GUIDANCE}));
@@ -1609,11 +1609,16 @@ impl Completion<'_> {
                     } else if name == crate::plan::ACTION && plan.is_some() {
                         match crate::plan::apply(plan.as_deref().unwrap_or_default(),&parsed) {
                             Ok((updated,notes)) => {
-                                tool_event["plan"] = serde_json::json!(updated);
-                                let summary = crate::plan::summary(&updated,&notes);
-                                if let Some(runtime) = &self.runtime { crate::super_agents::runtime::plan_progress(runtime,&updated); } // v3:agents
-                                plan = Some(updated);
-                                summary
+                                let saved = self.runtime.as_ref().map(|runtime| crate::super_agents::runtime::plan_progress(runtime,&updated)).transpose();
+                                match saved {
+                                    Ok(_) => {
+                                        tool_event["plan"] = serde_json::json!(updated);
+                                        let summary = crate::plan::summary(&updated,&notes);
+                                        plan = Some(updated);
+                                        summary
+                                    }
+                                    Err(error) => serde_json::json!({"error":error}),
+                                }
                             }
                             Err(error) => serde_json::json!({"error":error}),
                         }

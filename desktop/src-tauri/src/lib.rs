@@ -861,6 +861,7 @@ async fn chat_inner(
             let mut content = entry["text"].as_str().unwrap_or("").to_string();content.push_str(text);entry["text"] = content.into();
         } else if action == "__activity" {
             if let Ok(mut event) = serde_json::from_str::<serde_json::Value>(text) {
+                super_agents::runtime::task_tool_progress(&app, &uid, &conversation_id, &event);
                 event["offset"] = content_offset.load(std::sync::atomic::Ordering::Relaxed).into();
                 if let Some(previous) = events.iter_mut().find(|e| (e["kind"] == "tool" || e["kind"] == "card") && e["kind"] == event["kind"] && e["id"] == event["id"]) { *previous = event; }
                 else { events.push(event); }
@@ -1866,6 +1867,7 @@ pub fn run() {
             ,pause_dictation_media, resume_dictation_media
             // v3:agents
             ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agent_release_chat, super_agents::commands::agent_close_session, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject, super_agents::commands::clients_list, super_agents::commands::client_create, super_agents::commands::client_update, super_agents::commands::client_delete, super_agents::commands::client_trait_delete, super_agents::commands::client_unlink
+            ,super_agents::commands::agent_tasks_list, super_agents::commands::agent_task_get, super_agents::commands::agent_task_review
             // v3:grill
             ,grill::grill_nodes, grill::grill_node_update
             // v3:registry

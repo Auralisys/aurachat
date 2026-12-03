@@ -204,7 +204,40 @@ void main() {
     decisions.clear();
     await show('shell');
     expect(find.text('Consenti per 10 minuti'), findsNothing);
-    await tester.tap(find.text('Consenti una volta'));
+    await tester.tap(find.byKey(const ValueKey('consent-once')));
+    expect(decisions, [(true, null)]);
+  });
+
+  testWidgets('chat deletion names exact chats with a one-shot decision', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final decisions = <(bool, String?)>[];
+    await tester.pumpWidget(
+      _host(
+        ConsentCard(
+          approval: {
+            'id': 'delete',
+            'action': {
+              'kind': 'delete_project_chats',
+              'project': 'Progetto di prova',
+              'chats': [
+                {'id': 'one', 'title': 'Analisi turni'},
+                {'id': 'two', 'title': 'Revisione finale'},
+              ],
+            },
+          },
+          onDecide: (allow, scope) => decisions.add((allow, scope)),
+        ),
+      ),
+    );
+    expect(find.text('Analisi turni (one)'), findsOneWidget);
+    expect(find.text('Revisione finale (two)'), findsOneWidget);
+    expect(find.textContaining('Non è un’archiviazione'), findsOneWidget);
+    expect(find.text('Consenti per questa chat'), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('consent-once')));
+    await tester.tap(find.byKey(const ValueKey('consent-once')));
     expect(decisions, [(true, null)]);
   });
 

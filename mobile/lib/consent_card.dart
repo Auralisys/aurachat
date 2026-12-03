@@ -29,11 +29,16 @@ class ConsentCard extends StatelessWidget {
     final kind = action['kind'];
     final scoped = consentKinds.contains(kind);
     final title = switch (kind) {
+      'delete_project_chats' => 'Eliminare queste chat del progetto?',
       'reference_access' => 'Consentire la lettura del riferimento esterno?',
       'computer' => 'Consentire al modello di usare il computer?',
       _ => 'È richiesta la tua approvazione',
     };
     final description = switch (kind) {
+      'delete_project_chats' =>
+        'I messaggi saranno eliminati anche sui dispositivi sincronizzati. '
+            'Non è un’archiviazione e non è ripristinabile dall’app. '
+            'I file del progetto restano intatti.',
       'computer' =>
         'Il modello potrà vedere le finestre aperte e lo schermo del computer '
             'e usare mouse e tastiera nelle altre app, mai nelle finestre di AuraChat. '
@@ -144,6 +149,21 @@ class ConsentCard extends StatelessWidget {
               ),
             ],
           ),
+          if (kind == 'delete_project_chats') ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 8),
+              child: Text(
+                '${action['project'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            for (final chat
+                in (action['chats'] as List? ?? const []).whereType<Map>())
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('${chat['title']} (${chat['id']})'),
+              ),
+          ],
           if (kind == 'reference_access' && action['path'] != null)
             Container(
               margin: const EdgeInsets.only(top: 12),
@@ -200,7 +220,11 @@ class ConsentCard extends StatelessWidget {
                 RDButton.filled(
                   key: const ValueKey('consent-once'),
                   onPressed: () => onDecide(true, null),
-                  child: const Text('Consenti una volta'),
+                  child: Text(
+                    kind == 'delete_project_chats'
+                        ? 'Elimina queste chat'
+                        : 'Consenti una volta',
+                  ),
                 ),
               ],
             ),

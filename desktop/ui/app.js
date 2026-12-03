@@ -2888,7 +2888,10 @@ function setupShell() {
     }
   });
   $('.sidebar').addEventListener('click', event => {
-    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all')) setSidebar(true); // v3:ui-a
+    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all,#at-all,.at-nav')) setSidebar(true); // v3:ui-a
+  });
+  $('.sidebar').addEventListener('change', event => {
+    if (compact.matches && event.target.id === 'at-new-native') setSidebar(true);
   });
   $('#nav-back').onclick = () => navigateHistory(-1);
   $('#nav-forward').onclick = () => navigateHistory(1);

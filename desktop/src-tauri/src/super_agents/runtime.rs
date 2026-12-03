@@ -96,18 +96,50 @@ pub(crate) fn plan_activity(db: &LocalDb, conversation: &str, plan: &[crate::pla
 }
 
 /// `llm.rs` hook after each `update_plan` of a turn.
-pub fn plan_progress(runtime: &crate::agent_runs::Runtime, plan: &[crate::plan::Item]) {
-    let Ok(db) = runtime.app.state::<crate::AppState>().store.db(&runtime.owner) else { return };
-    match plan_activity(&db, &runtime.conversation, plan) {
-        Ok(Some((agent, activity))) => emit_activity(&runtime.app, &agent, &activity),
-        Ok(None) => {}
-        Err(error) => eprintln!("Super agent activity: {error}"),
+pub fn plan_progress(runtime: &crate::agent_runs::Runtime, plan: &[crate::plan::Item]) -> Result<(), String> {
+    let db = runtime.app.state::<crate::AppState>().store.db(&runtime.owner)?;
+    if let Some(Seat::Agent(agent)) = db.read(|c| seat(c, &runtime.conversation))? {
+        db.write(|tx| {
+            if !plan.is_empty() {
+                super::tasks::ensure(tx, &agent, &runtime.conversation, &super::tools::current_request(&runtime.owner, &runtime.conversation),
+                    &runtime.execution.intent, None)?;
+            }
+            super::tasks::set_plan(tx, &agent, &runtime.conversation, plan)
+        })?;
+        super::tasks::changed(&runtime.app);
     }
+    if let Some((agent, activity)) = plan_activity(&db, &runtime.conversation, plan)? { emit_activity(&runtime.app, &agent, &activity); }
+    Ok(())
+}
+
+/// A task never inherits the plan of an earlier objective in the same direct chat.
+pub fn initial_plan(runtime: &crate::agent_runs::Runtime, fallback: Vec<crate::plan::Item>) -> Result<Vec<crate::plan::Item>, String> {
+    let db = runtime.app.state::<crate::AppState>().store.db(&runtime.owner)?;
+    match db.read(|c| seat(c, &runtime.conversation))? {
+        Some(Seat::Agent(agent)) => Ok(db.read(|c| super::tasks::single(c, &agent, &runtime.conversation))?.map(|task| task.plan).unwrap_or_default()),
+        _ => Ok(fallback),
+    }
+}
+
+pub fn task_tool_progress(app: &tauri::AppHandle, owner: &str, conversation: &str, event: &Value) {
+    let Some(action) = event["action"].as_str().filter(|_| event["kind"] == "tool") else { return };
+    let result = (|| {
+        let db = app.state::<crate::AppState>().store.db(owner)?;
+        if let Some(Seat::Agent(agent)) = db.read(|c| seat(c, conversation))? {
+            db.write(|tx| super::tasks::tool(tx, &agent, conversation, action, event["status"] == "running"))?;
+            super::tasks::changed(app);
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(error) = result { eprintln!("Super agent task activity: {error}"); }
 }
 
 /// While the agent's turn waits for the user (`approval` or `question`) it is shown waiting; it is
 /// working again when nothing is pending.
 pub(crate) fn wait_activity(db: &LocalDb, conversation: &str, pending: Option<&str>) -> Result<Option<(String, Value)>, String> {
+    if let Some(Seat::Agent(agent)) = db.read(|c| seat(c, conversation))? {
+        db.write(|tx| super::tasks::wait(tx, &agent, conversation, pending))?;
+    }
     let Some((agent, activity)) = working_in(db, conversation)? else { return Ok(None) };
     let next = match pending {
         Some(reason) if activity["kind"] != "waiting" || activity["reason"] != reason => json!({"kind": "waiting", "reason": reason, "conversation_id": conversation, "since": now()}),
@@ -135,6 +167,7 @@ pub(crate) fn watch(app: &tauri::AppHandle) {
                 Ok(None) => {}
                 Err(error) => eprintln!("Super agent activity: {error}"),
             }
+            super::tasks::changed(&app_handle);
         });
     }
 }
@@ -215,10 +248,9 @@ impl AgentTurn {
                 if let (Some(app), Ok(activity)) = (&app, db.read(|c| current(c, &agent))) { emit_activity(app, &agent, &activity); }
                 return Err(error);
             }
-            db.write(|tx| sql(tx.execute("UPDATE agent_tasks SET state='running', updated_at=?2 WHERE agent_id=?1 AND state='queued' AND coalesce(conversation_id, ?4)=?3",
-                rusqlite::params![agent, now(), conversation, direct_id(&agent)])).map(|_| ()))?;
+            db.write(|tx| super::tasks::start(tx, &agent, conversation))?;
             let activity = set_activity(&db, &agent, json!({"kind":"working","conversation_id":conversation,"since":now()}))?;
-            if let Some(app) = &app { emit_activity(app, &agent, &activity); }
+            if let Some(app) = &app { emit_activity(app, &agent, &activity); super::tasks::changed(app); }
             super::messages::enter(owner, conversation);
             *ACTIVE.lock().unwrap().entry((owner.to_string(), agent.clone())).or_insert(0) += 1;
         }
@@ -262,6 +294,7 @@ impl AgentTurn {
     }
 
     fn idle(&self) {
+        if let Some(app) = &self.app { super::tasks::changed(app); }
         super::messages::leave(&self.owner, &self.conversation);
         {
             let mut active = ACTIVE.lock().unwrap();
@@ -280,7 +313,11 @@ static ACTIVE: std::sync::Mutex<std::collections::BTreeMap<(String, String), usi
 impl Drop for AgentTurn {
     fn drop(&mut self) {
         if self.finished || !self.acting { return; }
-        let _ = self.db.write(|tx| super::messages::close_tasks(tx, &self.agent, &self.conversation, "failed", "").map(|_| ()));
+        match (self.db.write(|tx| super::messages::close_tasks(tx, &self.agent, &self.conversation, "failed", "")), &self.app) {
+            (Ok(reports), Some(app)) => for sent in reports { super::messages::deliver_later(app, &self.owner, sent); },
+            (Err(error), _) => eprintln!("Super agent task: {error}"),
+            _ => {}
+        }
         self.idle();
     }
 }
@@ -322,7 +359,12 @@ pub(crate) fn context_for(c: &Connection, conversation: &str, query: &str, proje
         Seat::Training(a) => (a.as_str(), true),
     };
     let Some(mut system) = agent_text(c, agent, training)? else { return Ok(None) };
-    if !training { system.push_str(&flow_text(c, agent, conversation)?); }
+    if !training {
+        system.push_str(&flow_text(c, agent, conversation)?);
+        system.push_str("\n\nActivities tracks concrete objectives automatically from delegations, project tasks and update_plan. \
+            Use update_plan for real multi-step work, not casual answers; its steps stay inside one objective. Keep it current and finish the steps before delivering. \
+            A final reply delivers the result for human review; only the user can confirm completion or request changes. Never claim human acceptance.");
+    }
     system.push_str(&tagged_text(c, tagged, !training)?);
     let memories = super::memory::search(c, agent, Some(query), project.or(tagged.first().map(String::as_str)), 8)?;
     let mut memory = (!memories.is_empty()).then(|| {
