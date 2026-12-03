@@ -2214,12 +2214,19 @@ convince, cosa lo irrita. I dati restano locali e non vanno sul cloud.
   progetti in gioco (quello della chat, poi quelli taggati), poi quelli
   nominati nel messaggio (parole di almeno 4 lettere). Serve a impostare
   proposte e messaggi; l'agente non lo cita al cliente.
-- **Comandi.** `clients_list`, `client_update` (nome e ruolo;
-  `invalid_name`, `client_exists`), `client_delete`, `client_trait_delete`,
-  `client_unlink`. Non esiste la creazione manuale.
+- **Comandi.** `clients_list`, `client_create` (nome e ruolo, aggiunta a
+  mano; `created_by` vuoto), `client_update` (nome e ruolo), `client_delete`,
+  `client_trait_delete`, `client_unlink`. Creazione e modifica rifiutano con
+  `invalid_name` il nome vuoto e con `client_exists` quello di un altro
+  cliente attivo (maiuscole ignorate); il nome di un cliente eliminato torna
+  libero. Il cliente aggiunto a mano viene poi trovato per nome dagli agenti,
+  che gli collegano progetti e osservazioni.
 - **Interfaccia.** Pagina Super agents, terza vista «Clienti» (`agents.js`,
-  icona `contact`). La barra mostra una nota al posto dei filtri e nasconde
-  «Nuovo agente». La ricerca trova nome, ruolo e nome del progetto. Ogni riga
+  icona `contact`). La barra mostra una nota al posto dei filtri; il pulsante
+  principale diventa «Nuovo cliente» e apre il pannello di creazione (Nome,
+  Ruolo, «Aggiungi cliente» o Invio, Esc chiude). Dopo la creazione si apre il
+  profilo del nuovo cliente. I progetti non si collegano a mano. La ricerca
+  trova nome, ruolo e nome del progetto. Ogni riga
   mostra iniziali, nome, ruolo, l'osservazione più recente, i progetti, il
   numero di osservazioni e l'ultimo aggiornamento. «N nuove» conta le
   osservazioni arrivate dopo l'ultima uscita dalla vista

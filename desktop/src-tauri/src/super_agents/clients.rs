@@ -2,7 +2,7 @@
 //! When an agent's turn ends and its chat stays quiet, a background observer (the same agent on its
 //! own model, in parallel with its work) reads the new user messages and records behaviour traits,
 //! never decisions or facts, and links each client to the projects they are the client of. The user
-//! inspects and corrects the profiles; nothing is added by hand.
+//! inspects and corrects the profiles and may add a client by hand, which the observer then fills in.
 use super::mentions::{clip, reach, recent, Reach};
 use super::{new_id, now, runtime};
 use crate::localdb::sql;
@@ -268,13 +268,28 @@ pub(crate) fn list(c: &Connection) -> rusqlite::Result<Vec<Value>> {
     Ok(out)
 }
 
+/// A valid name that no other active client has.
+fn free_name(tx: &Connection, name: &str, id: &str) -> Result<String, String> {
+    let name = line(&json!(name), NAME_CHARS);
+    if name.is_empty() { return Err("invalid_name".into()); }
+    let taken: bool = sql(tx.query_row("SELECT 1 FROM clients WHERE lower(name)=lower(?1) AND id<>?2 AND deleted_at IS NULL", params![name, id], |_| Ok(true)).optional())?.is_some();
+    if taken { return Err("client_exists".into()); }
+    Ok(name)
+}
+
+/// A client the user adds by hand; the observer finds it by name or id and links its projects and traits.
+pub(crate) fn create(tx: &Connection, name: &str, role: &str) -> Result<String, String> {
+    let name = free_name(tx, name, "")?;
+    let id = new_id("client");
+    sql(tx.execute("INSERT INTO clients(id,name,role,created_by,created_at,updated_at) VALUES(?1,?2,?3,NULL,?4,?4)",
+        params![id, name, line(&json!(role), NAME_CHARS), now()]))?;
+    Ok(id)
+}
+
 /// The user's corrections: name and role.
 pub(crate) fn update(tx: &Connection, id: &str, name: Option<&str>, role: Option<&str>) -> Result<(), String> {
     if let Some(name) = name {
-        let name = line(&json!(name), NAME_CHARS);
-        if name.is_empty() { return Err("invalid_name".into()); }
-        let taken: bool = sql(tx.query_row("SELECT 1 FROM clients WHERE lower(name)=lower(?1) AND id<>?2 AND deleted_at IS NULL", params![name, id], |_| Ok(true)).optional())?.is_some();
-        if taken { return Err("client_exists".into()); }
+        let name = free_name(tx, name, id)?;
         sql(tx.execute("UPDATE clients SET name=?2 WHERE id=?1", params![id, name]))?;
     }
     if let Some(role) = role { sql(tx.execute("UPDATE clients SET role=?2 WHERE id=?1", params![id, line(&json!(role), NAME_CHARS)]))?; }

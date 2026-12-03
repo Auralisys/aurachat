@@ -1052,7 +1052,7 @@ fn tagged_projects_reach_the_agent_context() {
 
 #[test]
 fn the_client_registry_records_behaviour_within_limits() {
-    use super::clients::{apply, context_text, delete, delete_trait, list, parse, unlink};
+    use super::clients::{apply, context_text, create, delete, delete_trait, list, parse, unlink};
     let s = store();
     let cx = Ctx::new(&s, UID);
     s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Centro cinofilo", vec![chat("pc", None)])); Ok(()) }).unwrap();
@@ -1105,5 +1105,14 @@ fn the_client_registry_records_behaviour_within_limits() {
     db.write(|tx| delete(tx, &id)).unwrap();
     assert!(run(json!({"clients": [{"name": "Arianna", "traits": [{"aspect": "convinces", "body": "Le demo dal vivo"}]}]})).is_empty());
     assert!(all().is_empty());
+
+    // By hand: a valid, free name (a deleted client's name is free again); the observer then finds it by name and fills it in.
+    assert_eq!(db.write(|tx| create(tx, "  ", "")).unwrap_err(), "invalid_name");
+    let manual = db.write(|tx| create(tx, " arianna ", "CEO")).unwrap();
+    assert_eq!(db.write(|tx| create(tx, "ARIANNA", "")).unwrap_err(), "client_exists");
+    assert_eq!(run(json!({"clients": [{"name": "Arianna", "role": "titolare", "projects": ["p"], "traits": [{"aspect": "convinces", "body": "Le demo dal vivo"}]}]})), vec![manual.clone()]);
+    let client = &all()[0];
+    assert_eq!((client["id"].as_str(), client["name"].as_str(), client["role"].as_str(), &client["created_by"], &client["projects"], client["traits"].as_array().unwrap().len()),
+        (Some(manual.as_str()), Some("arianna"), Some("CEO"), &Value::Null, &json!(["p"]), 1));
     assert_eq!(parse("niente"), Value::Null);
 }

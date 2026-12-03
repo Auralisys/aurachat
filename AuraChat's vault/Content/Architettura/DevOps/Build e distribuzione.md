@@ -273,6 +273,31 @@ terminato con codice `0`. Dopo l’aggiornamento:
 Solo installazione locale: nessuna release pubblicata sull’updater. Le modifiche
 mobile sono nel repository ma non distribuite sui telefoni.
 
+### Clienti aggiunti a mano — Windows 0.1.10 — 3 dicembre 2026
+
+Aggiornata su questo PC la **0.1.9 alla 0.1.10**. Novità: nella vista Clienti
+dei Super agents il pulsante «Nuovo cliente» crea un cliente a mano con nome e
+ruolo (`client_create`), poi ne apre il profilo. Dettagli in
+[[Desktop gateway - Tauri]].
+
+Verifiche prima della build: test Rust `super_agents` 40 passati; suite UI
+`agents-clients`, `agents-org`, `agents-roster`, `agents-cards`,
+`agents-settings`, `agents-sidebar`, `agents-project-tag` e `ui-smoke` passate.
+
+Installer x64 e firma updater sono sul Desktop. Prima dell’aggiornamento è
+stato terminato il processo dell’app. L’aggiornamento NSIS silenzioso è
+terminato con codice `0`. Dopo l’aggiornamento:
+- eseguibile e registro indicano `0.1.10`;
+- `DirectML.dll` è presente;
+- la finestra riaperta risponde.
+
+- SHA-256 di `AuraChat_0.1.10_x64-setup.exe` (uguale alla ricevuta di build):
+  `27064b816353a23b542ad5d11c20e5f57b3bdee5418c4bc9d84581cf4d0da5ed`.
+- SHA-256 di `%LOCALAPPDATA%\AuraChat\aurachat.exe` installato:
+  `a5a858174f1fc296359dea5e5d70cc0282fa984029adbc7e387843e22aa4dec6`.
+
+Solo installazione locale: nessuna release pubblicata sull’updater.
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows

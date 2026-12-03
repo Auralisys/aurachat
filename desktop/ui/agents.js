@@ -87,7 +87,7 @@
   // ===== State =====
   const S = {
     agents:[], loaded:false, loading:false, error:'', owner:undefined, seq:0, listening:false, reloadTimer:0, frame:0,
-    page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined, clientSel:null, clientsSeen:0,
+    page:null, filter:'all', query:'', settings:null, orgSel:null, activeKey:undefined, clientSel:null, clientNew:false, clientsSeen:0,
     details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(), clients:new Map(),
     sessionOpen:null, sessionCards:new Map(), sessionCardsFor:null, sessionBar:null, sessionFocus:null, closingSession:false,
   };
@@ -253,7 +253,7 @@
                 oninput:event => {S.query = event.target.value;renderPage();},
                 onkeydown:event => {if (event.key === 'Escape' && event.target.value) {event.stopPropagation();event.target.value = '';S.query = '';renderPage();}}})),
             h('button', {type:'button', class:'sa-btn ghost', id:'sa-team', 'data-i18n-title':'agents.team', 'data-i18n-aria-label':'agents.team', onclick:() => openTeamChat()}, ic('users'), h('span', {'data-i18n':'agents.team'})),
-            h('button', {type:'button', class:'sa-btn primary', id:'sa-create', onclick:() => openCreate()}, ic('plus'), h('span', {'data-i18n':'agents.new'}))),
+            h('button', {type:'button', class:'sa-btn primary', id:'sa-create', onclick:() => S.page === 'clients' ? openClientCreate() : openCreate()}, ic('plus'), h('span', {'data-i18n':'agents.new'}))),
           h('div', {class:'sa-roster__bar', id:'sa-bar'}),
           h('div', {class:'sa-roster__body', id:'sa-body'})),
         h('aside', {class:'sa-side', id:'sa-side', hidden:true, onkeydown:sideKeys})));
@@ -882,7 +882,7 @@
       if (S.page === 'clients' && next !== 'clients') localStorage.setItem(CLIENTS_SEEN, String(Date.now()));
       if (next === 'clients' && S.page !== 'clients') S.clientsSeen = Number(localStorage.getItem(CLIENTS_SEEN)) || 0;
     } catch {}
-    if (next === 'clients') S.settings = null;
+    if (next === 'clients') S.settings = null; else S.clientNew = false;
     S.page = next;
   }
 
@@ -900,7 +900,7 @@
 
   function closePage() {
     if (!S.page) return;
-    switchPage(null);S.settings = null;S.clientSel = null;
+    switchPage(null);S.settings = null;S.clientSel = null;S.clientNew = false;
     const page = $id('view-agents');
     if (page) page.hidden = true;
     if ($id('view-onboarding')?.hidden) $id('view-chat').hidden = false;
@@ -931,7 +931,7 @@
   function sideKeys(event) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (S.settings) {event.preventDefault();closeSettings();}
-    else if (S.page === 'clients' && S.clientSel) {event.preventDefault();closeClient();}
+    else if (S.page === 'clients' && (S.clientSel || S.clientNew)) {event.preventDefault();closeClient();}
   }
 
   function pageError(message) {
@@ -985,7 +985,10 @@
     }
     search.placeholder = tx(S.page === 'clients' ? 'agents.clients.search_placeholder' : 'agents.search.placeholder');
     if (search.value !== S.query) search.value = S.query;
-    $id('sa-create').hidden = S.page === 'clients';
+    // On «Clienti» the primary action adds a client by hand instead of an agent.
+    const createLabel = $id('sa-create').querySelector('span');
+    const createKey = S.page === 'clients' ? 'agents.clients.add' : 'agents.new';
+    if (createLabel.dataset.i18n !== createKey) {createLabel.dataset.i18n = createKey;createLabel.textContent = tx(createKey);}
     renderBar(c);
     const body = $id('sa-body');
     withFocus(body, () => body.replaceChildren(S.page === 'org' ? orgBody() : S.page === 'clients' ? clientsBody() : listBody()));
@@ -1146,7 +1149,7 @@
     saved._timer = setTimeout(() => {saved.textContent = '';}, 1800);
   }
 
-  // ===== Clienti: the client registry the agents keep (the user only inspects and corrects it) =====
+  // ===== Clienti: the client registry the agents keep (the user inspects, corrects and may add to it) =====
   const CLIENT_ASPECTS = ['decisions', 'communication', 'convinces', 'irritates'];
   // Kept apart from S.misc: agent events clear that cache and the list would flash its skeleton.
   const clientList = () => need(S.clients, 'all', () => call('clients_list'));
@@ -1202,14 +1205,62 @@
 
   function selectClient(id) {
     S.clientSel = S.clientSel === id ? null : id;
+    S.clientNew = false;
     renderPage();
   }
 
-  function closeClient() {
-    const id = S.clientSel;
-    S.clientSel = null;
+  function openClientCreate() {
+    S.clientNew = true;S.clientSel = null;
     renderPage();
-    (id && document.querySelector(`[data-sa-key="client-${CSS.escape(id)}"]`) || $id('sa-page-title'))?.focus({preventScroll:true});
+    $id('sa-cl-name')?.focus();
+  }
+
+  function closeClient() {
+    const id = S.clientSel, draft = S.clientNew;
+    S.clientSel = null;S.clientNew = false;
+    renderPage();
+    (draft ? $id('sa-create') : id && document.querySelector(`[data-sa-key="client-${CSS.escape(id)}"]`) || $id('sa-page-title'))?.focus({preventScroll:true});
+  }
+
+  // «Nuovo cliente»: name and role only; the agents link the projects and record how the client behaves.
+  function buildClientCreate(side) {
+    if (side._key === 'client:new') return;
+    side._key = 'client:new';side._sig = '';side._sync = null;
+    side.className = 'sa-side is-client';
+    side.hidden = false;
+    side.setAttribute('aria-labelledby', 'sa-cl-title');
+    const nameIn = h('input', {id:'sa-cl-name', autocomplete:'off', dataset:{saKey:'cl-name'}});
+    const roleIn = h('input', {id:'sa-cl-role', autocomplete:'off', placeholder:tx('agents.clients.role_placeholder'), dataset:{saKey:'cl-role'}});
+    const nameWrap = h('div', {class:'sa-input'}, nameIn), roleWrap = h('div', {class:'sa-input'}, roleIn);
+    const nameErr = fieldError('sa-cl-name-err'), generalErr = fieldError('sa-cl-err');
+    const createBtn = h('button', {type:'button', class:'sa-btn primary', dataset:{saKey:'cl-create'}}, ic('plus'), tx('agents.clients.create'));
+    const cancelBtn = h('button', {type:'button', class:'sa-btn ghost', dataset:{saKey:'cl-cancel'}, text:tx('agents.settings.cancel'), onclick:closeClient});
+    const submit = async () => {
+      if (createBtn.classList.contains('is-busy')) return;
+      setFieldError(nameErr, nameWrap, null);setFieldError(generalErr, null, null);
+      createBtn.classList.add('is-busy');createBtn.setAttribute('aria-busy', 'true');
+      try {
+        const id = await call('client_create', {name:nameIn.value.trim(), role:roleIn.value.trim()});
+        await reloadClients();
+        if (S.page !== 'clients' || !S.clientNew) return;
+        S.clientNew = false;S.clientSel = id;
+        renderPage();
+        document.querySelector(`[data-sa-key="client-${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+      } catch (e) {
+        if (['invalid_name', 'client_exists'].includes(String(e?.message ?? e))) {setFieldError(nameErr, nameWrap, e);nameIn.focus();} else setFieldError(generalErr, null, e);
+      } finally {
+        createBtn.classList.remove('is-busy');createBtn.removeAttribute('aria-busy');
+      }
+    };
+    createBtn.addEventListener('click', submit);
+    for (const input of [nameIn, roleIn]) input.addEventListener('keydown', event => {if (event.key === 'Enter') {event.preventDefault();submit();}});
+    const field = (label, forId, wrap, error) => h('div', {class:'sa-field'}, h('label', {class:'sa-lab', for:forId, text:label}), wrap, error);
+    side.replaceChildren(
+      h('h3', {}, h('span', {class:'sa-grow', id:'sa-cl-title', text:tx('agents.clients.create_title')}),
+        h('button', {type:'button', class:'sa-icon-btn', 'aria-label':tx('agents.clients.create_close'), title:tx('agents.clients.create_close'), dataset:{saKey:'cl-close'}, onclick:closeClient}, ic('x'))),
+      h('div', {class:'sa-form'}, field(tx('agents.clients.name'), 'sa-cl-name', nameWrap, nameErr), field(tx('agents.clients.role'), 'sa-cl-role', roleWrap, null)),
+      h('p', {class:'sa-note-s', text:tx('agents.clients.create_note')}),
+      h('div', {class:'sa-danger-zone'}, generalErr, h('div', {class:'sa-danger-zone__row'}, h('span', {class:'sa-grow'}), cancelBtn, createBtn)));
   }
 
   function buildClientSide(side, client) {
@@ -1364,6 +1415,7 @@
       if (side._key !== key) {side._key = key;side._sig = '';buildSettings(side);} else side._sync?.();
       return;
     }
+    if (S.page === 'clients' && S.clientNew) {buildClientCreate(side);return;}
     const client = S.page === 'clients' && S.clientSel ? clientById(S.clientSel) : null;
     if (client) {buildClientSide(side, client);return;}
     const agent = S.page === 'org' && S.loaded ? orgSelected() : null;

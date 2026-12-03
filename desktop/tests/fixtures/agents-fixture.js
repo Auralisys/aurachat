@@ -294,8 +294,13 @@
       const released = chat.agent_id;chat.agent_id = null;
       return {conversation_id, released};
     },
-    // The client registry: written by the agents' observer, the user can only correct it.
+    // The client registry: written by the agents' observer; the user corrects it and may add a client by hand.
     clients_list:() => clone(clients.filter(c => !c.deleted).map(({deleted, ...c}) => ({...c, traits:c.traits.filter(t => !t.removed)}))),
+    client_create:({name, role}) => {const n = String(name || '').trim();if (!n) throw 'invalid_name';
+      if (clients.some(o => !o.deleted && o.name.toLowerCase() === n.toLowerCase())) throw 'client_exists';
+      const id = `c-new-${clients.length + 1}`;
+      clients.push({id, name:n, role:String(role || '').trim(), created_by:null, created_at:fx.now, updated_at:fx.now, projects:[], traits:[]});
+      clientsChanged([id]);return id;},
     client_update:({id, name, role}) => {const c = client(id);
       if (name !== undefined) {if (!String(name).trim()) throw 'invalid_name';if (clients.some(o => o !== c && !o.deleted && o.name.toLowerCase() === name.trim().toLowerCase())) throw 'client_exists';c.name = name.trim();}
       if (role !== undefined) c.role = String(role).trim();

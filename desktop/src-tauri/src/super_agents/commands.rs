@@ -354,7 +354,7 @@ pub fn agent_package_reject(app: AppHandle, state: State<'_, AppState>, package_
     Ok(package)
 }
 
-/// Client registry (`clients`): the agents write it, the user inspects and corrects it.
+/// Client registry (`clients`): the agents write it, the user inspects, corrects and adds to it.
 #[tauri::command(rename_all = "snake_case")]
 pub fn clients_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
     let owner = owner(&state)?;
@@ -362,6 +362,14 @@ pub fn clients_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
 }
 
 fn clients_changed(app: &AppHandle, ids: &[&str]) { let _ = tauri::Emitter::emit(app, "clients-changed", json!({"ids": ids})); }
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn client_create(app: AppHandle, state: State<'_, AppState>, name: String, role: Option<String>) -> Res<String> {
+    let owner = owner(&state)?;
+    let id = state.store.db(&owner)?.write(|tx| clients::create(tx, &name, role.as_deref().unwrap_or("")))?;
+    clients_changed(&app, &[&id]);
+    Ok(id)
+}
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn client_update(app: AppHandle, state: State<'_, AppState>, id: String, name: Option<String>, role: Option<String>) -> Res<()> {
