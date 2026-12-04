@@ -15,6 +15,7 @@ class LibraryDrawer extends StatelessWidget {
     required this.onLibrary,
     required this.onSearch,
     required this.onSkills,
+    required this.onDashboard,
     required this.onSelect,
     required this.onNew,
     required this.onSignOut,
@@ -29,7 +30,12 @@ class LibraryDrawer extends StatelessWidget {
   final bool libraryVisible;
   final String? selectedId;
   final Set<String> working;
-  final VoidCallback onLibrary, onSearch, onSkills, onSignOut, onClose;
+  final VoidCallback onLibrary,
+      onSearch,
+      onSkills,
+      onDashboard,
+      onSignOut,
+      onClose;
   final ValueChanged<Map<String, dynamic>> onSelect;
   final ValueChanged<String?>? onNew;
 
@@ -84,6 +90,11 @@ class LibraryDrawer extends StatelessWidget {
                     : (project) => choose(() => onNew!(project)),
                 drawerHeader: Column(
                   children: [
+                    RDTile(
+                      leading: const Icon(Icons.home_outlined),
+                      title: const Text('Dashboard'),
+                      onTap: () => choose(onDashboard),
+                    ),
                     RDTile(
                       leading: const Icon(Icons.folder_open_outlined),
                       title: const Text('Chat e progetti'),

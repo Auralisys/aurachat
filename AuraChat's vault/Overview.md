@@ -85,6 +85,14 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
+## Dashboard sul telefono — 4 dicembre 2026
+
+La Dashboard è anche nell'app mobile, dalla voce con l'icona Home nel drawer:
+stessi elenchi, filtri e consumi del PC selezionato, con grafici da toccare o
+scorrere. [Schermata con dati di prova](Content/Design/Riferimenti/dashboard-mobile.png).
+Servono una nuova build desktop (protocollo relay 12) e una nuova build mobile.
+Dettagli in [[Companion mobile - Flutter]] e [[Desktop gateway - Tauri]].
+
 ## Desktop 0.1.14 — 4 dicembre 2026
 
 La Dashboard si raggiunge dalla voce con l'icona Home, allineata alle attività

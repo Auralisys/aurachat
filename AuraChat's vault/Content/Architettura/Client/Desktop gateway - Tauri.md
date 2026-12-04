@@ -2424,6 +2424,17 @@ ricostruire il passato dai totali delle chat. Il registro conserva 90 giorni:
 «non registrato», costo sconosciuto e zero sono tre casi distinti. Non è un
 estratto conto del provider né un totale condiviso tra PC.
 
+Il telefono legge la stessa Dashboard con l'azione companion `dashboard`
+(`desktop/src-tauri/src/companion.rs:1187`) e `RELAY_PROTOCOL` sale a 12
+(`companion.rs:69`). La risposta contiene `usage::dashboard`
+(`usage.rs:118`: oggi, primo giorno registrato, righe del registro e chat in
+esecuzione) e solo gli obiettivi attivi o con una delega attiva, ridotti a
+id, titolo, stato, progetto, agente, conversazione e figlie
+(`companion.rs:1404`). Progetti, chat e agenti non vengono ripetuti: il
+telefono li ha già da Firestore. `dashboard_usage` e `agent_tasks_list`
+condividono le stesse funzioni (`usage.rs:128`,
+`super_agents/commands.rs:60`). Lato mobile: [[Companion mobile - Flutter]].
+
 ### Attività: obiettivi, deleghe e revisione umana
 
 `super_agents/tasks.rs` estende gli `agent_tasks` esistenti, senza un secondo

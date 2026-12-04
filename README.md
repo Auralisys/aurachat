@@ -44,6 +44,12 @@ The two daily charts show tokens and estimated USD cost for the last **7, 30 or
 values. Usage is recorded on this desktop: days before recording began aren't
 backfilled, and requests without a known price aren't counted as free.
 
+The mobile companion opens the same Dashboard from its drawer. Tap or drag
+across a chart to read a day, and tap a card to open its chat. This requires
+desktop relay protocol 12.
+
+<img src="AuraChat's%20vault/Content/Design/Riferimenti/dashboard-mobile.png" alt="Mobile Dashboard with task, agent and chat cards, custom filters and a selected day in the token chart" width="280">
+
 ![Activity Board with four columns, showing an interrupted task, work in progress, a delivery awaiting review and an accepted task](<AuraChat's vault/Content/Design/Riferimenti/board-0.1.13.png>)
 
 The **Activity Board** tracks one objective per card, not one card per chat.

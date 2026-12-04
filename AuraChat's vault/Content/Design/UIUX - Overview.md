@@ -30,6 +30,12 @@ conferma, Esc conserva la scelta precedente. Un aggiornamento dei dati non
 interrompe la selezione. Riferimenti: `desktop/ui/index.html:46`,
 `desktop/ui/dashboard.js:90-129`, `desktop/ui/agents.js:1760-1789`.
 
+Sul telefono la Dashboard mantiene card, avatar, chevron e filtri custom; i
+grafici si leggono toccando o scorrendo, con il giorno evidenziato e il valore
+sotto il grafico. Sopra i 600 px i tre filtri stanno su una riga.
+
+![Dashboard mobile: card per elemento, filtri custom e un giorno selezionato nel grafico dei token](Riferimenti/dashboard-mobile.png)
+
 ![Dashboard 0.1.13: tre riepiloghi e due grafici giornalieri](Riferimenti/dashboard-0.1.13.png)
 
 ![Board 0.1.13: attesa di una risposta distinta dalla consegna pronta](Riferimenti/board-0.1.13.png)

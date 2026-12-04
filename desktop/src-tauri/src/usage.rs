@@ -114,15 +114,20 @@ fn rows(db: &LocalDb, today: NaiveDate) -> Result<Vec<Row>, String> {
     })
 }
 
-#[tauri::command]
-pub async fn dashboard_usage(state: tauri::State<'_, crate::AppState>) -> Result<serde_json::Value, String> {
-    let owner = state.firestore.uid().ok_or("login_required")?;
-    let db = crate::account_db(&state, &owner)?;
+/// What the Dashboard reads, on the PC and from the phone's `dashboard` request.
+pub(crate) fn dashboard(state: &crate::AppState, owner: &str) -> Result<serde_json::Value, String> {
+    let db = crate::account_db(state, owner)?;
     let today = Local::now().date_naive();
     let running: Vec<String> = state.running_chats.lock().unwrap().iter().cloned().collect();
     let data = rows(&db, today)?;
     Ok(serde_json::json!({"today":today.to_string(),"started_on":db.meta("usage_started_on")?,
         "rows":data,"running_chats":running}))
+}
+
+#[tauri::command]
+pub async fn dashboard_usage(state: tauri::State<'_, crate::AppState>) -> Result<serde_json::Value, String> {
+    let owner = state.firestore.uid().ok_or("login_required")?;
+    dashboard(&state, &owner)
 }
 
 #[cfg(test)]

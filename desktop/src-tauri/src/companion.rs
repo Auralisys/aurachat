@@ -64,8 +64,9 @@ const LIVE_RETENTION_MS: u64 = 60_000;
 // Relay protocol advertised to phones/computers. 7 adds the `watch` action,
 // 8 adds image attachments, 9 adds comments placed on images, 10 adds
 // attachments uploaded as separate `attachment_parts` documents, 11 is v3: history read from
-// `projects`/`conversations`, agent watches (`agent_id` in `watch`) and agent notices.
-const RELAY_PROTOCOL: u64 = 11;
+// `projects`/`conversations`, agent watches (`agent_id` in `watch`) and agent notices,
+// 12 adds the `dashboard` action.
+const RELAY_PROTOCOL: u64 = 12;
 // One document per phone attachment keeps each Firestore write below 1 MiB.
 const MAX_ATTACHMENT_PARTS: usize = crate::llm::MAX_IMAGES + 4;
 // Phone pushes are opt-in per chat and per agent: opening or using the chat on the phone
@@ -1181,6 +1182,12 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
             if state.data.lock().unwrap().find_conversation(id).is_none() {return Err("conversation_not_found".into());}
             return Ok(shell_recap(app.state::<Arc<crate::managed_shells::Shells>>().list(uid,id)));
         },
+        // Projects, chats and agents reach the phone through Firestore already.
+        // shortcut: rows per day/model/project/agent stay far below Firestore's 1 MiB for 90 days; drop `model` if the ledger grows.
+        "dashboard"=>{
+            let tasks=crate::super_agents::commands::tasks_list(&state,uid)?;
+            return Ok(json!({"usage":crate::usage::dashboard(&state,uid)?,"tasks":dashboard_tasks(&tasks)}));
+        },
         "stop"=>return state.chat_runs.stop(uid,id).map(|_|Value::Null),
         "steer"=>{
             let content=request["content"].as_str().ok_or("empty_message")?;
@@ -1393,6 +1400,15 @@ fn shell_recap(mut shells:Vec<crate::managed_shells::Snapshot>)->Value {
     json!({"shells":shells,"truncated":truncated})
 }
 
+/// Objectives with an active member, without notes or chat links: what the Dashboard filters on.
+fn dashboard_tasks(tasks:&[Value])->Vec<Value>{
+    let brief=|t:&Value|json!({"id":t["id"],"title":truncate_chars(t["title"].as_str().unwrap_or(""),200),"stage":t["stage"],
+        "project_id":t["project_id"],"agent_id":t["agent_id"],"conversation_id":t["conversation_id"]});
+    let children=|t:&Value|t["children"].as_array().cloned().unwrap_or_default();
+    tasks.iter().filter(|t|t["stage"]=="active"||children(t).iter().any(|c|c["stage"]=="active"))
+        .map(|t|{let mut out=brief(t);out["children"]=json!(children(t).iter().map(brief).collect::<Vec<_>>());out}).collect()
+}
+
 fn remote_git_operation(request:&Value)->Result<&str,String>{
     let operation=request["operation"].as_str().ok_or("invalid_git_operation")?;
     if !matches!(operation,"discover"|"status"|"stage"|"unstage"|"preview"|"generate"|"commit"|"push_preview"|"push") {
@@ -1454,6 +1470,19 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         assert_eq!(recap["truncated"],true);
         assert_eq!(recap["shells"][0]["status"],"running");
         assert!(serde_json::to_vec(&recap).unwrap().len()<750_000);
+    }
+    #[test]
+    fn dashboard_keeps_objectives_with_an_active_member_without_details() {
+        let child=|stage:&str|json!({"id":"c","title":"Figlia","stage":stage,"project_id":"p2","agent_id":"lia","conversation_id":"x","note":"n"});
+        let tasks=[
+            json!({"id":"a","title":"Attiva","stage":"active","project_id":null,"agent_id":"","conversation_id":null,"chat_links":[1],"children":[]}),
+            json!({"id":"b","title":"Revisione","stage":"review","project_id":"p","agent_id":"rodrigo","conversation_id":"rodrigo-direct","children":[child("active")]}),
+            json!({"id":"d","title":"Fatta","stage":"done","project_id":"p","agent_id":"rodrigo","children":[child("done")]}),
+        ];
+        let shown=dashboard_tasks(&tasks);
+        assert_eq!(shown.iter().map(|t|t["id"].as_str().unwrap()).collect::<Vec<_>>(),["a","b"]);
+        assert_eq!(shown[0],json!({"id":"a","title":"Attiva","stage":"active","project_id":null,"agent_id":"","conversation_id":null,"children":[]}));
+        assert_eq!(shown[1]["children"][0],json!({"id":"c","title":"Figlia","stage":"active","project_id":"p2","agent_id":"lia","conversation_id":"x"}));
     }
     #[test]
     fn remote_git_requires_confirmation_and_rejects_unsupported_operations() {
@@ -1733,7 +1762,7 @@ fn remote_permission_mode(request:&Value)->Result<crate::permissions::Mode,Strin
         let document=agent_notice_document(&blocked,&device,WatchProof{until:30,started:None,finished:None},20);
         assert_eq!((document["kind"].as_str(),document["via"].as_str(),document["watch"]["started"].is_null()),(Some("blocked"),Some("Lia"),true));
         assert_eq!(agent_key("rodrigo"),"agent:rodrigo");
-        assert_eq!(RELAY_PROTOCOL,11);
+        assert_eq!(RELAY_PROTOCOL,12);
     }
     /// The same timeline drives functions/payload.test.js: every proof published here passes `watchAllows`.
     #[test]fn watch_window_cases_match_the_function(){

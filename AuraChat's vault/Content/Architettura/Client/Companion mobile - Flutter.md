@@ -481,8 +481,42 @@ Il companion in primo piano invia `agent_mark_read` per i messaggi mostrati
 al gateway selezionato (`mobile/lib/app.dart:717`). Il desktop confronta
 lunghezza e ultimo timestamp prima di aggiornare la ricevuta
 (`desktop/src-tauri/src/super_agents/agents.rs:287`): un messaggio arrivato
-nel frattempo rimane non letto. Dashboard, Board e registro dei consumi
-restano desktop; la 0.1.13 non è una nuova distribuzione Flutter.
+nel frattempo rimane non letto. Board e registro dei consumi restano sul
+desktop; la Dashboard arriva sul telefono nella sezione successiva. La 0.1.13
+non è una nuova distribuzione Flutter.
+
+## Dashboard sul telefono — 4 dicembre 2026
+
+La voce **Dashboard** (icona Home) apre in cima al drawer la stessa Dashboard
+del PC selezionato (`lib/library_drawer.dart:95`, `lib/app.dart:1856`). Gli
+elenchi Attività in corso, Super agents attivi e Chat attive usano una card
+per riga, con avatar per gli agenti e chevron a destra; mostrano tre righe e
+poi «Mostra tutti». I filtri Periodo (7/30/90 giorni), Progetto e Super agent
+usano `RDSelect`, non dropdown nativi. Token e costo hanno due grafici
+giornalieri da toccare o scorrere col dito (vibrazione leggera a ogni giorno,
+`lib/dashboard_page.dart:651`) e la tabella «Dati giornalieri».
+
+Progetti, chat e agenti arrivano già da Firestore (`ChatIndex`). Consumi,
+chat in esecuzione e attività arrivano dall'azione companion `dashboard`
+(`desktop/src-tauri/src/companion.rs:1187`), richiesta all'apertura,
+trascinando in basso, con **Aggiorna** e ogni 30 secondi solo con l'app in
+primo piano (`lib/dashboard_page.dart:297`). Ogni aggiornamento è una
+richiesta di controllo Firestore. Le regole di giorni non registrati, costo
+sconosciuto e zero sono quelle del desktop (`lib/dashboard_page.dart:76`).
+
+Una riga apre la sua chat: la diretta dell'agente, la chat in esecuzione o
+la conversazione dell'attività (o della prima delega attiva,
+`lib/dashboard_page.dart:215`). Sul telefono non c'è la Board. Serve un PC con
+`RELAY_PROTOCOL` 12 (`lib/dashboard_page.dart:12`); un PC con protocollo 11
+resta selezionabile e mostra «Aggiorna AuraChat sul PC per vedere la
+Dashboard.»
+
+![Dashboard sul telefono con dati di prova, giorno selezionato nel grafico dei token](../../Design/Riferimenti/dashboard-mobile.png)
+
+Verifica del 4 dicembre 2026: `flutter analyze` pulito, `flutter test` 187
+passati (5 in `test/dashboard_page_test.dart`), test Rust nativi 90 passati;
+schermate di fixture a 390 e 768 px. Non verificati: giro completo con un PC
+reale via Firestore, iOS e telefoni fisici. Serve una nuova build mobile.
 
 ## Tabelle nei messaggi — 3 dicembre 2026
 

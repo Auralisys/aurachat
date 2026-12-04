@@ -30,6 +30,7 @@ import 'skill_picker.dart';
 import 'message_queue.dart';
 import 'queued_bubble.dart';
 import 'skills_page.dart';
+import 'dashboard_page.dart';
 import 'chat_actions.dart';
 import 'chat_recap.dart';
 import 'chat_scroll.dart';
@@ -1852,6 +1853,34 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> openDashboard() async {
+    final target = deviceId;
+    if (target == null || !online) {
+      setState(
+        () => error = 'Collega un PC disponibile per vedere la Dashboard.',
+      );
+      return;
+    }
+    if (deviceProtocol(device!) < dashboardProtocol) {
+      setState(
+        () => error = 'Aggiorna AuraChat sul PC per vedere la Dashboard.',
+      );
+      return;
+    }
+    composerFocus.unfocus();
+    final chat = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => DashboardPage(
+          pcName: device?['name']?.toString() ?? 'PC selezionato',
+          index: () => index,
+          request: () =>
+              api.control(target, const Uuid().v4(), 'dashboard', const {}),
+        ),
+      ),
+    );
+    if (chat != null && mounted) openAgentChat(chat);
+  }
+
   Future<void> chatAction(ChatAction action) async {
     final chat = chats.where((c) => c['id'] == conversationId).firstOrNull;
     if (chat == null) return;
@@ -2708,6 +2737,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           onLibrary: openLibrary,
           onSearch: searchChats,
           onSkills: openSkills,
+          onDashboard: openDashboard,
           onSelect: (chat) {
             composerFocus.unfocus();
             selectChat(chat);

@@ -2045,6 +2045,10 @@ registro vengono segnalati e non sono mascherati come raccolta riuscita.
 Verifiche con soli dati sintetici: `node tests/dashboard.cjs`,
 `node tests/sidebar-startup.cjs`, test nativi `usage::tests`.
 
+Il companion mobile legge la stessa Dashboard con l'azione relay `dashboard`
+(protocollo 12): registro dei consumi, chat in esecuzione e soli obiettivi
+attivi o con una delega attiva. Vedi [mobile/README.md](../mobile/README.md).
+
 ## Utilizzo e costo stimato
 
 **Pannello.** Nell'intestazione della chat il pulsante Utilizzo riassume token

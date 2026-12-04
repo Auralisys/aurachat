@@ -53,11 +53,15 @@ pub fn agent_get(state: State<'_, AppState>, id: String) -> Res<Value> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn agent_tasks_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
-    let owner = owner(&state)?;
+    tasks_list(&state, &owner(&state)?)
+}
+
+/// The Board's objectives, also read by the phone's Dashboard.
+pub(crate) fn tasks_list(state: &AppState, owner: &str) -> Res<Vec<Value>> {
     // What a restart interrupted is «Da fare» already in the first list the screen reads.
-    super::board::recover_once(&state, &owner)?;
+    super::board::recover_once(state, owner)?;
     let live = state.running_chats.lock().unwrap().clone();
-    crate::account_db(&state, &owner)?.read(|c| Ok(super::tasks::list(c, &live)))?
+    crate::account_db(state, owner)?.read(|c| Ok(super::tasks::list(c, &live)))?
 }
 
 #[tauri::command(rename_all = "snake_case")]

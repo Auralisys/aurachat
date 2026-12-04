@@ -377,6 +377,8 @@ di distribuzione vengono eliminate dopo un giorno quando la policy è applicata.
   sulla revisione Firestore, senza esecuzioni automatiche duplicate. L'azione
   `watch` (protocollo 7) non viene presa in carico: il desktop la legge, abilita le
   push di quella chat per 30 minuti e la elimina.
+- Dashboard (protocollo 12): l'azione `dashboard` restituisce consumi, chat in
+  esecuzione e attività attive del PC; progetti, chat e agenti arrivano dall'indice.
 - Allegati dal telefono (protocollo 10): un documento `requests` per allegato con
   `status: attachment`, ciascuno sotto il limite Firestore di 1 MiB, poi la
   richiesta `pending` con `attachment_parts`. Il desktop legge e cancella le
@@ -648,3 +650,21 @@ cronologia dei turni (`turn_history.dart`); aggiunta la dipendenza diretta
 
 Test: `test/markdown_table_test.dart`. Non verificato l'incolla in WhatsApp
 reale.
+
+## Dashboard — 4 dicembre 2026
+
+![Dashboard sul telefono con dati di prova](<../AuraChat's vault/Content/Design/Riferimenti/dashboard-mobile.png>)
+
+La voce **Dashboard** (icona Home, in cima al drawer) mostra la Dashboard del
+PC selezionato (`lib/dashboard_page.dart`): attività in corso, Super agents
+attivi e chat in esecuzione come card con avatar e chevron, tre per elenco e
+poi «Mostra tutti». Toccare una riga apre la chat dell'agente, della chat o
+dell'attività; la Board resta sul desktop. Periodo 7/30/90 giorni, Progetto e
+Super agent usano i menu dell'app. I grafici di token e costo si leggono
+toccando o scorrendo il dito; la tabella «Dati giornalieri» dà i valori esatti.
+
+I consumi vengono dal registro del PC con l'azione `dashboard`, richiesta
+all'apertura, trascinando in basso, con Aggiorna e ogni 30 secondi solo con
+l'app in primo piano. Serve il desktop con **protocollo 12**; un PC più vecchio
+mostra l'invito ad aggiornare AuraChat. Test: `test/dashboard_page_test.dart`.
+Non verificato il giro con un PC reale. Serve una nuova build mobile.
