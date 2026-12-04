@@ -46,7 +46,7 @@ backfilled, and requests without a known price aren't counted as free.
 
 The mobile companion opens the same Dashboard from its drawer. Tap or drag
 across a chart to read a day, and tap a card to open its chat. This requires
-desktop relay protocol 12.
+desktop 0.3.0 or later (relay protocol 12).
 
 <img src="AuraChat's%20vault/Content/Design/Riferimenti/dashboard-mobile.png" alt="Mobile Dashboard with task, agent and chat cards, custom filters and a selected day in the token chart" width="280">
 

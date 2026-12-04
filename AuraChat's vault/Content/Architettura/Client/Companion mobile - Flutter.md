@@ -507,7 +507,8 @@ sconosciuto e zero sono quelle del desktop (`lib/dashboard_page.dart:76`).
 Una riga apre la sua chat: la diretta dell'agente, la chat in esecuzione o
 la conversazione dell'attività (o della prima delega attiva,
 `lib/dashboard_page.dart:215`). Sul telefono non c'è la Board. Serve un PC con
-`RELAY_PROTOCOL` 12 (`lib/dashboard_page.dart:12`); un PC con protocollo 11
+`RELAY_PROTOCOL` 12, cioè AuraChat desktop 0.3.0 o successiva
+(`lib/dashboard_page.dart:12`); un PC con protocollo 11
 resta selezionabile e mostra «Aggiorna AuraChat sul PC per vedere la
 Dashboard.»
 

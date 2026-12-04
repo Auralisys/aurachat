@@ -665,6 +665,6 @@ toccando o scorrendo il dito; la tabella «Dati giornalieri» dà i valori esatt
 
 I consumi vengono dal registro del PC con l'azione `dashboard`, richiesta
 all'apertura, trascinando in basso, con Aggiorna e ogni 30 secondi solo con
-l'app in primo piano. Serve il desktop con **protocollo 12**; un PC più vecchio
+l'app in primo piano. Serve il desktop 0.3.0 o successivo (**protocollo 12**); un PC più vecchio
 mostra l'invito ad aggiornare AuraChat. Test: `test/dashboard_page_test.dart`.
 Non verificato il giro con un PC reale. Serve una nuova build mobile.

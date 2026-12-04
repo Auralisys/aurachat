@@ -85,12 +85,18 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
-## Dashboard sul telefono — 4 dicembre 2026
+## Desktop 0.3.0 — 4 dicembre 2026
+
+Prima release pubblicata con l'updater dopo la 0.1.6: raccoglie le versioni
+locali 0.1.7–0.1.15, tra cui Dashboard, Board e Super agents, e porta il relay
+al protocollo 12. Pubblicazione in sequenza: prima Windows, poi il Mac con
+`desktop/scripts/release-macos.command` (procedura in `desktop/RELEASING.md`,
+contesto in [[Build e distribuzione]]).
 
 La Dashboard è anche nell'app mobile, dalla voce con l'icona Home nel drawer:
 stessi elenchi, filtri e consumi del PC selezionato, con grafici da toccare o
 scorrere. [Schermata con dati di prova](Content/Design/Riferimenti/dashboard-mobile.png).
-Servono una nuova build desktop (protocollo relay 12) e una nuova build mobile.
+Sul telefono serve una nuova build mobile; il PC deve avere la 0.3.0.
 Dettagli in [[Companion mobile - Flutter]] e [[Desktop gateway - Tauri]].
 
 ## Desktop 0.1.14 — 4 dicembre 2026
