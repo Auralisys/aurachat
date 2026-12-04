@@ -91,7 +91,9 @@ explains which patterns the current app keeps.
 ## Made for work that moves between devices
 
 - **One conversation, multiple screens.** Shared account, conversation history,
-  live progress, approvals and completion notifications.
+  live progress, approvals and completion notifications. A second computer on
+  the same account also gets your Super agents and client notes; the Activity
+  Board, timers and budget usage stay on each computer.
 - **Your provider, your models.** DeepSeek presets or an OpenAI-compatible
   endpoint, with provider configuration managed by the desktop.
 - **Know what each chat costs.** Token usage in compact `k`/`M` form, cache hits,

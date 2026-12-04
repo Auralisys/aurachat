@@ -312,6 +312,10 @@ Il composer può
 sovrapporsi ai messaggi; l'altezza effettiva del composer diventa spazio
 di fondo della lista. Tastiera, domande e consensi mantengono aree separate;
 contrasto elevato e navigazione assistita disattivano trasparenza e blur.
+Aprire o chiudere la tastiera non ricrea la lista (`ScrollEdges` costruisce
+sempre lo stesso `Stack`): chi leggeva la fine la tiene in vista, un messaggio
+più vecchio resta dov'era. **Vai in fondo** compare oltre mezzo schermo sopra
+la fine (`chat_scroll.dart`, test in `chat_scroll_test.dart`).
 È un materiale Flutter, non il renderer Liquid Glass di UIKit.
 
 **Riferimenti iOS e interazioni RD.** `glass_menu.dart` sostituisce i popup

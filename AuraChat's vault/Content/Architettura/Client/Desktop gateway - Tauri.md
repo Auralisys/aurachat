@@ -1879,7 +1879,8 @@ nessun provider reale chiamato nei test.
   `agent_journal`, `agent_mandates`, `agent_follows`, `agent_usage`,
   `agent_idempotency`, `agent_packages` e `grill_nodes`. Tutto resta in
   `aurachat.db`; le chat degli agenti passano dallo store e dall'outbox come le
-  altre.
+    altre. Dal 4 dicembre 2026 profili, memoria e configurazione arrivano anche
+    agli altri PC (vedi «Super agents e anagrafica su più PC»).
 - **Chat fisse.** `{agent_id}-direct` (titolo «{nome}») e `{agent_id}-training`
   («{nome} · Addestramento»); la squadra ha una chat `team_management`
   «Gestisci squadra» con id `team_<uuid>` salvato in `meta.team_chat_id`. Nella
@@ -2201,7 +2202,9 @@ corso: va in coda.
 `client_projects`, `client_traits`, `client_watch` in `aurachat.db`). Registra
 come si comportano e decidono i clienti, non le singole decisioni né i fatti
 dei progetti. Gli aspetti sono quattro: come decide, come comunica, cosa lo
-convince, cosa lo irrita. I dati restano locali e non vanno sul cloud.
+convince, cosa lo irrita. Dal 4 dicembre 2026 le schede passano agli altri PC
+dello stesso account, nel Firestore dell'utente (vedi «Super agents e
+anagrafica su più PC»); prima restavano solo sul PC che le aveva scritte.
 
 - **Osservatore.** Alla fine di ogni turno operativo di un agente (non
   nell'addestramento) `clients::after_turn` attende 90 secondi di silenzio
@@ -2521,3 +2524,42 @@ Le verifiche usano DB temporanei e fixture: test Rust `super_agents`,
 isolamento, avatar, hover/tastiera, errori e scroll reale; widget Flutter
 `mentions_test.dart` per il consenso mobile. Non è una prova con provider
 reale né una nuova installazione PROD.
+
+## 4 dicembre 2026 — Super agents e anagrafica su più PC
+
+Su un secondo PC con lo stesso account comparivano progetti e chat, ma non i
+Super agents né l'anagrafica clienti: la sincronizzazione v3 copiava solo
+`projects` e `conversations`, e l'identità in `users/{uid}/agents/{id}` serve
+solo ai telefoni.
+
+- **Cosa passa** (`sync/rows.rs`): `agents` (senza `activity`, `unread`,
+  `last_used_at`, `remote_update_time`), `agent_profile_versions`,
+  `agent_examples`, `agent_memory` (senza `fts_rowid`), `agent_mandates`,
+  `agent_follows`, `agent_packages`, `grill_nodes`, `clients`,
+  `client_projects`, `client_traits`, `client_watch`.
+- **Cosa resta su ogni PC:** Board (`agent_tasks` ed eventi), timer e report,
+  `agent_messages`, journal, consumo del budget, idempotenza e registro. Così
+  niente di programmato parte due volte.
+- **Invio.** Trigger `TEMP` installati a ogni apertura di `aurachat.db` (lo
+  schema del file non cambia) accodano `row:{tabella}:{pk JSON}` nell'`outbox`
+  a ogni inserimento, modifica di una colonna sincronizzata o cancellazione.
+  Il task di sync scrive `users/{uid}/rows/{tabella}-{sha256(pk)[..32]}` con
+  `{table, pk, row, deleted}` e `synced_at` all'ora del server; una riga
+  cancellata diventa un marcatore che resta. Le righe sopra 900 KB non partono.
+  Alla prima apertura della nuova versione (`meta.rows_sync_v1`) tutte le righe
+  esistenti vengono accodate una volta.
+- **Ricezione.** Pull a delta con il cursore `cursor:rows`, con i trigger
+  spenti (`sync_applying`). Una modifica locale non ancora inviata vince; un
+  documento invalido viene saltato senza fermare gli altri. La memoria
+  aggiorna anche `agent_memory_fts`. Poi la UI riceve `agents-changed` o
+  `clients-changed`.
+- **Privacy.** Le schede clienti ora stanno nel Firestore dell'utente; le
+  regole esistenti (`users/{uid}/{collection}/**` solo al proprietario) le
+  coprono senza modifiche.
+- **Limiti accettati.** Due PC che creano lo stesso cliente con lo stesso nome
+  producono due schede; una versione di profilo con lo stesso numero già
+  presente viene saltata. Servono la nuova versione su entrambi i PC.
+
+Test Rust `sync::tests::agents_and_clients_reach_the_other_computer` e
+`rows_written_before_the_upgrade_are_sent_once` sul Firestore finto; suite lib
+378 passati, 0 falliti. Non provato con due PC reali.

@@ -130,6 +130,10 @@ effect di iOS; sotto la barra il testo torna nitido. Con errori, caricamento o
 tastiera l'intestazione torna opaca. Nella conversazione i messaggi scorrono dietro il composer a tastiera chiusa;
 in fondo alla lista rimane lo spazio per leggere l'ultima riga. Con tastiera,
 domande o richieste di consenso il composer occupa il proprio spazio.
+Aprire o chiudere la tastiera non riporta la chat in cima: chi leggeva la fine
+la tiene in vista e un messaggio più vecchio resta dov'era. Risalendo di oltre
+mezzo schermo compare **Vai in fondo** (`lib/chat_scroll.dart`, test
+`test/chat_scroll_test.dart`).
 Il materiale e riservato ai controlli flottanti (menu/sidebar, ricerca, Nuova
 chat, opzioni chat) e al contenitore del composer, non a ogni sua icona.
 Allega, modello, permessi e dettatura tornano semplici, senza cerchi o bordi,

@@ -249,8 +249,8 @@ pub fn start(app: tauri::AppHandle) {
     timers::start(app);
 }
 
-/// Outbox kinds owned by this module. Only identity documents (`users/{uid}/agents/{id}`) go to
-/// Firestore, so phones show names and avatars; profiles, memory and journal stay in `aurachat.db`.
+/// Outbox kinds owned by this module. Identity documents (`users/{uid}/agents/{id}`) let phones show
+/// names and avatars; the rows themselves reach other computers through `sync::rows`.
 pub fn syncs(kind: &str) -> bool { kind == "agent" }
 
 /// Identity document of an agent as phones see it (never profile, memory or journal content), and

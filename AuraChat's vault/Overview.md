@@ -101,6 +101,11 @@ Sul telefono serve una nuova build mobile; il PC deve avere la 0.3.0.
 Sul desktop i comandi eseguiti dall'agente sono card terminale in chat (output
 in diretta, si richiudono a fine comando, restano aperte in rosso se falliscono)
 e i blocchi di codice shell hanno **Lancia in terminale** accanto a Copia.
+Su un secondo PC con lo stesso account arrivano ora anche Super agents
+(profili, memoria, configurazione) e anagrafica clienti; Board, timer e budget
+restano per PC. Serve la nuova versione su entrambi i PC. Nella chat mobile
+aprire o chiudere la tastiera non sposta più la lettura e **Vai in fondo**
+compare quando si è risaliti di oltre mezzo schermo (nuova build mobile).
 Dettagli in [[Companion mobile - Flutter]] e [[Desktop gateway - Tauri]].
 
 ## Desktop 0.1.14 — 4 dicembre 2026

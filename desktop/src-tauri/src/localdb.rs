@@ -72,7 +72,14 @@ impl LocalDb {
                 .map_err(|e| format!("schema: {e}"))?;
             if has == 0 { conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}")).map_err(|e| format!("schema: {e}"))?; }
         }
+        crate::sync::rows::install(&conn).map_err(|e| format!("schema: {e}"))?;
         let db = Self { conn: Mutex::new(conn), path };
+        if db.meta("rows_sync_v1")?.is_none() {
+            db.write(|tx| {
+                sql(crate::sync::rows::backfill(tx))?;
+                sql(tx.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('rows_sync_v1','1')", [])).map(|_| ())
+            })?;
+        }
         if db.meta("agent_chat_origins_v1")?.is_none() {
             db.write(|tx| {
                 let ids = sql(tx.prepare("SELECT id FROM conversations WHERE project_id IS NOT NULL

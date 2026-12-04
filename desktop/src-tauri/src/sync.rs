@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use std::{collections::{BTreeMap, HashSet}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
 use tauri::{Emitter, Manager};
 
+pub(crate) mod rows;
+
 pub const SCHEMA_VERSION: u64 = 3;
 const LOOP_SECS: u64 = 20;
 const PAGE: usize = 300;
@@ -272,7 +274,7 @@ pub(crate) async fn push(p: &Pass<'_>) -> Result<usize, String> {
     let db = p.db;
     let now = crate::data::now_millis() as i64;
     let due: Vec<(String, i64, i64)> = db.read(|c| {
-        let mut s = c.prepare("SELECT key, version, attempts FROM outbox WHERE next_attempt_at<=?1 ORDER BY key LIKE 'project:%' DESC, enqueued_at LIMIT 50")?;
+        let mut s = c.prepare("SELECT key, version, attempts FROM outbox WHERE next_attempt_at<=?1 AND key NOT LIKE 'row:%' ORDER BY key LIKE 'project:%' DESC, enqueued_at LIMIT 50")?;
         let rows = s.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?; rows.collect()
     })?;
     let mut pushed = 0;
@@ -298,7 +300,7 @@ pub(crate) async fn push(p: &Pass<'_>) -> Result<usize, String> {
             }
         }
     }
-    Ok(pushed)
+    Ok(pushed + rows::push(p).await?)
 }
 
 async fn push_project(p: &Pass<'_>, id: &str) -> Result<Option<()>, String> {
@@ -514,6 +516,7 @@ pub(crate) async fn pull(p: &Pass<'_>, initial: bool) -> Result<bool, String> {
         }
         Ok(())
     })?;
+    rows::pull(p, full).await?;
     let chats_cursor = if full { None } else { cursor(db, "cursor:conversations")? };
     let conversations = query_changed(p, "conversations", chats_cursor.as_deref()).await?;
     let running = (p.running)();
@@ -1495,5 +1498,72 @@ mod tests {
         run(still_v3(&a.pass(), &mut checked, 60_000)).expect("nothing to send: the marker is not read");
         a.write(texts("o", 1));
         assert_eq!(run(still_v3(&a.pass(), &mut checked, 60_000)), Err("history_migration_required".into()));
+    }
+
+    fn outbox(d: &Device) -> Vec<String> {
+        d.db.read(|c| c.prepare("SELECT key FROM outbox ORDER BY key").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())).unwrap()
+    }
+
+    fn count(d: &Device, query: &str) -> i64 { d.db.read(|c| c.query_row(query, [], |r| r.get(0))).unwrap() }
+
+    fn exec(d: &Device, script: &str) { d.db.write(|tx| sql(tx.execute_batch(script))).unwrap() }
+
+    #[test]
+    fn agents_and_clients_reach_the_other_computer() {
+        let fake = Arc::new(Fake::default());
+        let (a, b) = (Device::new(&fake, "pc-a"), Device::new(&fake, "pc-b"));
+        exec(&a, "INSERT INTO agents(id,name,tags,created_at,updated_at) VALUES('ag','Bea','[\"x/y\"]',1,1);
+            INSERT INTO agent_memory_fts(body,agent_id,memory_id) VALUES('ama il blu','ag','m1');
+            INSERT INTO agent_memory(id,agent_id,body,observed_at,fts_rowid) VALUES('m1','ag','ama il blu',1,last_insert_rowid());
+            INSERT INTO agent_follows(agent_id,conversation_id,updated_at) VALUES('ag','c/1',1);
+            INSERT INTO clients(id,name,created_at,updated_at) VALUES('cl','Rossi',1,1);
+            INSERT INTO client_traits(id,client_id,aspect,body,observed_at) VALUES('tr','cl','decisions','decide in fretta',1);
+            INSERT INTO agent_tasks(id,agent_id,title,created_at,updated_at) VALUES('t','ag','Locale',1,1);");
+        assert_eq!(outbox(&a).len(), 5, "board tasks stay on this computer: {:?}", outbox(&a));
+        // Runtime state does not travel.
+        exec(&a, "UPDATE agents SET activity='{\"kind\":\"busy\"}', unread=3, last_used_at=9 WHERE id='ag'");
+        assert_eq!(run(a.sync_push()), 5);
+        assert!(outbox(&a).is_empty());
+
+        run(b.sync_pull(false));
+        assert_eq!(count(&b, "SELECT count(*) FROM agents WHERE id='ag' AND name='Bea' AND tags='[\"x/y\"]' AND unread=0 AND last_used_at=0"), 1);
+        assert_eq!(count(&b, "SELECT count(*) FROM agent_follows WHERE conversation_id='c/1'"), 1);
+        assert_eq!(count(&b, "SELECT count(*) FROM client_traits WHERE body='decide in fretta'"), 1);
+        assert_eq!(count(&b, "SELECT count(*) FROM agent_tasks"), 0);
+        assert_eq!(count(&b, "SELECT count(*) FROM agent_memory_fts JOIN agent_memory m ON m.fts_rowid=agent_memory_fts.rowid WHERE agent_memory_fts MATCH 'blu'"), 1);
+        assert!(outbox(&b).is_empty(), "applied rows are not sent back");
+
+        // Edits and deletes travel back; a superseded memory leaves the search index.
+        exec(&b, "UPDATE clients SET name='Rossi Srl', updated_at=2 WHERE id='cl';
+            DELETE FROM agent_follows WHERE agent_id='ag';
+            DELETE FROM agent_memory_fts WHERE rowid=(SELECT fts_rowid FROM agent_memory WHERE id='m1');
+            UPDATE agent_memory SET superseded_by='m2', fts_rowid=NULL WHERE id='m1';");
+        assert_eq!(run(b.sync_push()), 3);
+        run(a.sync_pull(false));
+        assert_eq!(count(&a, "SELECT count(*) FROM clients WHERE name='Rossi Srl'"), 1);
+        assert_eq!(count(&a, "SELECT count(*) FROM agent_follows"), 0);
+        assert_eq!(count(&a, "SELECT count(*) FROM agent_memory_fts"), 0);
+        assert_eq!(count(&a, "SELECT count(*) FROM agents WHERE unread=3 AND last_used_at=9"), 1, "local columns are kept");
+        assert!(outbox(&a).is_empty());
+
+        // An unsent local change wins over the remote row until it is pushed.
+        exec(&b, "UPDATE clients SET role='titolare' WHERE id='cl'");
+        exec(&a, "UPDATE clients SET role='socio' WHERE id='cl'");
+        run(a.sync_push());
+        run(b.sync_pull(false));
+        assert_eq!(count(&b, "SELECT count(*) FROM clients WHERE role='titolare'"), 1);
+        run(b.sync_push());
+        run(a.sync_pull(false));
+        assert_eq!(count(&a, "SELECT count(*) FROM clients WHERE role='titolare'"), 1);
+    }
+
+    #[test]
+    fn rows_written_before_the_upgrade_are_sent_once() {
+        let a = Device::new(&Arc::new(Fake::default()), "pc-a");
+        exec(&a, "INSERT INTO sync_applying VALUES(1); INSERT INTO clients(id,name,created_at,updated_at) VALUES('old','Bianchi',1,1); DELETE FROM sync_applying;");
+        assert!(outbox(&a).is_empty());
+        a.db.write(|tx| sql(rows::backfill(tx))).unwrap();
+        a.db.write(|tx| sql(rows::backfill(tx))).unwrap();
+        assert_eq!(outbox(&a), ["row:clients:[\"old\"]"]);
     }
 }

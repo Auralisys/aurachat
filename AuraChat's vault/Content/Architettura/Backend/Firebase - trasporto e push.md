@@ -408,3 +408,13 @@ restano quelle in uso.
   iOS un avviso con `thread-id` `agent:{id}` e `mutable-content` per una futura
   Notification Service Extension. Gli altri tipi di notifica non cambiano.
   Test: `functions` `npm test`, 6 passati.
+
+## Collezione `rows` — 4 dicembre 2026
+
+Super agents e anagrafica clienti passano tra i PC dello stesso account in
+`users/{uid}/rows/{tabella}-{hash}`: un documento per riga con `table`, `pk`,
+`row` (JSON della riga, `null` se cancellata), `deleted` e `synced_at` all'ora
+del server. Le cancellazioni restano come marcatori. Nessuna regola nuova:
+la regola generica `users/{uid}/{collection}/**` la riserva già al
+proprietario. Board, timer, messaggi tra agenti e budget non vanno sul cloud.
+Dettagli in [[Desktop gateway - Tauri]].

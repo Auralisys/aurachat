@@ -2399,3 +2399,22 @@ node .\desktop\tests\agents-tasks.cjs
 # Dalla cartella mobile:
 flutter test --no-pub test\mentions_test.dart
 ```
+
+### Super agents e anagrafica su più PC
+
+Con lo stesso account, un altro PC riceve Super agents (profilo e versioni,
+memoria, esempi, mandati, chat seguite, pacchetti, nodi grill) e anagrafica
+clienti (schede, progetti collegati, osservazioni), comprese modifiche e
+cancellazioni. Restano su ogni PC la Board delle attività, timer e report, i
+messaggi tra agenti, il journal e il consumo del budget, così niente di
+programmato parte due volte.
+
+Le righe passano dal Firestore dell'utente (`users/{uid}/rows`, accessibile
+solo al proprietario) con la stessa sincronizzazione di progetti e chat
+(`src-tauri/src/sync/rows.rs`). Servono la nuova versione su entrambi i PC: il
+PC che ha già agenti e clienti li carica una volta al primo avvio dopo
+l'aggiornamento. Una modifica locale non ancora inviata ha la precedenza.
+
+```powershell
+& .\desktop\tests\run-native.ps1 -TestArguments @('sync::tests')
+```
