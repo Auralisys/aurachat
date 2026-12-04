@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {mkdirSync} = require('node:fs');
 const {join} = require('node:path');
-const {openAgentsApp} = require('./fixtures/agents-app.cjs');
+const {openAgentsApp, choose} = require('./fixtures/agents-app.cjs');
 
 function seedDashboard() {
   const fixture = window.__agentsFixture, original = fixture.handle.bind(fixture);
@@ -40,11 +40,21 @@ function seedDashboard() {
   const {page,browser,errors} = await openAgentsApp({height:900,setup:seedDashboard,reducedMotion:'reduce'});
   const done = () => page.waitForFunction(()=>document.querySelectorAll('.dashboard-chart').length===2 && !document.querySelector('#dashboard-refresh').disabled);
   const shots = process.env.AURACHAT_TEST_ARTIFACTS;
+  if (shots) mkdirSync(shots,{recursive:true});
   try {
     await done();
     assert.equal(await page.locator('#view-dashboard').isVisible(),true);
     assert.equal(await page.locator('#view-chat').isVisible(),false);
     assert.equal(await page.locator('#btn-dashboard').getAttribute('aria-current'),'page');
+    const nav = await page.locator('#btn-dashboard').evaluate(button => {
+      const task = document.querySelector('#at-sidebar .at-nav');
+      const box = (el, selector) => el.querySelector(selector).getBoundingClientRect();
+      return {home:button.querySelector('svg').innerHTML === icon('home').innerHTML,
+        larger:box(button,'svg').width > box(task,'svg').width,
+        iconOffset:box(button,'svg').left - box(task,'svg').left,
+        labelOffset:box(button,'span').left - box(task,'span').left};
+    });
+    assert.deepEqual(nav,{home:true,larger:true,iconOffset:0,labelOffset:0});
     assert.deepEqual(await page.locator('.dashboard-count').allTextContents(),['1','1','2']);
     assert.equal(await page.locator('.dashboard-bars').first().locator('button').count(),7);
     assert.match(await page.locator('.dashboard-total').first().textContent(),/21.000/);
@@ -52,13 +62,27 @@ function seedDashboard() {
     for (const width of [1440,390]) {
       await page.setViewportSize({width,height:900});
       await page.waitForFunction(()=>!document.querySelector('.main').inert && (!matchMedia('(max-width:850px)').matches || document.querySelector('.content').classList.contains('sidebar-collapsed')));
-      const placements = await page.locator('.dashboard-filter select').evaluateAll(selects => selects.map(select => {
-        const glyph = select.nextElementSibling, control = select.getBoundingClientRect(), box = glyph.getBoundingClientRect();
+      const placements = await page.locator('#dashboard-filters').getByRole('combobox').evaluateAll(buttons => buttons.map(button => {
+        const glyph = button.parentElement.querySelector(':scope > .ui-icon'), control = button.parentElement.getBoundingClientRect(), box = glyph.getBoundingClientRect();
         return glyph.innerHTML === icon('chevron').innerHTML && control.right - box.right >= 12 &&
-          control.right - box.left < parseFloat(getComputedStyle(select).paddingRight) &&
-          document.elementFromPoint(box.x + box.width/2, box.y + box.height/2) === select;
+          control.right - box.left < parseFloat(getComputedStyle(button).paddingRight) &&
+          document.elementFromPoint(box.x + box.width/2, box.y + box.height/2) === button;
       }));
       assert.deepEqual(placements,[true,true,true],`filter chevrons have a clear inset and do not intercept clicks at ${width}px`);
+      if (shots) await page.locator('#dashboard-filters').screenshot({path:join(shots,`filters-${width}.png`)});
+      const period = page.getByRole('combobox',{name:'Periodo'});
+      await period.click();
+      const menu = page.getByRole('listbox',{name:'Periodo'});
+      assert.equal(await menu.getByRole('option',{selected:true}).innerText(),'7 giorni');
+      assert.deepEqual(await period.evaluate(el=>[getComputedStyle(el).outlineStyle,getComputedStyle(el.parentElement).boxShadow]),['none','none']);
+      if (shots) await page.screenshot({path:join(shots,`picker-open-${width}.png`)});
+      await page.keyboard.press('End');
+      await page.keyboard.press('Escape');
+      assert.equal(await menu.isVisible(),false);
+      assert.equal(await period.innerText(),'7 giorni','Escape leaves the selection unchanged');
+      assert.ok(await period.evaluate(el => el === document.activeElement && el.matches(':focus-visible') &&
+        getComputedStyle(el.parentElement).borderColor === getComputedStyle(el.closest('.dashboard-filter')).color),'keyboard focus is visible and neutral');
+      await page.locator('#dashboard-title').click();
       const separateCards = await page.locator('.dashboard-row').evaluateAll(cards => cards.every(card => {
         const box = card.getBoundingClientRect(), glyph = card.querySelector('.ui-icon').getBoundingClientRect();
         const next = card.nextElementSibling;
@@ -74,18 +98,30 @@ function seedDashboard() {
     await page.evaluate(()=>{window.__agentsFixture.agents.find(a=>a.id==='rodrigo').avatar_text='RG';return dashboard.refresh();});
     assert.equal(await avatar.textContent(),'RG','an avatar-only update refreshes the agent card');
     await page.evaluate(()=>{window.__agentsFixture.agents.find(a=>a.id==='rodrigo').avatar_text='R';return dashboard.refresh();});
-    await page.selectOption('#dashboard-days','90');
+    await page.locator('#dashboard-days').press('Enter');
+    await page.keyboard.press('End');await page.keyboard.press('Enter');
     assert.equal(await page.locator('.dashboard-bars').first().locator('button').count(),90);
     assert.equal(await page.evaluate(()=>dashboard.bins(window.__dashboardFixture.usage,90).filter(b=>!b.observed).length),28);
-    await page.selectOption('#dashboard-days','30');
-    await page.selectOption('#dashboard-project','p');
+    await choose(page,'#dashboard-days','30');
+    assert.equal(await page.locator('.dashboard-bars').first().locator('button').count(),30);
+    assert.ok(await page.locator('#dashboard-days').evaluate(el => el === document.activeElement &&
+      getComputedStyle(el).outlineStyle === 'none' && getComputedStyle(el.parentElement).boxShadow === 'none'),'mouse selection returns focus without a ring');
+    await page.getByRole('combobox',{name:'Progetto'}).click();
+    await page.evaluate(()=>{state.data.projects.push({id:'extra',name:'Progetto di prova',conversations:[]});return dashboard.refresh();});
+    const projects = page.getByRole('listbox',{name:'Progetto'});
+    assert.equal(await projects.isVisible(),true,'refresh does not close an open picker');
+    await page.locator('#dashboard-title').click();
+    await projects.waitFor({state:'hidden'});
+    await page.getByRole('combobox',{name:'Progetto'}).click();
+    await projects.getByRole('option',{name:'Progetto di prova'}).waitFor();
+    await projects.getByRole('option',{name:'AuraChat',exact:true}).click();
     assert.deepEqual(await page.locator('.dashboard-count').allTextContents(),['1','1','1']);
     assert.match(await page.locator('.dashboard-total').first().textContent(),/20.400/);
-    await page.selectOption('#dashboard-agent','rodrigo');
-    await page.selectOption('#dashboard-project','');
+    await choose(page,'#dashboard-agent','rodrigo');
+    await choose(page,'#dashboard-project','');
     assert.match(await page.locator('.dashboard-total').first().textContent(),/20.400/);
-    await page.selectOption('#dashboard-agent','');
-    await page.selectOption('#dashboard-days','7');
+    await choose(page,'#dashboard-agent','');
+    await choose(page,'#dashboard-days','7');
     const lastBar = page.locator('.dashboard-bars').nth(1).locator('button').last();
     await lastBar.focus();await page.keyboard.press('ArrowLeft');
     const focus = await page.evaluate(()=>document.activeElement.dataset.dashboardKey);
@@ -114,7 +150,6 @@ function seedDashboard() {
     await page.locator('.dashboard-table summary').click();
 
     if (shots) {
-      mkdirSync(shots,{recursive:true});
       for (const width of [1440,980,390]) {
         await page.setViewportSize({width,height:900});
         await page.locator('#view-dashboard').evaluate(el=>{el.scrollTop=0;});

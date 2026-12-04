@@ -2010,7 +2010,7 @@ Verifica: `desktop/tests/mentions.cjs`.
 
 ![Dashboard desktop: attività, agenti e chat attivi sopra i grafici giornalieri](<../AuraChat's vault/Content/Design/Riferimenti/dashboard-0.1.13.png>)
 
-La voce Dashboard (icona e label sotto il logo, prima di Attività) torna alla
+La voce Dashboard (icona Home sotto il logo, prima di Attività) torna alla
 vista iniziale. Le tre liste aprono le attività in corso (`stage: active`),
 i Super agents attivi che lavorano/scrivono/attendono e le chat con un turno
 in esecuzione su questo desktop; i conteggi non sono il numero di chat salvate.
@@ -2020,6 +2020,9 @@ e pagine agenti lascia la Dashboard; Indietro/Avanti comprende la Dashboard.
 
 I due grafici a barre mostrano token e costo stimato USD per giorno locale,
 con periodi di 7/30/90 giorni e filtri combinabili per progetto e Super agent.
+I tre filtri usano lo stesso menu della Board: frecce per scorrere, Invio per
+selezionare, Esc per chiudere senza cambiare la scelta
+([esempio con il filtro Periodo aperto](<../AuraChat's vault/Content/Design/Riferimenti/dashboard-filtri-0.1.14.png>)).
 Includono le chat normali. Le barre hanno dettagli al focus/hover e navigazione
 con frecce, Home/End; la tabella «Dati giornalieri» espone i valori esatti.
 Aggiornamento e nuovi eventi non ricreano contenuto invariato; il focus e la

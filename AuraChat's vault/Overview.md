@@ -85,6 +85,14 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
+## Desktop 0.1.14 — 4 dicembre 2026
+
+La Dashboard si raggiunge dalla voce con l'icona Home, allineata alle attività
+nella sidebar. I filtri Periodo, Progetto e Super agent mantengono l'aspetto
+precedente da chiusi e aprono il menu della Board, senza il bordo viola.
+[Schermata con il filtro Periodo aperto](Content/Design/Riferimenti/dashboard-filtri-0.1.14.png).
+L'aggiornamento riguarda solo il desktop.
+
 ## Desktop 0.1.13 — 4 dicembre 2026
 
 All'avvio la **Dashboard** mostra il lavoro attivo e i consumi di questo

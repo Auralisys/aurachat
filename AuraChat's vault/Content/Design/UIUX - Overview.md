@@ -18,13 +18,23 @@ da verificare?». Entrambe usano una card per elemento. L'avatar identifica lo
 stesso agente in entrambe le viste e nella sidebar: foto o sigla del profilo,
 colore e anello di attività. I tre puntini accanto allo stato testuale non
 sostituiscono l'anello. Il chevron di navigazione resta a destra della label
-con spazio dal bordo.
+con spazio dal bordo. Nella sidebar, la voce Dashboard usa l'icona Home e allinea
+icona e testo alle righe di Attività. I filtri della Dashboard aprono il menu
+custom della Board, senza anello viola; da tastiera il focus sul filtro chiuso
+resta visibile con un contorno neutro.
+
+![Dashboard 0.1.14: icona Home allineata alle attività e filtro Periodo aperto con 7 giorni selezionati](Riferimenti/dashboard-filtri-0.1.14.png)
+
+Le frecce spostano l'evidenziazione nel menu senza applicare il filtro; Invio
+conferma, Esc conserva la scelta precedente. Un aggiornamento dei dati non
+interrompe la selezione. Riferimenti: `desktop/ui/index.html:46`,
+`desktop/ui/dashboard.js:90-129`, `desktop/ui/agents.js:1760-1789`.
 
 ![Dashboard 0.1.13: tre riepiloghi e due grafici giornalieri](Riferimenti/dashboard-0.1.13.png)
 
 ![Board 0.1.13: attesa di una risposta distinta dalla consegna pronta](Riferimenti/board-0.1.13.png)
 
-Queste due immagini mostrano il frontend desktop con dati di prova, non un
+Queste immagini mostrano il frontend desktop con dati di prova, non un
 account reale. Il [prototipo interattivo originale](Riferimenti/super-agent-anteprima/super-agent-anteprima.html)
 si apre localmente nel browser: le otto tavole illustrano sidebar e chat
 diretta, elenco agenti, organigramma, stati, addestramento, piano e domande,

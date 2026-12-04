@@ -1,6 +1,6 @@
 // Daily totals come only from the request-time ledger, never conversation.usage.
 (() => {
-  const {h} = window.saAgents.ui;
+  const {h, picker} = window.saAgents.ui;
   const $ = id => document.getElementById(id);
   const tx = (key, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), t(`dashboard.${key}`));
   const S = {open:false, owner:null, epoch:0, loading:false, data:null, error:false, ledgerError:false, days:7, project:'', agent:'', timer:0, dirty:false, signature:'', filtersSignature:''};
@@ -25,6 +25,7 @@
 
   function close() {
     S.open = false;clearTimeout(S.timer);S.epoch++;S.loading = false;
+    $('dashboard-filters').querySelector('[aria-expanded="true"]')?.blur();
     $('view-dashboard').hidden = true;$('btn-dashboard').removeAttribute('aria-current');
     if ($('view-onboarding').hidden) $('view-chat').hidden = false;
     if (typeof renderBrowser === 'function') renderBrowser();
@@ -87,10 +88,14 @@
   }
 
   function select(id, label, options, value, change) {
-    return h('label', {class:'dashboard-filter'}, h('span', {text:label}),
-      h('span', {class:'dashboard-filter__control'},
-        h('select', {id, onchange:event => change(event.target.value)}, options.map(([v,text]) =>
-          h('option', {value:v, text, selected:v === value}))), icon('chevron')));
+    const native = h('select', {id, 'aria-labelledby':`${id}-label`, onchange:event => change(event.target.value)},
+      options.map(([v,text]) => h('option', {value:v, text, selected:v === value})));
+    const control = picker(native);
+    // Keep the longest option's intrinsic width without exposing a native dropdown.
+    native.inert = true;native.hidden = false;
+    control.querySelector(':scope > .ui-icon').replaceWith(icon('chevron'));
+    control.querySelector('[role="listbox"]').setAttribute('aria-labelledby', `${id}-label`);
+    return h('div', {class:'dashboard-filter'}, h('label', {id:`${id}-label`, for:id, text:label}), control);
   }
 
   function renderFilters() {
@@ -101,14 +106,24 @@
       if (row.project_id && !projects.has(row.project_id)) projects.set(row.project_id,tx('deleted_project'));
       if (row.agent_id && !roster.has(row.agent_id)) roster.set(row.agent_id,tx('deleted_agent'));
     });
-    const signature = JSON.stringify([[...projects],[...roster],S.days,S.project,S.agent]);
+    const signature = JSON.stringify([[...projects],[...roster]]);
     if (signature === S.filtersSignature) return;
+    const filters = $('dashboard-filters'), menu = filters.querySelector(':popover-open');
+    if (menu) {
+      // The visible list and its option indexes stay together until the picker closes.
+      menu.ontoggle = event => {if (event.newState === 'closed') {menu.ontoggle = null;render();}};
+      return;
+    }
     S.filtersSignature = signature;
-    const set = (field, value) => {S[field] = value;render();$(`dashboard-${field}`).focus();};
-    $('dashboard-filters').replaceChildren(
+    if (!projects.has(S.project)) S.project = '';
+    if (!roster.has(S.agent)) S.agent = '';
+    const focused = filters.contains(document.activeElement) && document.activeElement.id;
+    const set = (field, value) => {S[field] = value;render();};
+    filters.replaceChildren(
       select('dashboard-days',tx('period'),[7,30,90].map(n => [String(n),tx('days',{n})]),String(S.days),v => set('days',Number(v))),
       select('dashboard-project',tx('project'),[['',tx('all_projects')],...projects],S.project,v => set('project',v)),
       select('dashboard-agent',tx('agent'),[['',tx('all_agents')],...roster],S.agent,v => set('agent',v)));
+    if (focused) $(focused)?.focus({preventScroll:true});
   }
 
   function list(kind, rows, title, subtitle, action) {
