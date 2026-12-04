@@ -489,6 +489,15 @@ approvazione compaiono nella stessa lista, con stato «In attesa di approvazione
 «Revisione automatica»: si decidono dal compositore e non sono interrompibili. I log
 conclusi restano consultabili per tutta la sessione.
 
+Nella chat ogni `execute_project_command` diventa una **card terminale** nel
+punto del turno in cui è partito (`chat-progress.js`): comando, stato, durata e
+output in tempo reale che scorre da solo finché non lo si scorre a mano. Mentre
+gira la card è aperta con Interrompi; al termine si richiude da sola, in caso
+di errore resta aperta in rosso con «Errore · uscita N». Copia output e
+cartella stanno nel piè. La card si aggancia allo snapshot `shell-activity` per
+ID, o per comando e orario finché l'ID non arriva; un comando senza processo
+registrato (app chiusa) appare come Interrotto. Test: `tests/chat-progress.cjs`.
+
 `managed_shells::Shells` registra processi già avviati da un runner nativo tramite
 `track(uid, conversation_id, command, cwd, child, notify)`. Il runner passa stdout e
 stderr piped e inoltra gli snapshot con `app.emit("shell-activity", snapshot)` nella
@@ -2178,6 +2187,13 @@ nessun processo. La shell parte nella prima cartella del progetto disponibile
 e autorizzata su questo dispositivo; non ripiega sulla home o sul checkout.
 I comandi che digiti hanno i permessi del tuo utente OS: la cartella iniziale
 non è una sandbox. Input e output non entrano nella chat né nei tool del modello.
+
+I blocchi di codice shell in chat (`bash`, `sh`, `zsh`, `fish`, `powershell`,
+`pwsh`, `cmd`, `bat`…) hanno **Lancia in terminale** accanto a Copia: apre una
+nuova scheda Terminale del progetto e vi esegue il codice, una riga per Invio.
+Serve un clic reale (`isTrusted`), come per il + del pannello; `console` e
+`terminal` sono esclusi perché di solito contengono prompt e output. Senza una
+cartella del progetto su questo dispositivo compare l'avviso del terminale.
 
 Nascondere il pannello e cambiare scheda conserva la sessione. **Maiusc+Esc**
 riporta il focus alle schede. La × della scheda chiede conferma finché la shell è

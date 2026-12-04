@@ -24,6 +24,7 @@ class SessionWorkspace {
     WidgetTester tester, {
     Key? previewKey,
     Locale locale = const Locale('it'),
+    bool openChat = true,
   }) async {
     tester.platformDispatcher.localeTestValue = locale;
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
@@ -43,7 +44,11 @@ class SessionWorkspace {
       ),
     );
     await tester.pumpAndSettle();
-    tester.widget<ChatLibrary>(find.byType(ChatLibrary)).onSelect(api.chat);
+    if (!openChat) return;
+    // The home is the Dashboard: the drawer's library is the only one.
+    tester
+        .widget<ChatLibrary>(find.byType(ChatLibrary, skipOffstage: false))
+        .onSelect(api.chat);
     await tester.pumpAndSettle();
   }
 

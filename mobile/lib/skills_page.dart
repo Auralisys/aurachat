@@ -143,159 +143,138 @@ class _SkillsPageState extends State<SkillsPage> {
               '${s['name']} ${s['description']}'.toLowerCase().contains(text),
         )
         .toList();
-    return Scaffold(
-      appBar: AppBar(
-        leading: RDButton.icon(
-          tooltip: 'Indietro',
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Skill su ${widget.pcName}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            RDButton.icon(
+              onPressed: busy ? null : refresh,
+              tooltip: 'Aggiorna skill',
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ],
         ),
-        title: const Text('Skill'),
-        actions: [
-          RDButton.icon(
-            onPressed: busy ? null : refresh,
-            tooltip: 'Aggiorna skill',
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Text(
-                  'Skill su ${widget.pcName}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Richiamale con /nome. Gli interruttori valgono solo per i prossimi richiami in AuraChat, non per gli altri editor o i turni già avviati.',
-                  style: TextStyle(color: muted),
-                ),
-                const SizedBox(height: 24),
-                RDSelect<String>(
-                  value: project ?? '',
-                  label: 'Ambito sul PC',
-                  entries: [
-                    const GlassMenuEntry(
-                      value: '',
-                      label: 'Solo skill globali',
-                    ),
-                    for (final p in widget.projects.entries)
-                      GlassMenuEntry(
-                        value: p.key,
-                        label: p.value['name'].toString(),
-                      ),
-                  ],
-                  onChanged: busy
-                      ? null
-                      : (value) {
-                          setState(() {
-                            project = value == '' ? null : value;
-                            results = [];
-                          });
-                          refresh();
-                        },
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: query,
-                  maxLength: 100,
-                  enabled: !busy,
-                  decoration: const InputDecoration(
-                    labelText: 'Cerca skill',
-                    hintText: 'Nome o descrizione',
-                    prefixIcon: Icon(Icons.search_rounded),
-                    counterText: '',
-                  ),
-                  onChanged: (_) => setState(() {
-                    version++;
+        const SizedBox(height: 8),
+        const Text(
+          'Richiamale con /nome. Gli interruttori valgono solo per i prossimi richiami in AuraChat, non per gli altri editor o i turni già avviati.',
+          style: TextStyle(color: muted),
+        ),
+        const SizedBox(height: 24),
+        RDSelect<String>(
+          value: project ?? '',
+          label: 'Ambito sul PC',
+          entries: [
+            const GlassMenuEntry(value: '', label: 'Solo skill globali'),
+            for (final p in widget.projects.entries)
+              GlassMenuEntry(value: p.key, label: p.value['name'].toString()),
+          ],
+          onChanged: busy
+              ? null
+              : (value) {
+                  setState(() {
+                    project = value == '' ? null : value;
                     results = [];
-                    status = null;
-                  }),
-                  onSubmitted: text.length < 2 || busy ? null : (_) => search(),
-                ),
-                const SizedBox(height: 8),
-                RDButton.outlinedIcon(
-                  onPressed: busy || text.length < 2 ? null : search,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('Cerca su skills.sh'),
-                ),
-                if (busy)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: LinearProgressIndicator(),
-                  ),
-                if (status != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(status!, style: const TextStyle(color: muted)),
-                  ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                if (!busy && filtered.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Text(
-                      'Nessuna skill installata corrispondente. Cerca un nome per aggiungerla da skills.sh.',
-                      style: TextStyle(color: muted),
-                    ),
-                  ),
-                for (final skill in filtered)
-                  RDSwitchTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('/${skill['name']}'),
-                    subtitle: Text(
-                      '${skill['description'] ?? ''}\n${skill['scope'] == 'global' ? 'Globale' : 'Progetto'}${skill['shadowed'] == true ? ' · Il progetto ha precedenza' : ''}',
-                    ),
-                    value: skill['enabled'] != false,
-                    onChanged: busy
-                        ? null
-                        : (enabled) => run(() async {
-                            await widget.request('skill_enabled', {
-                              'project_id': project,
-                              'id': skill['id'],
-                              'enabled': enabled,
-                            });
-                            if (mounted) {
-                              setState(() => skill['enabled'] = enabled);
-                            }
-                          }),
-                  ),
-                if (results.isNotEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 24, bottom: 8),
-                    child: Text(
-                      'Su skills.sh',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                for (final skill in results)
-                  RDTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(skill['name'].toString()),
-                    subtitle: Text(skill['source'].toString()),
-                    trailing: RDButton.text(
-                      onPressed: busy ? null : () => install(skill),
-                      child: const Text('Installa'),
-                    ),
-                  ),
-              ],
+                  });
+                  refresh();
+                },
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: query,
+          maxLength: 100,
+          enabled: !busy,
+          decoration: const InputDecoration(
+            labelText: 'Cerca skill',
+            hintText: 'Nome o descrizione',
+            prefixIcon: Icon(Icons.search_rounded),
+            counterText: '',
+          ),
+          onChanged: (_) => setState(() {
+            version++;
+            results = [];
+            status = null;
+          }),
+          onSubmitted: text.length < 2 || busy ? null : (_) => search(),
+        ),
+        const SizedBox(height: 8),
+        RDButton.outlinedIcon(
+          onPressed: busy || text.length < 2 ? null : search,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Cerca su skills.sh'),
+        ),
+        if (busy)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: LinearProgressIndicator(),
+          ),
+        if (status != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(status!, style: const TextStyle(color: muted)),
+          ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        ),
-      ),
+        if (!busy && filtered.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              'Nessuna skill installata corrispondente. Cerca un nome per aggiungerla da skills.sh.',
+              style: TextStyle(color: muted),
+            ),
+          ),
+        for (final skill in filtered)
+          RDSwitchTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('/${skill['name']}'),
+            subtitle: Text(
+              '${skill['description'] ?? ''}\n${skill['scope'] == 'global' ? 'Globale' : 'Progetto'}${skill['shadowed'] == true ? ' · Il progetto ha precedenza' : ''}',
+            ),
+            value: skill['enabled'] != false,
+            onChanged: busy
+                ? null
+                : (enabled) => run(() async {
+                    await widget.request('skill_enabled', {
+                      'project_id': project,
+                      'id': skill['id'],
+                      'enabled': enabled,
+                    });
+                    if (mounted) {
+                      setState(() => skill['enabled'] = enabled);
+                    }
+                  }),
+          ),
+        if (results.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 24, bottom: 8),
+            child: Text(
+              'Su skills.sh',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        for (final skill in results)
+          RDTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(skill['name'].toString()),
+            subtitle: Text(skill['source'].toString()),
+            trailing: RDButton.text(
+              onPressed: busy ? null : () => install(skill),
+              child: const Text('Installa'),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -163,54 +163,91 @@ void main() {
     tester,
   ) async {
     String? opened;
+    DashboardSnapshot? saved;
     var calls = 0;
     await tester.pumpWidget(
       MaterialApp(
         theme: auraTheme(),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async {
-              opened = await Navigator.push<String>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => DashboardPage(
-                    pcName: 'PC fixture',
-                    index: () => index,
-                    request: () async {
-                      calls++;
-                      return {'usage': usage, 'tasks': tasks};
-                    },
-                  ),
-                ),
-              );
+        home: Scaffold(
+          body: DashboardPage(
+            pcName: 'PC fixture',
+            index: () => index,
+            // Streaming on the phone before the PC lists it.
+            working: const {'c1'},
+            onOpen: (chat) => opened = chat,
+            onLoaded: (snapshot) => saved = snapshot,
+            request: () async {
+              calls++;
+              return {
+                'usage': {...usage, 'running_chats': <String>[]},
+                'tasks': tasks,
+              };
             },
-            child: const Text('Apri'),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('Apri'));
     await tester.pumpAndSettle();
 
     expect(calls, 1);
+    expect(saved?.tasks, tasks);
     expect(find.text('Rifinire la dashboard'), findsOneWidget);
     expect(find.text('Ada · Centro cinofilo'), findsOneWidget);
     expect(find.text('Designer'), findsOneWidget);
     expect(find.text('Bo'), findsNothing);
+    expect(find.text('Preventivo'), findsOneWidget);
+    expect(find.text('Nuova chat'), findsNothing);
 
     await tester.tap(find.text('Rifinire la dashboard'));
     await tester.pumpAndSettle();
     expect(opened, 'a1-direct');
+
+    // Filters are chips whose menu opens in place.
+    await tester.tap(find.text('7 giorni'));
+    await tester.pumpAndSettle();
+    expect(find.text('Periodo'), findsOneWidget);
+    await tester.tap(find.text('30 giorni'));
+    await tester.pumpAndSettle();
+    expect(find.text('30 giorni'), findsOneWidget);
+    expect(find.text('Periodo'), findsNothing);
+  });
+
+  testWidgets('a cached answer shows while the refresh fails', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: auraTheme(),
+        home: Scaffold(
+          body: DashboardPage(
+            pcName: 'PC fixture',
+            index: () => index,
+            onOpen: (_) {},
+            cached: (usage: usage, tasks: tasks, at: DateTime(2026, 1, 1, 9)),
+            request: () async => throw StateError('offline'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Rifinire la dashboard'), findsOneWidget);
+    expect(
+      find.text(
+        'Impossibile aggiornare la dashboard. Tocca Aggiorna per riprovare.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a failed refresh keeps a retry path', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: auraTheme(),
-        home: DashboardPage(
-          pcName: 'PC fixture',
-          index: () => index,
-          request: () async => throw StateError('offline'),
+        home: Scaffold(
+          body: DashboardPage(
+            pcName: 'PC fixture',
+            index: () => index,
+            onOpen: (_) {},
+            request: () async => throw StateError('offline'),
+          ),
         ),
       ),
     );

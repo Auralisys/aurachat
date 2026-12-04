@@ -20,35 +20,37 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: auraTheme(),
-          home: SkillsPage(
-            pcName: 'PC fixture',
-            projects: const {},
-            request: (action, args) async {
-              calls.add((action, args));
-              switch (action) {
-                case 'skills_catalog':
-                  return {'skills': skills};
-                case 'skill_enabled':
-                  skills.first['enabled'] = args['enabled'];
-                  return {};
-                case 'skills_search':
-                  return {
-                    'skills': [
-                      {'name': 'new', 'source': 'owner/repo'},
-                    ],
-                  };
-                case 'skill_install':
-                  skills.add({
-                    'id': 'global:new',
-                    'name': 'new',
-                    'scope': 'global',
-                    'enabled': true,
-                  });
-                  return {};
-                default:
-                  throw StateError(action);
-              }
-            },
+          home: Scaffold(
+            body: SkillsPage(
+              pcName: 'PC fixture',
+              projects: const {},
+              request: (action, args) async {
+                calls.add((action, args));
+                switch (action) {
+                  case 'skills_catalog':
+                    return {'skills': skills};
+                  case 'skill_enabled':
+                    skills.first['enabled'] = args['enabled'];
+                    return {};
+                  case 'skills_search':
+                    return {
+                      'skills': [
+                        {'name': 'new', 'source': 'owner/repo'},
+                      ],
+                    };
+                  case 'skill_install':
+                    skills.add({
+                      'id': 'global:new',
+                      'name': 'new',
+                      'scope': 'global',
+                      'enabled': true,
+                    });
+                    return {};
+                  default:
+                    throw StateError(action);
+                }
+              },
+            ),
           ),
         ),
       );
@@ -104,18 +106,20 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: auraTheme(),
-        home: SkillsPage(
-          pcName: 'PC',
-          projects: const {},
-          request: (action, args) async {
-            if (action == 'skill_enabled') throw StateError('Save failed');
-            if (fail) throw StateError('PC offline');
-            return {
-              'skills': [
-                {'id': 'one', 'name': 'review', 'enabled': true},
-              ],
-            };
-          },
+        home: Scaffold(
+          body: SkillsPage(
+            pcName: 'PC',
+            projects: const {},
+            request: (action, args) async {
+              if (action == 'skill_enabled') throw StateError('Save failed');
+              if (fail) throw StateError('PC offline');
+              return {
+                'skills': [
+                  {'id': 'one', 'name': 'review', 'enabled': true},
+                ],
+              };
+            },
+          ),
         ),
       ),
     );

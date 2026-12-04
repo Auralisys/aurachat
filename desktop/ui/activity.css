@@ -169,6 +169,32 @@
 .is-backgrounded .turn-agent__lead::after { animation-play-state:paused; }
 @keyframes turn-agent-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .turn-agent[data-status="running"] .turn-agent__lead::after { animation:none; } .turn-agent > .ui-icon:last-child { transition:none; } }
+/* Commands the model runs: a live terminal while working, one quiet line once done. */
+.turn-shell { width:100%; margin:12px 0; border-radius:var(--radius-lg); background:var(--c-panel); color:var(--c-text); font-size:13px; line-height:1.4; }
+.turn-shell > summary { display:flex; align-items:center; gap:10px; min-height:40px; padding:0 12px 0 14px; border-radius:var(--radius-lg); cursor:pointer; list-style:none; transition:background-color 140ms ease-out; }
+.turn-shell > summary::-webkit-details-marker { display:none; }
+.turn-shell > summary:hover { background:var(--c-hover); }
+.turn-shell > summary:focus-visible { outline:2px solid var(--c-glow); outline-offset:-2px; }
+.turn-shell .ui-icon { width:16px; height:16px; flex:none; }
+.turn-shell__lead { position:relative; display:flex; flex:none; color:var(--c-glow); }
+.turn-shell .turn-shell__command { flex:1; min-width:0; overflow:hidden; padding:0; background:transparent; color:var(--c-text); font:12.5px/1.5 Consolas,'Cascadia Code',monospace; text-overflow:ellipsis; white-space:nowrap; }
+.turn-shell__status,.turn-shell__time { flex:none; color:var(--c-text-muted); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.turn-shell__status:empty,.turn-shell__time:empty { display:none; }
+.turn-shell > summary > .ui-icon:last-child { width:14px; height:14px; color:var(--c-text-muted); transition:transform 160ms ease-out; }
+.turn-shell[open] > summary > .ui-icon:last-child { transform:rotate(180deg); }
+.turn-shell .turn-shell__output { max-height:240px; margin:0 10px; padding:10px 12px; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; border-radius:var(--radius-md); background:var(--c-sidebar); color:var(--c-text); font:12px/1.6 Consolas,'Cascadia Code',monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.turn-shell .turn-shell__output.is-empty { color:var(--c-text-muted); }
+.turn-shell__output:focus-visible { outline:2px solid var(--c-glow); outline-offset:-2px; }
+.turn-shell__footer { display:flex; align-items:center; gap:2px; min-height:38px; padding:2px 6px 2px 14px; }
+.turn-shell__cwd { flex:1; min-width:0; overflow:hidden; color:var(--c-text-muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.turn-shell:is([data-status="running"],[data-status="stopping"]) .turn-shell__lead > .ui-icon { visibility:hidden; }
+.turn-shell:is([data-status="running"],[data-status="stopping"]) .turn-shell__lead::after { content:""; position:absolute; inset:0; border:1.5px solid var(--c-soft-border); border-top-color:var(--c-glow); border-radius:50%; animation:turn-agent-spin 900ms linear infinite; }
+.turn-shell:is([data-status="completed"],[data-status="cancelled"]) .turn-shell__lead { color:var(--c-text-muted); }
+.turn-shell[data-status="completed"]:not([open]) .turn-shell__command { color:var(--c-text-muted); }
+.turn-shell[data-status="failed"] :is(.turn-shell__lead,.turn-shell__status) { color:var(--c-destructive); }
+.turn-shell[data-status="waiting"] :is(.turn-shell__lead,.turn-shell__status) { color:var(--c-chat-warning); }
+.is-backgrounded .turn-shell__lead::after { animation-play-state:paused; }
+@media (prefers-reduced-motion:reduce) { .turn-shell__lead::after { animation:none !important; } .turn-shell > summary,.turn-shell > summary > .ui-icon:last-child { transition:none; } }
 .activity-agents-summary { display:flex; flex-direction:column; gap:6px; width:calc(100% + 16px); margin:2px -8px 0; padding:8px; border-radius:8px; color:var(--c-text-muted); font-size:13px; text-align:left; transition:background-color 140ms ease-out; }
 .activity-agents-summary:hover,.activity-agents-summary:focus-visible { background:var(--c-hover); color:var(--c-text); }
 .agent-status-line { display:flex; align-items:center; gap:10px; font-variant-numeric:tabular-nums; }

@@ -93,10 +93,14 @@ al protocollo 12. Pubblicazione in sequenza: prima Windows, poi il Mac con
 `desktop/scripts/release-macos.command` (procedura in `desktop/RELEASING.md`,
 contesto in [[Build e distribuzione]]).
 
-La Dashboard è anche nell'app mobile, dalla voce con l'icona Home nel drawer:
-stessi elenchi, filtri e consumi del PC selezionato, con grafici da toccare o
-scorrere. [Schermata con dati di prova](Content/Design/Riferimenti/dashboard-mobile.png).
+La Dashboard è anche la home dell'app mobile: si apre lì e mostra subito il
+lavoro in corso del PC selezionato, con filtri a chip e grafici da toccare o
+scorrere; il menu laterale cambia il contenuto principale come sul desktop.
+[Schermata con dati di prova](Content/Design/Riferimenti/dashboard-mobile.png).
 Sul telefono serve una nuova build mobile; il PC deve avere la 0.3.0.
+Sul desktop i comandi eseguiti dall'agente sono card terminale in chat (output
+in diretta, si richiudono a fine comando, restano aperte in rosso se falliscono)
+e i blocchi di codice shell hanno **Lancia in terminale** accanto a Copia.
 Dettagli in [[Companion mobile - Flutter]] e [[Desktop gateway - Tauri]].
 
 ## Desktop 0.1.14 — 4 dicembre 2026

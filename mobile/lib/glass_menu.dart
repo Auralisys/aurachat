@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'ui.dart' show GlassSurface, muted, textColor;
+import 'ui.dart' show GlassSurface, muted, panel, raised, textColor;
 import 'rd_controls.dart';
 
 class GlassMenuEntry<T> {
@@ -182,15 +182,20 @@ class RDSelect<T> extends StatelessWidget {
     required this.label,
     required this.entries,
     required this.onChanged,
+    this.chip = false,
   });
   final T? value;
   final String label;
   final List<GlassMenuEntry<T>> entries;
   final ValueChanged<T>? onChanged;
 
+  /// Compact pill for a filter row; [label] titles the menu only.
+  final bool chip;
+
   @override
   Widget build(BuildContext context) {
     final selected = entries.where((e) => e.value == value).firstOrNull;
+    final enabled = onChanged != null;
     return RDGestureDetector(
       label: label,
       onTap: onChanged == null
@@ -208,28 +213,65 @@ class RDSelect<T> extends StatelessWidget {
                       enabled: entry.enabled,
                     ),
                 ],
-                width: (MediaQuery.sizeOf(context).width - 40).clamp(0, 480),
+                width: chip
+                    ? 280
+                    : (MediaQuery.sizeOf(context).width - 40).clamp(0, 480),
               );
               if (context.mounted && choice != null) onChanged?.call(choice);
             },
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          enabled: onChanged != null,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                selected?.label ?? '',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      child: chip
+          ? Padding(
+              // 36 px pill inside a 48 px touch target.
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  shape: const StadiumBorder(),
+                  // The first entry is the default ("all", "7 days").
+                  color: value == entries.firstOrNull?.value ? panel : raised,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        selected?.label ?? label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: enabled ? textColor : muted,
+                          fontSize: 14,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: 18,
+                        color: enabled ? muted : muted.withValues(alpha: .5),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : InputDecorator(
+              decoration: InputDecoration(
+                labelText: label,
+                enabled: onChanged != null,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      selected?.label ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Icon(Icons.expand_more_rounded, size: 20),
+                ],
               ),
             ),
-            const Icon(Icons.expand_more_rounded, size: 20),
-          ],
-        ),
-      ),
     );
   }
 }

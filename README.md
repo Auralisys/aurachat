@@ -44,11 +44,13 @@ The two daily charts show tokens and estimated USD cost for the last **7, 30 or
 values. Usage is recorded on this desktop: days before recording began aren't
 backfilled, and requests without a known price aren't counted as free.
 
-The mobile companion opens the same Dashboard from its drawer. Tap or drag
-across a chart to read a day, and tap a card to open its chat. This requires
-desktop 0.3.0 or later (relay protocol 12).
+The mobile companion opens on the same Dashboard, so running work is visible
+at launch. Its sidebar swaps the main content between Dashboard, Chats and
+projects, and Skills, as on the desktop. Filters are horizontally scrolling
+chips. Tap or drag across a chart to read a day, and tap a card to open its
+chat. This requires desktop 0.3.0 or later (relay protocol 12).
 
-<img src="AuraChat's%20vault/Content/Design/Riferimenti/dashboard-mobile.png" alt="Mobile Dashboard with task, agent and chat cards, custom filters and a selected day in the token chart" width="280">
+<img src="AuraChat's%20vault/Content/Design/Riferimenti/dashboard-mobile.png" alt="Mobile Dashboard home with filter chips above task, agent and chat cards" width="280">
 
 ![Activity Board with four columns, showing an interrupted task, work in progress, a delivery awaiting review and an accepted task](<AuraChat's vault/Content/Design/Riferimenti/board-0.1.13.png>)
 
@@ -98,7 +100,8 @@ explains which patterns the current app keeps.
 - **Local project tools.** Files, commands, Git and MCP integrations operate on
   the gateway computer, within the permissions you grant.
 - **A desktop app that stays out of the way.** System tray operation, local
-  dictation, live Markdown with code copy, compact reasoning previews, a docked
+  dictation, live Markdown with code copy and **Run in terminal** for shell
+  snippets, live terminal cards for agent commands, compact reasoning previews, a docked
   summary that opens with existing conversations, and a separate tabbed side panel for browser pages, Git and
   conversation tools. Long pasted text folds into editable inline line-count
   chips; the complete text is sent. Streaming respects your reading position, with a jump-to-latest

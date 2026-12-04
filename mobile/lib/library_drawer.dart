@@ -5,13 +5,16 @@ import 'aura_icons.dart';
 import 'history_v3.dart';
 import 'ui.dart';
 
+/// Sidebar entries that replace the main content, as on the desktop.
+enum HomeSection { dashboard, library, skills }
+
 class LibraryDrawer extends StatelessWidget {
   const LibraryDrawer({
     super.key,
     required this.index,
     required this.folds,
     required this.email,
-    required this.libraryVisible,
+    required this.section,
     required this.onLibrary,
     required this.onSearch,
     required this.onSkills,
@@ -27,7 +30,9 @@ class LibraryDrawer extends StatelessWidget {
   final ChatIndex index;
   final LibraryFolds folds;
   final String email;
-  final bool libraryVisible;
+
+  /// Section shown in the main content; null while a chat is open.
+  final HomeSection? section;
   final String? selectedId;
   final Set<String> working;
   final VoidCallback onLibrary,
@@ -45,6 +50,21 @@ class LibraryDrawer extends StatelessWidget {
       onClose();
       action();
     }
+
+    Widget entry(
+      HomeSection value,
+      IconData icon,
+      String label,
+      VoidCallback action,
+    ) => RDTile(
+      leading: Icon(icon),
+      title: Text(label),
+      selected: section == value,
+      selectedColor: textColor,
+      selectedTileColor: panel,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      onTap: () => choose(action),
+    );
 
     return Material(
       color: sidebar,
@@ -90,26 +110,23 @@ class LibraryDrawer extends StatelessWidget {
                     : (project) => choose(() => onNew!(project)),
                 drawerHeader: Column(
                   children: [
-                    RDTile(
-                      leading: const Icon(Icons.home_outlined),
-                      title: const Text('Dashboard'),
-                      onTap: () => choose(onDashboard),
+                    entry(
+                      HomeSection.dashboard,
+                      Icons.home_outlined,
+                      'Dashboard',
+                      onDashboard,
                     ),
-                    RDTile(
-                      leading: const Icon(Icons.folder_open_outlined),
-                      title: const Text('Chat e progetti'),
-                      selected: libraryVisible,
-                      selectedColor: textColor,
-                      selectedTileColor: panel,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      onTap: () => choose(onLibrary),
+                    entry(
+                      HomeSection.library,
+                      Icons.folder_open_outlined,
+                      'Chat e progetti',
+                      onLibrary,
                     ),
-                    RDTile(
-                      leading: const Icon(Icons.description_outlined),
-                      title: const Text('Skill'),
-                      onTap: () => choose(onSkills),
+                    entry(
+                      HomeSection.skills,
+                      Icons.description_outlined,
+                      'Skill',
+                      onSkills,
                     ),
                     const Divider(height: 32, indent: 16, endIndent: 16),
                   ],

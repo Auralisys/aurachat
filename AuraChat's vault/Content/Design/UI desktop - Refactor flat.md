@@ -55,6 +55,17 @@ sidebar unica con account nel footer.
   «Non chiedere più»; la conferma si riattiva in Impostazioni → Generali →
   Terminale. Shell terminate o non avviate si chiudono senza dialogo; chiusura
   e logout terminano i processi figli (Job Object). Codice: `desktop/ui/terminal.js`.
+- **Lancia in terminale:** i blocchi di codice shell in chat (bash, sh, zsh,
+  fish, PowerShell, cmd/bat) hanno un'icona terminale accanto a Copia
+  (`.code-actions`, `decorateCode` in `desktop/ui/app.js`). Con un clic reale
+  apre una nuova scheda Terminale del progetto ed esegue il codice
+  (`runInTerminal` in `desktop/ui/terminal.js`). Verifica con PTY reale:
+  `browser_terminal_fixture`.
+- **Card terminale in chat:** ogni comando eseguito dall'agente
+  (`execute_project_command`) è una card nel turno: comando, stato, durata,
+  output che scorre da solo, Interrompi. Si richiude al termine; in errore resta
+  aperta in rosso con il codice di uscita. Codice: `renderShellCard` in
+  `desktop/ui/chat-progress.js`, stili `.turn-shell` in `activity.css`.
 
 Riferimenti: `desktop/ui/index.html` (`#sidebar`, `.sidebar__footer`, `.workspace`),
 `desktop/ui/styles.css` e `desktop/ui/activity.css`.

@@ -487,14 +487,21 @@ non è una nuova distribuzione Flutter.
 
 ## Dashboard sul telefono — 4 dicembre 2026
 
-La voce **Dashboard** (icona Home) apre in cima al drawer la stessa Dashboard
-del PC selezionato (`lib/library_drawer.dart:95`, `lib/app.dart:1856`). Gli
+La **Dashboard** è la home del companion: l'app si apre lì, sul PC
+selezionato. Il menu laterale ha tre sezioni (`HomeSection` in
+`lib/library_drawer.dart:9`: Dashboard, Chat e progetti, Skill) e, come sul
+desktop, toccarne una cambia il contenuto principale invece di aprire una
+pagina sopra (`openSection`/`sectionView`, `lib/app.dart:1825`). Indietro
+(`PopScope`, `lib/app.dart:2745`) va da chat a sezione, da sezione a Dashboard
+e poi esce. Il compositore è nascosto sulla pagina Skill. Gli
 elenchi Attività in corso, Super agents attivi e Chat attive usano una card
 per riga, con avatar per gli agenti e chevron a destra; mostrano tre righe e
 poi «Mostra tutti». I filtri Periodo (7/30/90 giorni), Progetto e Super agent
-usano `RDSelect`, non dropdown nativi. Token e costo hanno due grafici
-giornalieri da toccare o scorrere col dito (vibrazione leggera a ogni giorno,
-`lib/dashboard_page.dart:651`) e la tabella «Dati giornalieri».
+sono chip compatti in una riga scorrevole in orizzontale: `RDSelect(chip:
+true)` (`lib/glass_menu.dart:193`, `lib/dashboard_page.dart:488`) apre il menu
+glass ancorato al chip, non dropdown nativi. Token e costo hanno due grafici
+giornalieri da toccare o scorrere col dito (vibrazione leggera a ogni giorno)
+e la tabella «Dati giornalieri».
 
 Progetti, chat e agenti arrivano già da Firestore (`ChatIndex`). Consumi,
 chat in esecuzione e attività arrivano dall'azione companion `dashboard`
@@ -512,10 +519,11 @@ la conversazione dell'attività (o della prima delega attiva,
 resta selezionabile e mostra «Aggiorna AuraChat sul PC per vedere la
 Dashboard.»
 
-![Dashboard sul telefono con dati di prova, giorno selezionato nel grafico dei token](../../Design/Riferimenti/dashboard-mobile.png)
+![Dashboard come home del telefono: chip dei filtri sopra le card di attività, agenti e chat](../../Design/Riferimenti/dashboard-mobile.png)
 
-Verifica del 4 dicembre 2026: `flutter analyze` pulito, `flutter test` 187
-passati (5 in `test/dashboard_page_test.dart`), test Rust nativi 90 passati;
+Verifica del 4 dicembre 2026: `flutter analyze` pulito, `flutter test` 189
+passati dopo Dashboard come home e filtri a chip (prima 187), test Rust nativi
+90 passati;
 schermate di fixture a 390 e 768 px. Non verificati: giro completo con un PC
 reale via Firestore, iOS e telefoni fisici. Serve una nuova build mobile.
 

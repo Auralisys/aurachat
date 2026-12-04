@@ -1057,8 +1057,17 @@ function renderMarkdown(target, content) {
     const decorateCode = pre => {
       const code = pre.querySelector('code');if (!code) return;
       const language = document.createElement('span');language.className = 'code-language';
-      language.textContent = code.className.match(/(?:^|\s)language-([\w#+.-]+)/)?.[1] || t('chat.code');
-      pre.prepend(language);pre.append(messageAction('copy','chat.copy_code',button => copyText(code.textContent,button)));
+      const lang = code.className.match(/(?:^|\s)language-([\w#+.-]+)/)?.[1];
+      language.textContent = lang || t('chat.code');
+      const actions = document.createElement('div');actions.className = 'code-actions';
+      if (SHELL_CODE_LANGUAGES.has(lang?.toLowerCase())) {
+        const run = messageAction('terminal','chat.run_in_terminal',() => {});
+        // Like the panel's new-terminal button, only a real click may start a shell.
+        run.onclick = event => {if (event.isTrusted) runInTerminal(code.textContent);};
+        actions.append(run);
+      }
+      actions.append(messageAction('copy','chat.copy_code',button => copyText(code.textContent,button)));
+      pre.prepend(language);pre.append(actions);
     };
     if (node.matches('pre')) decorateCode(node);
     node.querySelectorAll('pre').forEach(decorateCode);

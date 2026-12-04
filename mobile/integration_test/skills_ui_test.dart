@@ -42,29 +42,32 @@ void main() {
         key: previewKey,
         child: MaterialApp(
           theme: auraTheme(),
-          home: SkillsPage(
-            pcName: 'PC di prova',
-            projects: const {
-              'p': {'name': 'AuraChat'},
-            },
-            request: (action, args) async => {
-              'skills': [
-                {
-                  'id': 'one',
-                  'name': 'impeccable',
-                  'description': 'Progettazione e cura delle interfacce.',
-                  'scope': 'global',
-                  'enabled': true,
-                },
-                {
-                  'id': 'two',
-                  'name': 'review',
-                  'description': 'Revisione del codice del progetto.',
-                  'scope': 'project',
-                  'enabled': false,
-                },
-              ],
-            },
+          home: Scaffold(
+            appBar: AppBar(title: const Text('Skill')),
+            body: SkillsPage(
+              pcName: 'PC di prova',
+              projects: const {
+                'p': {'name': 'AuraChat'},
+              },
+              request: (action, args) async => {
+                'skills': [
+                  {
+                    'id': 'one',
+                    'name': 'impeccable',
+                    'description': 'Progettazione e cura delle interfacce.',
+                    'scope': 'global',
+                    'enabled': true,
+                  },
+                  {
+                    'id': 'two',
+                    'name': 'review',
+                    'description': 'Revisione del codice del progetto.',
+                    'scope': 'project',
+                    'enabled': false,
+                  },
+                ],
+              },
+            ),
           ),
         ),
       ),

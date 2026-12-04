@@ -610,7 +610,7 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .markdown pre { position:relative; max-width:100%; overflow:auto hidden; overscroll-behavior-x:contain; padding:40px 16px 16px; border-radius:var(--radius-md); background:var(--c-sidebar); white-space:pre; }
 .code-language { position:absolute; top:10px; left:16px; color:var(--c-text-muted); font:12px/1.6 var(--font-sans); }
 .markdown pre code { padding:0; background:transparent; }
-.markdown pre > .message-action { position:absolute; top:6px; right:8px; }
+.markdown pre > .code-actions { position:absolute; top:6px; right:8px; display:flex; gap:2px; }
 /* Tables scroll only sideways, so the wheel keeps moving the conversation. */
 .markdown-table { position:relative; margin:16px 0; border-radius:var(--radius-md); background:var(--c-sidebar); container-type:inline-size; }
 .markdown-table__scroll { overflow:auto hidden; overscroll-behavior-x:contain; border-radius:inherit; }

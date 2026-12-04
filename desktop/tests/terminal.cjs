@@ -139,6 +139,21 @@ function native(cmd, args = {}) {
     await page.locator('.panel-tab.is-active .panel-tab__close').click();
     await selected.waitFor({state:'detached'});
     assert.equal(await native('fixture_count'),0,'With confirmation off the tab closes at once');
+    // A shell code block in the chat runs in a fresh project terminal, only on a real click.
+    await page.evaluate(win=>{state.messages=[{role:'assistant',content:win
+      ? '```powershell\nWrite-Output "Ran from chat: $(6 * 7)"\n```\n\n```js\nconsole.log(1)\n```'
+      : '```bash\necho "Ran from chat: $((6 * 7))"\n```\n\n```js\nconsole.log(1)\n```'}];renderMessages();}, win);
+    const run = page.getByRole('button',{name:'Run in terminal'});
+    assert.equal(await run.count(),1,'Only shell code blocks can run');
+    const opened = calls.filter(n=>n==='terminal_open').length;
+    await run.evaluate(button => button.click());
+    assert.equal(calls.filter(n=>n==='terminal_open').length,opened,'A synthetic click must not spawn a PTY');
+    await run.click();
+    await selected.waitFor();
+    await waitForText('Ran from chat: 42');
+    await page.locator('.panel-tab.is-active .panel-tab__close').click();
+    await selected.waitFor({state:'detached'});
+    assert.equal(await native('fixture_count'),0);
     await page.evaluate(()=>{const box=document.querySelector('#terminal-confirm-close');box.checked=true;box.dispatchEvent(new Event('change'));});
     await page.click('#panel-add-tab');await launch.click();
     await page.waitForFunction(()=>!document.querySelector('.manual-terminal__surface')?.inert);

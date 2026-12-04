@@ -218,19 +218,36 @@ String? dashboardTaskChat(Map<String, dynamic> task) => _members(task)
     .whereType<String>()
     .firstOrNull;
 
-/// Dashboard of the selected PC. Pops with the id of the chat to open.
+/// The last answer of a PC, shown again while the home refreshes.
+typedef DashboardSnapshot = ({
+  Map<String, dynamic> usage,
+  List<Map<String, dynamic>> tasks,
+  DateTime at,
+});
+
+/// Dashboard of the selected PC: the phone's home section.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
     required this.pcName,
     required this.index,
     required this.request,
+    required this.onOpen,
+    this.working = const {},
+    this.cached,
+    this.onLoaded,
   });
   final String pcName;
 
   /// Read on every build: projects, chats and agents come from Firestore.
   final ChatIndex Function() index;
   final Future<Map<String, dynamic>> Function() request;
+  final ValueChanged<String> onOpen;
+
+  /// Chats streaming right now on the PC, ahead of the next refresh.
+  final Set<String> working;
+  final DashboardSnapshot? cached;
+  final ValueChanged<DashboardSnapshot>? onLoaded;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -250,6 +267,11 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.cached case final cached?) {
+      usage = cached.usage;
+      tasks = cached.tasks;
+      at = cached.at;
+    }
     refresh();
   }
 
@@ -287,6 +309,7 @@ class _DashboardPageState extends State<DashboardPage> {
         at = DateTime.now();
         failed = false;
       });
+      widget.onLoaded?.call((usage: usage!, tasks: tasks, at: at!));
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }
@@ -313,60 +336,45 @@ class _DashboardPageState extends State<DashboardPage> {
         : at == null
         ? ''
         : 'Aggiornato alle ${at!.hour.toString().padLeft(2, '0')}:${at!.minute.toString().padLeft(2, '0')}';
-    return Scaffold(
-      appBar: AppBar(
-        leading: RDButton.icon(
-          tooltip: 'Indietro',
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
-        ),
-        title: const Text('Dashboard'),
-        actions: [
-          RDButton.icon(
-            onPressed: loading ? null : refresh,
-            tooltip: 'Aggiorna',
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: refresh,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-                children: [
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      status,
-                      style: TextStyle(
-                        color: failed
-                            ? Theme.of(context).colorScheme.error
-                            : muted,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  if (data == null && loading)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 16),
-                      child: LinearProgressIndicator(),
-                    ),
-                  if (data != null) ...content(data),
-                ],
+    final header = Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              status,
+              style: TextStyle(
+                color: failed ? Theme.of(context).colorScheme.error : muted,
+                fontSize: 13,
               ),
             ),
           ),
         ),
+        RDButton.icon(
+          onPressed: loading ? null : refresh,
+          tooltip: 'Aggiorna',
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+      ],
+    );
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+        children: [
+          if (data != null) ...content(data, header) else header,
+          if (data == null && loading)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: LinearProgressIndicator(),
+            ),
+        ],
       ),
     );
   }
 
-  List<Widget> content(Map<String, dynamic> data) {
+  List<Widget> content(Map<String, dynamic> data, Widget header) {
     final index = widget.index();
     final options = dashboardFilters(index, data['rows'] as List);
     // A choice that disappeared from the PC falls back to "all".
@@ -386,13 +394,13 @@ class _DashboardPageState extends State<DashboardPage> {
     final values = dashboardBins(data, days, project: project, agent: agent);
     final started = data['started_on'] as String?;
     void open(String? chat) {
-      if (chat != null) Navigator.pop(context, chat);
+      if (chat != null) widget.onOpen(chat);
     }
 
     return [
-      const SizedBox(height: 16),
       filters(options, project, agent),
-      const SizedBox(height: 32),
+      header,
+      const SizedBox(height: 16),
       section('tasks', 'Attività in corso', 'Nessuna attività in corso.', [
         for (final task in dashboardTasks(
           tasks,
@@ -437,7 +445,7 @@ class _DashboardPageState extends State<DashboardPage> {
         [
           for (final chat in dashboardChats(
             index,
-            data['running_chats'] as List,
+            [...data['running_chats'] as List, ...widget.working],
             project: project,
             agent: agent,
           ))
@@ -477,6 +485,7 @@ class _DashboardPageState extends State<DashboardPage> {
     String agent,
   ) {
     final period = RDSelect<int>(
+      chip: true,
       value: days,
       label: 'Periodo',
       entries: [
@@ -486,6 +495,7 @@ class _DashboardPageState extends State<DashboardPage> {
       onChanged: (n) => setState(() => days = n),
     );
     final projects = RDSelect<String>(
+      chip: true,
       value: project,
       label: 'Progetto',
       entries: [
@@ -496,6 +506,7 @@ class _DashboardPageState extends State<DashboardPage> {
       onChanged: (id) => setState(() => this.project = id),
     );
     final agents = RDSelect<String>(
+      chip: true,
       value: agent,
       label: 'Super agent',
       entries: [
@@ -505,30 +516,19 @@ class _DashboardPageState extends State<DashboardPage> {
       ],
       onChanged: (id) => setState(() => this.agent = id),
     );
-    return LayoutBuilder(
-      builder: (context, box) => box.maxWidth >= 600
-          ? Row(
-              children: [
-                Expanded(flex: 2, child: period),
-                const SizedBox(width: 12),
-                Expanded(flex: 3, child: projects),
-                const SizedBox(width: 12),
-                Expanded(flex: 3, child: agents),
-              ],
-            )
-          : Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(flex: 2, child: period),
-                    const SizedBox(width: 12),
-                    Expanded(flex: 3, child: projects),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                agents,
-              ],
-            ),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      // Chips scroll under the page margin up to the screen edge.
+      clipBehavior: Clip.none,
+      child: Row(
+        children: [
+          period,
+          const SizedBox(width: 8),
+          projects,
+          const SizedBox(width: 8),
+          agents,
+        ],
+      ),
     );
   }
 

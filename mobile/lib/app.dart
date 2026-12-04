@@ -356,7 +356,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   bool micActive = false, micTranscribing = false;
   String? micPath;
   Timer? micTimer;
+  // True while a sidebar section, not a chat, fills the main content.
   bool libraryVisible = true;
+  HomeSection section = HomeSection.dashboard;
+  final dashboardCache = <String, DashboardSnapshot>{};
   final homeFolds = LibraryFolds();
   final drawerFolds = LibraryFolds(recentsOpen: false);
   bool changingPermission = false;
@@ -1113,7 +1116,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             if (!mounted || version != loadVersion) return;
             final decoded = update.messages;
             if (update.waiting == 'deleted') {
-              openLibrary();
+              openSection(section);
               setState(() => error = 'Questa chat è stata eliminata sul PC.');
               return;
             }
@@ -1817,11 +1820,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       ),
     ),
   );
-  void openLibrary() {
+
+  /// Swaps the main content in place, like the desktop sidebar.
+  void openSection(HomeSection next) {
     composerFocus.unfocus();
     selectChat(null);
-    setState(() => libraryVisible = true);
+    setState(() {
+      libraryVisible = true;
+      section = next;
+    });
   }
+
+  void openLibrary() => openSection(HomeSection.library);
 
   void newChat([String? project]) {
     selectChat(null);
@@ -1829,56 +1839,78 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     composerFocus.requestFocus();
   }
 
-  Future<void> openSkills() async {
+  Widget sectionView() {
+    if (section == HomeSection.library) return library();
+    final dashboard = section == HomeSection.dashboard;
+    final what = dashboard ? 'vedere la Dashboard' : 'gestire le skill';
     final target = deviceId;
-    if (target == null || !online) {
-      setState(() => error = 'Collega un PC disponibile per gestire le skill.');
-      return;
-    }
-    if (((device?['protocol'] as num?)?.toInt() ?? 0) < 4) {
-      setState(() => error = 'Aggiorna AuraChat sul PC per gestire le skill.');
-      return;
-    }
-    composerFocus.unfocus();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => SkillsPage(
-          pcName: device?['name']?.toString() ?? 'PC selezionato',
-          projects: projects,
-          initialProject: projectId,
-          request: (action, arguments) =>
-              api.control(target, const Uuid().v4(), action, arguments),
+    final pc = device;
+    final blocked = target == null || pc == null
+        ? 'Collega un PC per $what.'
+        : deviceProtocol(pc) < (dashboard ? dashboardProtocol : 4)
+        ? 'Aggiorna AuraChat sul PC per $what.'
+        : !online
+        ? pc['remote_enabled'] == false
+              ? 'Abilita il collegamento remoto sul PC per $what.'
+              : 'Apri AuraChat sul PC per $what.'
+        : null;
+    if (blocked != null) {
+      return Center(
+        key: ValueKey('off-$section'),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dashboard
+                    ? 'Dashboard non disponibile'
+                    : 'Skill non disponibili',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.4,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                blocked,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: muted, fontSize: 14, height: 1.5),
+              ),
+              const SizedBox(height: 20),
+              RDButton.outlined(
+                onPressed: openLibrary,
+                child: const Text('Apri Chat e progetti'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
-  }
-
-  Future<void> openDashboard() async {
-    final target = deviceId;
-    if (target == null || !online) {
-      setState(
-        () => error = 'Collega un PC disponibile per vedere la Dashboard.',
       );
-      return;
     }
-    if (deviceProtocol(device!) < dashboardProtocol) {
-      setState(
-        () => error = 'Aggiorna AuraChat sul PC per vedere la Dashboard.',
+    final pcName = pc!['name']?.toString() ?? 'PC selezionato';
+    if (!dashboard) {
+      return SkillsPage(
+        key: ValueKey('skills-$target'),
+        pcName: pcName,
+        projects: projects,
+        initialProject: projectId,
+        request: (action, arguments) =>
+            api.control(target!, const Uuid().v4(), action, arguments),
       );
-      return;
     }
-    composerFocus.unfocus();
-    final chat = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => DashboardPage(
-          pcName: device?['name']?.toString() ?? 'PC selezionato',
-          index: () => index,
-          request: () =>
-              api.control(target, const Uuid().v4(), 'dashboard', const {}),
-        ),
-      ),
+    return DashboardPage(
+      key: ValueKey('dashboard-$target'),
+      pcName: pcName,
+      index: () => index,
+      working: workingChats,
+      cached: dashboardCache[target],
+      onLoaded: (snapshot) => dashboardCache[target!] = snapshot,
+      onOpen: openAgentChat,
+      request: () =>
+          api.control(target!, const Uuid().v4(), 'dashboard', const {}),
     );
-    if (chat != null && mounted) openAgentChat(chat);
   }
 
   Future<void> chatAction(ChatAction action) async {
@@ -2050,7 +2082,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         extra,
       );
       if (mounted && conversationId == id && action == ChatAction.delete) {
-        openLibrary();
+        openSection(section);
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -2711,13 +2743,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     // above the list then, so it alone needs the header inset.
     final floatHeader = floatComposer && online && error == null && !loading;
     return PopScope(
-      canPop: libraryVisible && !libraryExposed,
+      // Back: chat → its section, section → Dashboard, Dashboard → exit.
+      canPop:
+          libraryVisible && section == HomeSection.dashboard && !libraryExposed,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         if (libraryExposed) {
           libraryKey.currentState?.close();
         } else {
-          openLibrary();
+          openSection(libraryVisible ? HomeSection.dashboard : section);
         }
       },
       child: LibraryReveal(
@@ -2733,11 +2767,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           email: widget.user.email ?? '',
           selectedId: conversationId,
           working: workingChats,
-          libraryVisible: libraryVisible,
+          section: libraryVisible ? section : null,
           onLibrary: openLibrary,
           onSearch: searchChats,
-          onSkills: openSkills,
-          onDashboard: openDashboard,
+          onSkills: () => openSection(HomeSection.skills),
+          onDashboard: () => openSection(HomeSection.dashboard),
           onSelect: (chat) {
             composerFocus.unfocus();
             selectChat(chat);
@@ -2792,7 +2826,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                       Flexible(
                         child: Text(
                           libraryVisible
-                              ? 'AuraChat'
+                              ? switch (section) {
+                                  HomeSection.dashboard => 'Dashboard',
+                                  HomeSection.library => 'Chat e progetti',
+                                  HomeSection.skills => 'Skill',
+                                }
                               : activeChat?['title'] ?? 'Nuova chat',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -2831,7 +2869,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               ),
             ),
             actions: [
-              if (libraryVisible)
+              if (libraryVisible && section != HomeSection.skills)
                 Padding(
                   padding: const EdgeInsets.only(right: 16),
                   child: RoundButton(
@@ -2920,7 +2958,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                   ),
                                 )
                               : libraryVisible
-                              ? library()
+                              ? sectionView()
                               : messages.isEmpty &&
                                     projectChats.isEmpty &&
                                     !activeRequest &&
@@ -3298,104 +3336,114 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               ),
             ),
           ),
-          bottomNavigationBar: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: SafeArea(
-              top: false,
-              child: Align(
-                heightFactor: 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: Padding(
-                    key: const ValueKey('composer-area'),
-                    padding: EdgeInsets.fromLTRB(12, 8, 12, keyboard ? 8 : 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SkillPicker(
-                          controller: composer,
-                          focus: composerFocus,
-                          enabled: !turnBusy && online,
-                          hasProject: projectId != null,
-                          skills: availableSkills,
-                        ),
-                        MentionPicker(
-                          controller: composer,
-                          focus: composerFocus,
-                          agents: agents,
-                          search: pathSearch,
-                          enabled: online,
-                          projectName: projectId == null
-                              ? null
-                              : projectName ?? 'progetto',
-                          onPick: pickMention,
-                        ),
-                        if (keyboard && !micActive) composerOptions(),
-                        ListenableBuilder(
-                          listenable: attachments,
-                          builder: (context, _) => AuraComposer(
-                            compact: !keyboard,
-                            micLevels: micLevels,
-                            controller: composer,
-                            focusNode: composerFocus,
-                            online: online,
-                            busy: turnBusy,
-                            showControls: false,
-                            allowQueue:
-                                conversationId != null &&
-                                pendingEditIndex == null,
-                            onSend: send,
-                            onStop: () => action('stop'),
-                            onAttach: attachFiles,
-                            attachments: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                ListenableBuilder(
-                                  listenable: composer,
-                                  builder: (context, _) => MentionChips(
-                                    mentions: activeMentions(
-                                      composer.text,
-                                      mentionPool,
-                                    ),
-                                    agents: agents,
-                                    onRemove: (m) => removeMention(composer, m),
+          // Skills has its own search field; a composer there would compete.
+          bottomNavigationBar: libraryVisible && section == HomeSection.skills
+              ? null
+              : Padding(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(context).bottom,
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Align(
+                      heightFactor: 1,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Padding(
+                          key: const ValueKey('composer-area'),
+                          padding: EdgeInsets.fromLTRB(
+                            12,
+                            8,
+                            12,
+                            keyboard ? 8 : 12,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SkillPicker(
+                                controller: composer,
+                                focus: composerFocus,
+                                enabled: !turnBusy && online,
+                                hasProject: projectId != null,
+                                skills: availableSkills,
+                              ),
+                              MentionPicker(
+                                controller: composer,
+                                focus: composerFocus,
+                                agents: agents,
+                                search: pathSearch,
+                                enabled: online,
+                                projectName: projectId == null
+                                    ? null
+                                    : projectName ?? 'progetto',
+                                onPick: pickMention,
+                              ),
+                              if (keyboard && !micActive) composerOptions(),
+                              ListenableBuilder(
+                                listenable: attachments,
+                                builder: (context, _) => AuraComposer(
+                                  compact: !keyboard,
+                                  micLevels: micLevels,
+                                  controller: composer,
+                                  focusNode: composerFocus,
+                                  online: online,
+                                  busy: turnBusy,
+                                  showControls: false,
+                                  allowQueue:
+                                      conversationId != null &&
+                                      pendingEditIndex == null,
+                                  onSend: send,
+                                  onStop: () => action('stop'),
+                                  onAttach: attachFiles,
+                                  attachments: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      ListenableBuilder(
+                                        listenable: composer,
+                                        builder: (context, _) => MentionChips(
+                                          mentions: activeMentions(
+                                            composer.text,
+                                            mentionPool,
+                                          ),
+                                          agents: agents,
+                                          onRemove: (m) =>
+                                              removeMention(composer, m),
+                                        ),
+                                      ),
+                                      ComposerAttachmentStrip(
+                                        files: attachments.items,
+                                        preparing: attachments.preparing,
+                                        onRemove: attachments.remove,
+                                      ),
+                                    ],
                                   ),
+                                  hasAttachments: attachments.isNotEmpty,
+                                  preparing: attachments.preparing > 0,
+                                  modelName: modelName,
+                                  permissionLabel: permissionLabel,
+                                  models: modelChoices,
+                                  selectedModel: selectedModelId,
+                                  onModelSelected: selectModel,
+                                  permissions: permissionChoices,
+                                  selectedPermission: permissionMode,
+                                  onPermissionSelected: applyPermission,
+                                  micActive: micActive,
+                                  micBusy: micTranscribing,
+                                  onMic: online && !micTranscribing
+                                      ? toggleMic
+                                      : null,
+                                  onMicCancel: cancelDictation,
                                 ),
-                                ComposerAttachmentStrip(
-                                  files: attachments.items,
-                                  preparing: attachments.preparing,
-                                  onRemove: attachments.remove,
-                                ),
-                              ],
-                            ),
-                            hasAttachments: attachments.isNotEmpty,
-                            preparing: attachments.preparing > 0,
-                            modelName: modelName,
-                            permissionLabel: permissionLabel,
-                            models: modelChoices,
-                            selectedModel: selectedModelId,
-                            onModelSelected: selectModel,
-                            permissions: permissionChoices,
-                            selectedPermission: permissionMode,
-                            onPermissionSelected: applyPermission,
-                            micActive: micActive,
-                            micBusy: micTranscribing,
-                            onMic: online && !micTranscribing
-                                ? toggleMic
-                                : null,
-                            onMicCancel: cancelDictation,
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     );

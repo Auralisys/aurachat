@@ -84,28 +84,75 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
  await page.waitForFunction(()=>document.querySelector('.msg--stream .turn-text')?.textContent.trim()==='Risposta immediata.');
  await page.evaluate(()=>{window.__answer='Risposta immediata.';window.__history=[];window.__finish();});
  await page.waitForFunction(()=>!state.busy);
- // Shell snapshots update correlated rows without recreating expanded details or starting commands.
+ // Shell snapshots update the saved terminal card and correlated rows without recreating them or starting commands.
  await page.evaluate(()=>{
    state.messages=[{role:'assistant',content:'Command status.',activity:[
-     {kind:'tool',id:'command-row',action:'execute_project_command',status:'running',output:JSON.stringify({id:'shell-test',status:'running'})},
+     {kind:'tool',id:'command-row',action:'execute_project_command',arguments:{program:'npm',arguments:['test']},status:'running',output:JSON.stringify({id:'shell-test',status:'running'})},
      {kind:'tool',id:'inspect-row',action:'inspect_project_command',shell_id:'shell-test',status:'running',output:'{}'}
    ]}];renderMessages();
+   window.__shellCard=document.querySelector('.turn-shell');
    window.__shellRow=document.querySelector('.turn-step');__shellRow.open=true;
-   window.__shell=(conversation_id,status,revision,output)=>__listeners['shell-activity']({payload:{conversation_id,id:'shell-test',status,revision,output}});
+   window.__shell=(conversation_id,status,revision,output)=>__listeners['shell-activity']({payload:{conversation_id,id:'shell-test',status,revision,output,started_at:1000,...(status==='completed'?{finished_at:4000,exit_code:0}:{})}});
    __shell('other-chat','completed',8,'Wrong chat');
  });
- assert.equal(await page.locator('.turn-step').first().getAttribute('data-status'),'running');
+ // A saved turn whose process is gone was stopped with the app.
+ assert.equal(await page.locator('.turn-shell').getAttribute('data-status'),'cancelled');
+ assert.equal(await page.locator('.turn-step').getAttribute('data-status'),'running');
+ assert.equal(await page.locator('.turn-shell__command').textContent(),'npm test');
  await page.evaluate(()=>__shell('c','running',3,'Still working'));
- assert.match(await page.locator('.turn-step').first().textContent(),/Still working/);
+ assert.equal(await page.locator('.turn-shell').getAttribute('data-status'),'running');
+ assert.equal(await page.locator('.turn-shell__output').textContent(),'Still working');
+ assert.equal(await page.evaluate(()=>__shellCard.open),true);
  await page.evaluate(()=>__shell('c','completed',4,'Command finished'));
- assert.equal(await page.locator('.turn-step[data-status="completed"]').count(),2);
- assert.equal(await page.evaluate(()=>__shellRow===document.querySelector('.turn-step') && __shellRow.open),true);
+ assert.equal(await page.locator('.turn-shell[data-status="completed"]').count(),1);
+ assert.equal(await page.locator('.turn-step[data-status="completed"]').count(),1);
+ assert.equal(await page.evaluate(()=>__shellCard===document.querySelector('.turn-shell') && !__shellCard.open && __shellRow===document.querySelector('.turn-step') && __shellRow.open),true);
+ assert.equal(await page.locator('.turn-shell__time').textContent(),'3s');
  await page.evaluate(()=>__shell('c','running',2,'Stale output'));
- assert.match(await page.locator('.turn-step').first().textContent(),/Command finished/);
+ assert.equal(await page.locator('.turn-shell__output').textContent(),'Command finished');
  await page.evaluate(()=>renderMessages());
- assert.equal(await page.locator('.turn-step[data-status="completed"]').count(),2);
+ assert.equal(await page.locator('.turn-shell[data-status="completed"]:not([open])').count(),1);
+ assert.equal(await page.locator('.turn-step[data-status="completed"]').count(),1);
+ // A live command streams into an open terminal before the tool returns its id, then folds away.
+ await page.evaluate(()=>{window.__send=requestChat({conversation_id:'c',content:'Lancia i test'});});
+ await page.evaluate(()=>{
+   window.__runAt=Date.now();
+   window.__run={kind:'tool',id:'live-run',action:'execute_project_command',arguments:{program:'npm',arguments:['run','test'],path:'C:\\app'},status:'running',at:__runAt};
+   window.__liveShell=(id,payload)=>__listeners['shell-activity']({payload:{conversation_id:'c',id,command:JSON.stringify({arguments:['run','test'],program:'npm'}),cwd:'C:\\app',...payload}});
+   __emit('__activity',JSON.stringify(__run));
+ });
+ const liveCard=page.locator('.msg--stream .turn-shell').first();
+ await liveCard.waitFor();
+ assert.equal(await liveCard.getAttribute('data-status'),'waiting');
+ assert.match(await liveCard.locator('.turn-shell__status').textContent(),new RegExp(locales['activity.shell_waiting']));
+ await page.evaluate(()=>__liveShell('live-shell',{status:'running',revision:1,started_at:__runAt,output:Array.from({length:80},(_,i)=>`line ${i}`).join('\n')}));
+ assert.equal(await liveCard.getAttribute('data-status'),'running');
+ assert.equal(await liveCard.evaluate(card=>card.open),true);
+ assert.equal(await liveCard.locator('.turn-shell__stop').isVisible(),true);
+ await page.waitForFunction(()=>{const out=document.querySelector('.msg--stream .turn-shell__output');return out.scrollHeight>out.clientHeight && out.scrollHeight-out.scrollTop-out.clientHeight<2;});
+ await page.setViewportSize({width:1409,height:1000});
+ await page.screenshot({path:resolve(shots,'shell-running.png')});
+ await page.evaluate(()=>__liveShell('live-shell',{status:'completed',revision:2,exit_code:0,finished_at:__runAt+4000,output:'done'}));
+ assert.equal(await liveCard.getAttribute('data-status'),'completed');
+ assert.equal(await liveCard.evaluate(card=>card.open),false);
+ assert.equal(await liveCard.locator('.turn-shell__time').textContent(),'4s');
+ await page.evaluate(()=>{
+   window.__failRun={...__run,id:'live-fail',at:__runAt+10000};
+   __emit('__activity',JSON.stringify(__failRun));
+ });
+ const failCard=page.locator('.msg--stream .turn-shell').nth(1);
+ await failCard.waitFor();
+ await page.evaluate(()=>__liveShell('fail-shell',{status:'failed',revision:1,started_at:__runAt+10000,finished_at:__runAt+11000,exit_code:2,output:'Error: boom'}));
+ assert.equal(await failCard.evaluate(card=>card.open),true);
+ assert.equal(await failCard.locator('.turn-shell__status').textContent(),`${locales['activity.failed']} · ${locales['progress.exit_code'].replace('{code}','2')}`);
+ assert.equal(await failCard.locator('.turn-shell__output').textContent(),'Error: boom');
+ await page.screenshot({path:resolve(shots,'shell-finished.png')});
+ await page.evaluate(()=>{window.__answer='Test eseguiti.';window.__history=[{...__run,status:'completed',shell_id:'live-shell',output:'{}'},{...__failRun,status:'failed',shell_id:'fail-shell',output:'{}'}];window.__finish();});
+ await page.waitForFunction(()=>!state.busy);
+ assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shell[open]').count(),1);
+ assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shell[data-status="failed"][open]').count(),1);
  assert.equal(await page.evaluate(()=>__calls.filter(call=>['execute_project_command','inspect_project_command','stop_shell'].includes(call.cmd)).length),0);
  assert.deepEqual(errors,[]);
- console.log('PASS: single unified reasoning/activity history, stable header and expanded rows, pulsing brain, elapsed time, paced text, saved tool output, compact layout, reduced motion and correlated shell completion.');
+ console.log('PASS: single unified reasoning/activity history, stable header and expanded rows, pulsing brain, elapsed time, paced text, saved tool output, compact layout, reduced motion, correlated shell completion and live terminal cards.');
  await browser.close();
 })().catch(error=>{console.error(error);process.exit(1);});

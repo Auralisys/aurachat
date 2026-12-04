@@ -853,6 +853,7 @@ async function refreshActivityShells(conversationId) {
       if (previous && Number.isFinite(previous.revision) && Number.isFinite(shell.revision) && previous.revision > shell.revision) continue;
       record.shells.set(shell.id, Object.assign(previous || {}, shell));
     }
+    refreshShellProgress(conversationId);
     if (state.activeConversationId === conversationId) renderActivity();
   } catch (_) { /* Native events remain available if a session is restoring. */ }
 }

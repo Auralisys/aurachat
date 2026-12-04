@@ -1,4 +1,4 @@
-// Only the new-tab button starts a shell. The terminal DOM and PTY belong to the tab, not the current chat.
+// Only a real click (the new-tab button or a shell code block's run action) starts a shell. The terminal DOM and PTY belong to the tab, not the current chat.
 const TERMINAL_CONFIRM_KEY = 'aurachat.terminal.confirm_close';
 
 function terminalConfirmEnabled() {
@@ -100,10 +100,11 @@ function openTerminalTab() {
     theme:{background:theme.backgroundColor, foreground:theme.color, cursor:theme.color}});
   const fit = new FitAddon.FitAddon();term.loadAddon(fit);
   const session = tab.terminal = {term, view, status, id:null, disposed:false};
+  session.input = new Promise(resolve => {session.inputReady = resolve;});
   const tabButton = $(`#panel-tab-${tab.id}`);
   session.enableInput = () => {
     if (!surface.inert || tab.closing) return;
-    session.interactive = true;surface.inert = false;terminalStatus(session, '');
+    session.interactive = true;surface.inert = false;terminalStatus(session, '');session.inputReady();
     if (activePanelTab() === tab && document.activeElement === tabButton) term.focus();
   };
   let writes = Promise.resolve();
@@ -124,7 +125,7 @@ function openTerminalTab() {
       if (!session.disposed && !session.ended && !tab.closing) terminalStatus(session, localizeError(error));
     });
   });
-  term.onData(data => {
+  term.onData(session.send = data => {
     const id = session.id;
     if (id == null || session.ended) return;
     writes = writes.then(async () => {
@@ -157,4 +158,17 @@ function openTerminalTab() {
         catch (closeError) {terminalStatus(session, localizeError(closeError));}
       }
     });
+  return session;
+}
+
+const SHELL_CODE_LANGUAGES = new Set(['bash','sh','shell','zsh','fish','powershell','pwsh','ps1','cmd','bat','batch']);
+
+// A shell code block runs, on the user's click, in a fresh terminal of the chat's project.
+function runInTerminal(code) {
+  if (!terminalProject()?.source_folders?.length) {composerStatus(t('terminal.no_folder'));return;}
+  const blank = activePanelTab();
+  if (blank && !blank.section && !blank.terminal && !blank.file && !blank.page && !blank.opening && !blank.closing && !blank.address.trim()) selectPanelTab(blank);
+  else newPanelTab();
+  const session = openTerminalTab();
+  session?.input.then(() => session.send(code.trimEnd().replace(/\r?\n/g, '\r') + '\r'));
 }

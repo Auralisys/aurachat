@@ -94,13 +94,113 @@ function shellProgressItem(item) {
   if (!['execute_project_command','inspect_project_command','stop_project_command'].includes(item.action)) return item;
   let output;
   try {output = JSON.parse(item.output || '{}');} catch (_) {output = {};}
-  const id = item.shell_id || output.id;
-  if (typeof id !== 'string') return item;
-  const snapshot = activity.conversations.get(state.activeConversationId)?.shells.get(id);
+  const snapshot = commandShell(item, output || {});
   if (!snapshot) return item;
   if (Number.isFinite(output.revision) && Number.isFinite(snapshot.revision) && output.revision > snapshot.revision) return item;
   if (['completed','failed','cancelled'].includes(output.status) && ['running','stopping'].includes(snapshot.status)) return item;
-  return {...item, shell_id:id, status:snapshot.status, output:JSON.stringify(snapshot)};
+  return {...item, shell_id:snapshot.id, status:snapshot.status, output:JSON.stringify(snapshot)};
+}
+
+// The tool reports its shell id only when it returns (up to 15s later); until then the
+// running command is the first matching process started after the call.
+function commandShell(item, output) {
+  const shells = activity.conversations.get(state.activeConversationId)?.shells;
+  const id = item.shell_id || output.id;
+  if (typeof id === 'string') return shells?.get(id) || null;
+  if (!shells || item.action !== 'execute_project_command' || item.status !== 'running' || !Number.isFinite(item.at)) return null;
+  const wanted = JSON.stringify([item.arguments?.program, item.arguments?.arguments]);
+  let match = null;
+  for (const shell of shells.values()) {
+    let command;
+    try {command = JSON.parse(shell.command);} catch (_) {continue;}
+    if (shell.started_at >= item.at && JSON.stringify([command?.program, command?.arguments]) === wanted && !(match?.started_at <= shell.started_at)) match = shell;
+  }
+  return match;
+}
+
+// Commands run by the model read like a terminal: live output while running, one quiet
+// row once done, open on failure. Open state survives rebuilds of the same turn.
+const shellCardOpen = new Map();
+let shellCardTimer = null;
+
+function setShellCardOpen(card, open) {
+  card.open = open;
+  shellCardOpen.delete(card._key);shellCardOpen.set(card._key, open);
+  if (shellCardOpen.size > 400) shellCardOpen.delete(shellCardOpen.keys().next().value);
+}
+
+function tickShellCards() {
+  const cards = document.querySelectorAll('#messages .turn-shell:is([data-status="running"],[data-status="stopping"])');
+  cards.forEach(card => {
+    const elapsed = shellDuration(card._shell);
+    card.querySelector('.turn-shell__time').textContent = elapsed == null ? '' : formatDuration(elapsed);
+  });
+  if (!cards.length) {clearInterval(shellCardTimer);shellCardTimer = null;}
+}
+
+function stopShellCard(card) {
+  const conversationId = state.activeConversationId;
+  const shell = activity.conversations.get(conversationId)?.shells.get(card._shell?.id);
+  if (!shell) return;
+  const done = stopActivityShell(shell);
+  refreshShellProgress(conversationId);
+  done.finally(() => {
+    if (shell.stop_error) composerStatus(shell.stop_error);
+    refreshShellProgress(conversationId);
+  });
+}
+
+function renderShellCard(item, existing, live) {
+  const resolved = shellProgressItem(item);
+  let data;
+  try {data = JSON.parse(resolved.output || '{}');} catch (_) {data = {error:resolved.output};}
+  if (!data || typeof data !== 'object') data = {};
+  let status = resolved.status || 'completed';
+  // Without a process: still awaiting approval while live; on a saved turn the app has since stopped it.
+  if (['running','stopping'].includes(status) && !Number.isFinite(data.started_at)) status = !live ? 'cancelled' : data.id ? 'running' : 'waiting';
+  const card = existing || document.createElement('details');
+  if (!existing) {
+    card.className = 'turn-shell';
+    const summary = document.createElement('summary');
+    const lead = activityText('span', '', 'turn-shell__lead');lead.append(icon('terminal'));
+    summary.append(lead, activityText('code', '', 'turn-shell__command'), activityText('span', '', 'turn-shell__status'), activityText('span', '', 'turn-shell__time'), icon('chevron'));
+    const output = activityText('pre', '', 'turn-shell__output');output.tabIndex = 0;
+    output._follow = scrollFollower(output);
+    const stop = messageAction('stop', 'activity.stop_shell', () => stopShellCard(card));stop.classList.add('turn-shell__stop');
+    const footer = activityText('div', '', 'turn-shell__footer');
+    footer.append(activityText('span', '', 'turn-shell__cwd'), stop, messageAction('copy', 'chat.copy_output', button => copyText(card._text, button)));
+    card.append(summary, output, footer);
+    card.addEventListener('toggle', () => {
+      setShellCardOpen(card, card.open);
+      if (card.open) output._follow.bottom();
+    });
+  }
+  const previous = card.dataset.status;
+  card._item = item;card._live = live;card._key = `${state.activeConversationId}|${item.id}`;card._shell = data;
+  card.dataset.status = status;
+  if (!existing) setShellCardOpen(card, shellCardOpen.get(card._key) ?? (['running','stopping'].includes(status) || (live && status === 'failed')));
+  else if (previous !== status) {
+    if (status === 'failed' || status === 'running') setShellCardOpen(card, true);
+    else if (status === 'completed') setShellCardOpen(card, false);
+  }
+  const args = item.arguments || {};
+  const command = (data.command && shellCommand(data)) || shellCommand({command:JSON.stringify({program:args.program, arguments:args.arguments})});
+  const code = card.querySelector('.turn-shell__command');
+  code.textContent = command;code.title = command;
+  const exit = Number.isFinite(data.exit_code) ? ` · ${t('progress.exit_code').replace('{code}', data.exit_code)}` : '';
+  card.querySelector('.turn-shell__status').textContent = {waiting:t('activity.shell_waiting'), stopping:t('activity.stopping'), failed:t('activity.failed') + exit, cancelled:t('activity.cancelled')}[status] || '';
+  const elapsed = shellDuration(data);
+  card.querySelector('.turn-shell__time').textContent = elapsed == null ? '' : formatDuration(elapsed);
+  card._text = typeof data.output === 'string' ? data.output : typeof data.error === 'string' ? localizeError(data.error) : '';
+  const output = card.querySelector('.turn-shell__output');
+  const shown = card._text || t(['waiting','running','stopping'].includes(status) ? 'activity.no_shell_output' : 'progress.no_output');
+  if (output.textContent !== shown) output.textContent = shown;
+  output.classList.toggle('is-empty', !card._text);
+  if (card.open) output._follow.sync();
+  card.querySelector('.turn-shell__cwd').textContent = data.cwd || args.path || '';
+  card.querySelector('.turn-shell__stop').hidden = status !== 'running' || !activity.conversations.get(state.activeConversationId)?.shells.has(data.id);
+  if (['running','stopping'].includes(status) && !shellCardTimer) shellCardTimer = setInterval(tickShellCards, 1000);
+  return card;
 }
 
 function updateProgressRow(row, original, live, last) {
@@ -187,6 +287,7 @@ function refreshShellProgress(conversationId) {
   document.querySelectorAll('#messages .turn-step').forEach(row => {
     if (row._progressItem) updateProgressRow(row, row._progressItem, row._progressLive, row._progressLast);
   });
+  document.querySelectorAll('#messages .turn-shell').forEach(card => renderShellCard(card._item, card, card._live));
 }
 
 function progressHistory(items, live = false, existing = null) {
@@ -274,6 +375,12 @@ function renderTurnBody(body, message, live = false) {
       const key = `card-${item.id}`;
       const card = agentCards.render(item, existing.get(key));card.dataset.partKey = key;
       afterPackage = card.dataset.saCard === 'team_package';
+      nodes.push(card);continue;
+    }
+    if (item.kind === 'tool' && item.action === 'execute_project_command' && typeof item.id === 'string') {
+      flush();
+      const key = `shell-${item.id}`;
+      const card = renderShellCard(item, existing.get(key), live);card.dataset.partKey = key;
       nodes.push(card);continue;
     }
     if (createdChatId(item)) {

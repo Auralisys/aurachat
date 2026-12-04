@@ -132,4 +132,51 @@ void workspaceGlassTests({
       await fixture.dispose(tester);
     },
   );
+
+  testWidgets('Workspace opens on the Dashboard and swaps sections in place', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = SessionWorkspace([
+      {'role': 'user', 'content': 'Ciao'},
+      {'role': 'assistant', 'content': 'Eccomi.'},
+    ]);
+    await fixture.mount(tester, openChat: false);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+
+    expect(find.text('Dashboard'), findsOneWidget);
+    // The fixture PC is on protocol 11: the home explains, it does not push.
+    expect(
+      find.text('Aggiorna AuraChat sul PC per vedere la Dashboard.'),
+      findsOneWidget,
+    );
+    expect(find.byType(ChatLibrary), findsNothing);
+
+    await tester.tap(find.byTooltip('Apri menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chat e progetti'));
+    await tester.pumpAndSettle();
+    expect(navigator.canPop(), isFalse);
+    expect(find.text('Chat e progetti'), findsOneWidget);
+    expect(find.byType(ChatLibrary), findsOneWidget);
+
+    tester
+        .widget<ChatLibrary>(find.byType(ChatLibrary))
+        .onSelect(fixture.api.chat);
+    await tester.pumpAndSettle();
+    expect(find.byType(ConversationList), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Chat e progetti'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(navigator.canPop(), isFalse);
+    expect(tester.takeException(), isNull);
+    await fixture.dispose(tester);
+  });
 }

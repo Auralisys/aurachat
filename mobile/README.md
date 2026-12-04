@@ -655,13 +655,17 @@ reale.
 
 ![Dashboard sul telefono con dati di prova](<../AuraChat's vault/Content/Design/Riferimenti/dashboard-mobile.png>)
 
-La voce **Dashboard** (icona Home, in cima al drawer) mostra la Dashboard del
-PC selezionato (`lib/dashboard_page.dart`): attività in corso, Super agents
-attivi e chat in esecuzione come card con avatar e chevron, tre per elenco e
-poi «Mostra tutti». Toccare una riga apre la chat dell'agente, della chat o
-dell'attività; la Board resta sul desktop. Periodo 7/30/90 giorni, Progetto e
-Super agent usano i menu dell'app. I grafici di token e costo si leggono
-toccando o scorrendo il dito; la tabella «Dati giornalieri» dà i valori esatti.
+La **Dashboard** è la home: l'app si apre lì, sul PC selezionato
+(`lib/dashboard_page.dart`), con attività in corso, Super agents attivi e chat
+in esecuzione come card con avatar e chevron, tre per elenco e poi «Mostra
+tutti». Toccare una riga apre la chat dell'agente, della chat o dell'attività;
+la Board resta sul desktop. Come sul desktop, le voci del menu laterale
+(Dashboard, Chat e progetti, Skill) cambiano il contenuto principale senza
+aprire pagine sopra; Indietro va da chat a sezione, da sezione a Dashboard e
+poi esce. Periodo 7/30/90 giorni, Progetto e Super agent sono chip in una riga
+scorrevole in orizzontale; il tocco apre il menu dell'app ancorato al chip
+(`RDSelect(chip: true)`). I grafici di token e costo si leggono toccando o
+scorrendo il dito; la tabella «Dati giornalieri» dà i valori esatti.
 
 I consumi vengono dal registro del PC con l'azione `dashboard`, richiesta
 all'apertura, trascinando in basso, con Aggiorna e ogni 30 secondi solo con
