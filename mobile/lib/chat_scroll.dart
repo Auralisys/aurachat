@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import 'ui.dart' show ScrollEdges;
+import 'ui.dart' show RoundButton, ScrollEdges;
 
 class ChatScrollController extends ScrollController {
   @override
@@ -60,6 +60,22 @@ class _ChatPosition extends ScrollPositionWithSingleContext {
 
   // isScrollingNotifier alone misses the hold between touch-down and dragging.
   bool get idle => activity is IdleScrollActivity;
+
+  // The keyboard resizes the list: whoever was reading the end keeps it in view.
+  @override
+  bool correctForNewDimensions(
+    ScrollMetrics oldPosition,
+    ScrollMetrics newPosition,
+  ) {
+    if (idle &&
+        oldPosition.viewportDimension != newPosition.viewportDimension &&
+        oldPosition.extentAfter < 1 &&
+        pixels != newPosition.maxScrollExtent) {
+      correctPixels(newPosition.maxScrollExtent);
+      return false;
+    }
+    return super.correctForNewDimensions(oldPosition, newPosition);
+  }
 }
 
 /// Index of the last message written by the user: where the last exchange starts.
@@ -89,7 +105,8 @@ double landingOffset({
 
 /// The message list of a chat. When it is built it lands once, hidden, and
 /// only then shows: on the start of the last exchange if [anchorIndex] is
-/// set, at the bottom otherwise. It never moves the scroll afterwards.
+/// set, at the bottom otherwise. Afterwards only the keyboard (keeping the end
+/// in view) and «Vai in fondo» move the scroll.
 class ConversationList extends StatefulWidget {
   const ConversationList({
     super.key,
@@ -116,6 +133,9 @@ class _ConversationListState extends State<ConversationList> {
   late final int? _anchorIndex = widget.anchorIndex;
   bool _landing = true;
   int _jumps = 0;
+
+  /// Far enough from the end to offer «Vai in fondo»: half a screen.
+  final _away = ValueNotifier(false);
 
   @override
   void initState() {
@@ -162,27 +182,110 @@ class _ConversationListState extends State<ConversationList> {
     if (mounted) setState(() => _landing = false);
   }
 
+  bool _track(ScrollMetrics metrics, int depth) {
+    if (depth == 0 && metrics.axis == Axis.vertical) {
+      _away.value = metrics.extentAfter > metrics.viewportDimension / 2;
+    }
+    return false;
+  }
+
+  Future<void> _toEnd() async {
+    final controller = widget.controller;
+    if (controller.positions.length != 1) return;
+    final position = controller.position;
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      await position.animateTo(
+        position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    // A lazy list learns its real end only once the last messages are laid out.
+    for (var i = 0; i < _maxJumps; i++) {
+      if (!mounted ||
+          controller.positions.length != 1 ||
+          controller.position != position ||
+          (position is _ChatPosition && !position.idle) ||
+          position.extentAfter < .5) {
+        return;
+      }
+      position.jumpTo(position.maxScrollExtent);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => ScrollEdges(
-    child: Opacity(
-      opacity: _landing ? 0 : 1,
-      child: ListView(
-        controller: widget.controller,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(
-          20,
-          20 + MediaQuery.paddingOf(context).top,
-          20,
-          16 + MediaQuery.paddingOf(context).bottom,
+  void dispose() {
+    _away.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      ScrollEdges(
+        child: Opacity(
+          opacity: _landing ? 0 : 1,
+          child: NotificationListener<Notification>(
+            onNotification: (n) => switch (n) {
+              ScrollNotification(:final metrics, :final depth) ||
+              ScrollMetricsNotification(
+                :final metrics,
+                :final depth,
+              ) => _track(metrics, depth),
+              _ => false,
+            },
+            child: ListView(
+              controller: widget.controller,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20 + MediaQuery.paddingOf(context).top,
+                20,
+                16 + MediaQuery.paddingOf(context).bottom,
+              ),
+              scrollCacheExtent: _landing ? _landingCache : null,
+              children: [
+                for (var i = 0; i < widget.children.length; i++)
+                  i == _anchorIndex
+                      ? KeyedSubtree(key: _anchor, child: widget.children[i])
+                      : widget.children[i],
+              ],
+            ),
+          ),
         ),
-        scrollCacheExtent: _landing ? _landingCache : null,
-        children: [
-          for (var i = 0; i < widget.children.length; i++)
-            i == _anchorIndex
-                ? KeyedSubtree(key: _anchor, child: widget.children[i])
-                : widget.children[i],
-        ],
       ),
-    ),
+      if (!_landing)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: MediaQuery.paddingOf(context).bottom + 8,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _away,
+            builder: (context, away, _) => AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween(begin: .85, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: away
+                  ? RoundButton(
+                      key: const ValueKey('chat-latest'),
+                      icon: Icons.arrow_downward_rounded,
+                      label: 'Vai in fondo',
+                      onPressed: _toEnd,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ),
+    ],
   );
 }

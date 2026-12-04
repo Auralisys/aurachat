@@ -253,15 +253,14 @@ class ScrollEdges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.paddingOf(context);
-    if (MediaQuery.highContrastOf(context) ||
-        MediaQuery.accessibleNavigationOf(context) ||
-        insets.top + insets.bottom == 0) {
-      return child;
-    }
+    final plain =
+        MediaQuery.highContrastOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    // Always a Stack: a new parent would rebuild a list and reset its scroll.
     return Stack(
       children: [
         child,
-        if (insets.top > 0)
+        if (!plain && insets.top > 0)
           Positioned(
             top: 0,
             left: 0,
@@ -269,7 +268,7 @@ class ScrollEdges extends StatelessWidget {
             height: insets.top,
             child: const _EdgeBlur(top: true),
           ),
-        if (insets.bottom > 0)
+        if (!plain && insets.bottom > 0)
           Positioned(
             bottom: 0,
             left: 0,
