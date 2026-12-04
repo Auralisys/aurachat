@@ -38,6 +38,6 @@
 .agent-dots i:nth-child(2) { animation-delay:.15s; }
 .agent-dots i:nth-child(3) { animation-delay:.3s; }
 @keyframes agent-dot { 0%,60%,100% { opacity:.3; transform:translateY(0); } 30% { opacity:1; transform:translateY(-2px); } }
-.agent-spin { display:inline-block; width:12px; height:12px; flex:none; border-radius:50%; border:1.8px solid rgba(187,147,251,.25); border-top-color:var(--c-glow); animation:agent-spin .9s linear infinite; vertical-align:-1px; }
+.is-backgrounded .agent-dots i { animation-play-state:paused; }
 @keyframes agent-spin { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion:reduce) { .agent-dots i,.agent-spin,.agent-avatar.is-working::after { animation:none; } .agent-dots i { opacity:.7; } }
+@media (prefers-reduced-motion:reduce) { .agent-dots i,.agent-avatar.is-working::after { animation:none; } .agent-dots i { opacity:.7; } }

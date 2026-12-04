@@ -146,7 +146,10 @@ I medaglioni degli allegati e i badge dei commenti usano il glass. Pannelli e
 bolle restano opachi. Nel menu laterale **Super agents**, **Progetti** e
 **Recenti** si aprono e chiudono separatamente. Recenti parte chiusa e include
 le ultime 12 chat libere o di progetto. Una chat di progetto seguita da un
-agente resta nel progetto; dirette, training e team hanno una sezione propria.
+agente resta nel progetto; una chat creata dall'agente compare sotto il suo
+nome solo mentre è attiva e rimane raggiungibile dalla card nella diretta.
+Dirette, training e team hanno una sezione propria. Il badge della diretta si
+aggiorna anche sul PC quando la cronologia è visibile sul telefono in primo piano.
 Anche la home ha sezioni richiudibili: home e menu ricordano le proprie scelte
 durante la sessione. La ricerca è indipendente dalle sezioni chiuse:
 filtra l’indice per Tutti, Chat,

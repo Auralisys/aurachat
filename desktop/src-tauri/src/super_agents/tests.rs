@@ -34,6 +34,189 @@ fn agent(cx: &Ctx, id: &str) -> Value { cx.db().unwrap().read(|c| Ok(agents::get
 
 fn org(cx: &Ctx) -> Org { cx.db().unwrap().read(Org::load).unwrap() }
 
+#[test]
+fn manual_task_estimate_starts_at_claim_and_never_renames_the_users_title() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let agent = create(&cx, "Ada", None);
+    cx.db().unwrap().write(|tx| {
+        let task = tasks::add(tx, &Actor::User, "Check the invoice", "", None, None)?;
+        tasks::assign(tx, &Actor::User, &task.id, &agent)?;
+        assert!(tasks::to_summarize(tx)?.is_empty());
+        assert!(tasks::claim(tx, &task.id, &direct_id(&agent))?);
+        assert_eq!(tasks::to_summarize(tx)?[0].id, task.id);
+        assert!(tasks::apply_summary(tx, &task.id, Some("A different title"), Some(12))?);
+        let summary = tasks::get(tx, &task.id)?;
+        assert_eq!(summary.estimate_minutes, Some(12));
+        assert_eq!(summary.title, "Check the invoice");
+        assert!(tasks::to_summarize(tx)?.is_empty());
+        tasks::start(tx, &agent, &direct_id(&agent), false)?;
+        tasks::finish(tx, &tasks::get(tx, &task.id)?, "done", "Checked")?;
+        tasks::complete(tx, &Actor::User, &task.id, tasks::get(tx, &task.id)?.revision)?;
+        tasks::remove(tx, &task.id, &Default::default())?;
+        assert!(!tasks::apply_summary(tx, &task.id, Some("Late answer"), Some(45))?);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn private_project_handoff_commits_both_ends_or_neither() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Ada", None);
+    let direct = direct_id(&a);
+    let db = cx.db().unwrap();
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "P", vec![])); Ok(()) }).unwrap();
+    let request = crate::chat_links::parse(&json!({"title":"Check", "message":"Check the draft"})).unwrap();
+    let source = json!({"conversation_id":direct,"message_index":0});
+    let open = || db.write(|tx| tools::persist_project_chat(tx, &a, &direct, &source, "p", "child", &request, None));
+    db.write(|tx| crate::localdb::sql(tx.execute_batch("CREATE TRIGGER reject_child BEFORE INSERT ON agent_tasks WHEN NEW.kind='chat'
+        BEGIN SELECT RAISE(ABORT,'execution unavailable'); END;"))).unwrap();
+    assert!(open().unwrap_err().contains("execution unavailable"));
+    assert!(s.load_tree(UID).unwrap().find_conversation("child").is_none());
+    assert!(db.write(|tx| tasks::list(tx, &Default::default())).unwrap().is_empty());
+    db.write(|tx| crate::localdb::sql(tx.execute_batch("DROP TRIGGER reject_child"))).unwrap();
+    assert_eq!(open().unwrap(), "p");
+    db.write(|tx| {
+        let parent = crate::localdb::sql(tasks::single(tx, &a, &direct))?.unwrap();
+        let child = crate::localdb::sql(tasks::single(tx, &a, "child"))?.unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        tasks::finish(tx, &parent, "done", "In the project")?;
+        tasks::fail_chat(tx, "child", "handoff unavailable")?;
+        assert_eq!(tasks::get(tx, &parent.id)?.activity["reason"], "error");
+        assert_eq!(tasks::get(tx, &child.id)?.state, "failed");
+        tasks::create(tx, &a, &direct, &source, "Separate job", None)?;
+        assert_eq!(tools::persist_project_chat(tx, &a, &direct, &source, "p", "ambiguous", &request, None).unwrap_err(), "task_unavailable");
+        assert!(crate::localdb::sql(crate::store::read_tree(tx))?.find_conversation("ambiguous").is_none());
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn nested_work_does_not_spend_offline_time_or_deliver_a_lost_chat() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Ada", None);
+    let direct = direct_id(&a);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p","P",vec![chat("child",Some(&a))])); Ok(()) }).unwrap();
+    cx.db().unwrap().write(|tx| {
+        let root = tasks::create(tx, &a, &direct, &json!({"conversation_id":direct,"message_index":0}), "Parent", None)?;
+        let child = tasks::open_chat(tx, &root, &a, "child", "p", "Work", "")?;
+        tasks::start(tx, &a, "child", false)?;
+        tasks::finish(tx, &tasks::get(tx, &root)?, "done", "Working in the child")?;
+        crate::localdb::sql(tx.execute("UPDATE agent_tasks SET active_since=1000,updated_at=6000,active_ms=2000", []))?;
+        tasks::recover(tx, &Default::default())?;
+        assert_eq!(tasks::get(tx, &root)?.active_ms, 7000);
+        assert_eq!(tasks::get(tx, &child)?.active_ms, 7000);
+        tasks::request_resume(tx, &tasks::resumable(tx, &Actor::User, &root)?)?;
+        tasks::start(tx, &a, "child", false)?;
+        tasks::wait(tx, &a, "child", Some("question"))?;
+        assert!(!tasks::finish(tx, &tasks::get(tx, &child)?, "done", "Which file?")?);
+        assert!(tasks::get(tx, &root)?.active_since.is_none());
+        crate::store::tombstone_conversation(tx, "child", super::now())?;
+        tasks::settle_orphans(tx)?;
+        let goal = tasks::get(tx, &root)?;
+        assert_eq!(tasks::get(tx, &child)?.state,"cancelled");
+        assert_eq!(goal.activity["reason"],"error");
+        assert_eq!(tasks::complete(tx, &Actor::User, &root, goal.revision).err().as_deref(),Some("task_not_delivered"));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ordinary_turns_leave_interrupted_work_parked_until_the_selected_task_is_resumed() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let agent = create(&cx, "Ada", None);
+    let chat = direct_id(&agent);
+    let db = cx.db().unwrap();
+    db.write(|tx| {
+        let source = json!({"conversation_id":chat,"message_index":0});
+        let first = tasks::create(tx, &agent, &chat, &source, "First", None)?;
+        let other = tasks::create(tx, &agent, &chat, &json!({"conversation_id":chat,"message_index":2}), "Other", None)?;
+        assert_eq!(tasks::recover(tx, &Default::default())?, 2);
+        tasks::start(tx, &agent, &chat, true)?;
+        tasks::fail_chat(tx, &chat, "unrelated turn failed")?;
+        assert!(tasks::ensure(tx, &agent, &chat, &source, "Retry", None)?.is_none());
+        assert!(tasks::get(tx, &first)?.active_since.is_none());
+        let selected = tasks::resumable(tx, &Actor::User, &first)?;
+        tasks::request_resume(tx, &selected)?;
+        assert_eq!(tasks::recover(tx, &Default::default())?, 1, "a second restart before dispatch also parks the request");
+        tasks::request_resume(tx, &tasks::resumable(tx, &Actor::User, &first)?)?;
+        tasks::start(tx, &agent, &chat, false)?;
+        messages::close_tasks(tx, &agent, &chat, "done", "Fixed")?;
+        assert_eq!(tasks::get(tx, &first)?.state, "done");
+        let parked = tasks::get(tx, &other)?;
+        assert_eq!(parked.state, "queued");
+        assert_eq!(parked.activity["interrupted"], true);
+        assert!(parked.active_since.is_none());
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn direct_badges_count_saved_incoming_messages_and_ack_only_the_displayed_prefix() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let direct = direct_id(&id);
+    let db = cx.db().unwrap();
+    let unread = || agent(&cx, &id)["unread"].as_i64().unwrap();
+    say(&cx, &direct, message("user", "hello", None));
+    say(&cx, &direct, message("assistant", "first", Some(&id)));
+    assert_eq!(unread(), 1);
+    agents::open_chat(&cx, &id, "direct").unwrap();
+    say(&cx, &direct, message("user", "from a colleague", Some("bea")));
+    say(&cx, &training_id(&id), message("assistant", "training", None));
+    assert_eq!(unread(), 2);
+    assert!(!db.write(|tx| agents::mark_read(tx, &direct, 3, Some(99))).unwrap());
+    assert!(db.write(|tx| agents::mark_read(tx, &direct, 2, Some(1))).unwrap());
+    assert_eq!(unread(), 1);
+    assert!(!db.write(|tx| agents::mark_read(tx, &direct, 2, Some(1))).unwrap());
+    assert!(db.write(|tx| agents::mark_read(tx, &direct, 3, Some(1))).unwrap());
+    super::sessions::close(&s, UID, &direct).unwrap();
+    assert_eq!(super::identity_doc(&db, &id).unwrap().unwrap().0["unread"], 0);
+}
+
+#[test]
+fn sidebar_shows_only_agent_created_chats_with_their_own_active_work() {
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let id = create(&cx, "Ada", None);
+    let db = cx.db().unwrap();
+    let mut chats = vec![];
+    for (chat, origin) in [("a", Some("agent")), ("b", Some("agent")), ("tag", None)] {
+        let mut c = crate::data::Conversation::new(chat, chat);
+        c.origin = origin.map(str::to_string); c.agent_id = Some(id.clone()); c.task_id = Some("root".into());
+        chats.push(c);
+    }
+    s.edit_tree(UID, |t| {t.projects.push(project("p", "P", chats)); Ok(())}).unwrap();
+    db.write(|tx| {
+        let direct = direct_id(&id);
+        let root = super::tasks::create(tx, &id, &direct, &json!({"conversation_id":direct,"message_index":0}), "Root", None)?;
+        for chat in ["a","b"] {
+            crate::localdb::sql(tx.execute("UPDATE conversations SET task_id=?2 WHERE id=?1",rusqlite::params![chat,root]))?;
+            super::tasks::open_chat(tx, &root, &id, chat, "p", chat, "")?;
+            super::tasks::start(tx, &id, chat, false)?;
+        }
+        assert!(super::tasks::ensure(tx, &id, "tag", &json!({"conversation_id":"tag","message_index":0}), "User chat", None)?.is_some());
+        let mut active = crate::localdb::sql(agents::active_project_chats(tx, &id))?;
+        active.sort();
+        assert_eq!(active, ["a", "b"]);
+        let task = crate::localdb::sql(super::tasks::single(tx,&id,"b"))?.unwrap();
+        super::tasks::finish(tx, &task, "done", "delivered")?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(agent(&cx, &id)["active_chat_ids"], json!(["a"]));
+    assert_eq!(super::identity_doc(&db, &id).unwrap().unwrap().0["active_chat_ids"], json!(["a"]));
+    db.write(|tx| super::tasks::recover(tx, &Default::default())).unwrap();
+    assert_eq!(agent(&cx, &id)["active_chat_ids"], json!([]), "a chat awaiting explicit resumption is not running");
+}
+
 fn add_rules(cx: &Ctx, actor: &Actor, id: &str, texts: &[&str]) -> Value {
     let changes: Vec<Value> = texts.iter().map(|t| json!({"op": "add", "text": t, "section": "rules"})).collect();
     profile::propose(cx, actor, id, &json!(changes), &Value::Null, None, None).unwrap()
@@ -392,7 +575,7 @@ fn delegated_task_reports_back_after_the_turn() {
     let boss = create(&cx, "Boss", None);
     let report = create(&cx, "Report", Some(&boss));
     messages::delegate(&cx, &boss, &report, "Scrivi la bozza", &Provenance::default(), None).unwrap();
-    let turn = AgentTurn::start(cx.db().unwrap(), None, UID, &direct_id(&report)).unwrap().unwrap();
+    let turn = AgentTurn::start(cx.db().unwrap(), None, UID, &direct_id(&report), false).unwrap().unwrap();
     let db = cx.db().unwrap();
     assert_eq!(db.read(|c| runtime::current(c, &report)).unwrap()["kind"], "working");
     let mut usage = Usage::default();
@@ -487,7 +670,7 @@ fn budget_blocks_the_agent() {
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap()["reason"], "budget");
     assert_eq!(agent(&cx, &id)["activity"]["kind"], "blocked");
     assert_eq!(agent(&cx, &id)["budget"]["used_today_tokens"], 150);
-    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).err().unwrap(), "budget_exceeded");
+    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id), true).err().unwrap(), "budget_exceeded");
     // Raising the budget lifts the block.
     agents::update(&cx, &Actor::User, &Grant::User, &id, &json!({"budget": {"daily_tokens": 1000}}), None).unwrap();
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
@@ -582,19 +765,19 @@ fn turns_record_the_profile_version_and_inject_the_profile() {
     profile::apply(&cx, &Actor::User, &Grant::User, &id, v1["id"].as_str().unwrap(), None).unwrap();
     let db = cx.db().unwrap();
 
-    let turn = AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).unwrap().unwrap();
+    let turn = AgentTurn::start(db.clone(), None, UID, &direct_id(&id), true).unwrap().unwrap();
     let mut reply = message("assistant", "Fatto. Ada", None);
     turn.stamp(&mut reply);
     assert_eq!((reply.profile_version, reply.author.clone()), (Some(1), None));
     drop(turn);
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
 
-    let training = AgentTurn::start(db.clone(), None, UID, &training_id(&id)).unwrap().unwrap();
+    let training = AgentTurn::start(db.clone(), None, UID, &training_id(&id), true).unwrap().unwrap();
     let mut coach = message("assistant", "Proposta pronta", None);
     training.stamp(&mut coach);
     assert_eq!((coach.profile_version, coach.author), (Some(1), None));
     assert_eq!(db.read(|c| runtime::current(c, &id)).unwrap(), json!({"kind": "idle"}));
-    assert!(AgentTurn::start(db.clone(), None, UID, "plain-chat").unwrap().is_none());
+    assert!(AgentTurn::start(db.clone(), None, UID, "plain-chat", true).unwrap().is_none());
 
     let context = db.read(|c| runtime::context_for(c, &direct_id(&id), "ciao", None, &[])).unwrap().unwrap();
     assert!(context.system.contains("Active profile, version 1") && context.system.contains("- Firma sempre come Ada"));
@@ -602,9 +785,9 @@ fn turns_record_the_profile_version_and_inject_the_profile() {
     assert!(coach_context.system.starts_with("You are AuraChat, training"));
 
     agents::set_state(&cx, &Actor::User, &Grant::User, &id, "paused", None).unwrap();
-    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id)).err().unwrap(), "agent_paused");
+    assert_eq!(AgentTurn::start(db.clone(), None, UID, &direct_id(&id), true).err().unwrap(), "agent_paused");
     assert_eq!(agent(&cx, &id)["activity"], json!({"kind": "paused"}));
-    assert!(AgentTurn::start(db, None, UID, &training_id(&id)).unwrap().is_some());
+    assert!(AgentTurn::start(db, None, UID, &training_id(&id), true).unwrap().is_some());
 }
 
 #[test]
@@ -658,7 +841,7 @@ fn a_running_turn_shows_its_plan_steps_and_its_waits() {
         {"id": "a", "title": "Leggi", "status": "done"}, {"id": "b", "title": "Scrivi", "status": "in_progress"}, {"id": "c", "title": "Invia", "status": "pending"}])).unwrap();
     assert!(runtime::plan_activity(&db, &chat, &plan).unwrap().is_none(), "no turn is running");
 
-    let turn = AgentTurn::start(db.clone(), None, UID, &chat).unwrap().unwrap();
+    let turn = AgentTurn::start(db.clone(), None, UID, &chat, true).unwrap().unwrap();
     let shown = |v: &Value| (v["kind"].clone(), v["step"].clone(), v["steps"].clone(), v["reason"].clone());
     let (_, working) = runtime::plan_activity(&db, &chat, &plan).unwrap().unwrap();
     assert_eq!(shown(&working), (json!("working"), json!(2), json!(3), Value::Null));
@@ -1046,7 +1229,7 @@ fn task_board_groups_delegations_without_automatically_accepting_delivery() {
     let (_, child) = messages::delegate(&cx, &boss, &report, "Collega le notifiche native", &Provenance::default(), Some(&source)).unwrap();
     let child_id = child["id"].as_str().unwrap();
     let child_chat = direct_id(&report);
-    let turn = AgentTurn::start(db.clone(), None, UID, &child_chat).unwrap().unwrap();
+    let turn = AgentTurn::start(db.clone(), None, UID, &child_chat, false).unwrap().unwrap();
     let live = HashSet::from([chat.clone(), child_chat.clone()]);
     let board = || db.read(|c| Ok(tasks::list(c, &live))).unwrap().unwrap();
     assert_eq!(board().len(), 1, "one objective, not one board card per delegated step");
@@ -1065,9 +1248,9 @@ fn task_board_groups_delegations_without_automatically_accepting_delivery() {
     assert_eq!(board()[0]["stage"], "review");
     assert_eq!(board()[0]["children"][0]["activity"]["kind"], "idle");
     let revision = board()[0]["revision"].as_i64().unwrap();
-    assert_eq!(db.write(|tx| tasks::review(tx, &model(&boss), &root, revision, "accept", "")).err().as_deref(), Some("user_decision_required"));
-    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision - 1, "accept", "")).err().as_deref(), Some("task_revision_conflict"));
-    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).unwrap();
+    assert_eq!(db.write(|tx| tasks::complete(tx, &model(&boss), &root, revision)).err().as_deref(), Some("user_decision_required"));
+    assert_eq!(db.write(|tx| tasks::complete(tx, &Actor::User, &root, revision - 1)).err().as_deref(), Some("task_revision_conflict"));
+    db.write(|tx| tasks::complete(tx, &Actor::User, &root, revision)).unwrap();
     assert_eq!(board()[0]["stage"], "done");
     let detail = db.read(|c| Ok(tasks::detail(c, &root, &live))).unwrap().unwrap();
     assert_eq!(detail["result"], "Risultato verificato");
@@ -1149,7 +1332,7 @@ fn task_plans_and_waits_are_scoped_to_the_task_not_the_agent() {
 }
 
 #[test]
-fn task_feedback_preserves_failed_attempts_and_reopens_only_the_objective() {
+fn a_failed_attempt_waits_for_the_user_and_a_new_one_keeps_it_as_evidence() {
     use super::tasks;
     let s = store();
     let cx = Ctx::new(&s, UID);
@@ -1163,22 +1346,20 @@ fn task_feedback_preserves_failed_attempts_and_reopens_only_the_objective() {
     let child_id = child["id"].as_str().unwrap();
     db.write(|tx| { tasks::fail_chat(tx, &direct_id(&report), "model_not_found")?; messages::close_tasks(tx, &boss, &chat, "done", "Non ho finito") }).unwrap();
     let current = || db.read(|c| Ok(tasks::get(c, &root))).unwrap().unwrap();
+    let shown = || db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap().remove(0);
     assert_eq!(current().state, "running");
+    assert_eq!((shown()["stage"].as_str(), shown()["needs_input"].clone(), shown()["activity"]["reason"].clone()), (Some("review"), json!(true), json!("error")));
     let revision = current().revision;
-    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).err().as_deref(), Some("task_not_delivered"));
-    assert_eq!(db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "changes", " ")).err().as_deref(), Some("task_feedback_required"));
-    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "changes", "Riprendi dal caso che fallisce")).unwrap();
-    assert_eq!((current().state.as_str(), current().review.as_str()), ("queued", "changes_requested"));
+    assert_eq!(db.write(|tx| tasks::complete(tx, &Actor::User, &root, revision)).err().as_deref(), Some("task_not_delivered"), "an error is never completed");
+    // The user answers in the chat: the same objective tries again.
+    db.write(|tx| { tasks::start(tx, &boss, &chat, true)?; messages::close_tasks(tx, &boss, &chat, "done", "Corretto anche il caso segnalato") }).unwrap();
+    assert_eq!((current().state.as_str(), current().review.as_str()), ("done", "pending"));
     let previous = db.read(|c| Ok(tasks::get(c, child_id))).unwrap().unwrap();
     assert_eq!((previous.state.as_str(), previous.review.as_str()), ("failed", "superseded"));
-    db.write(|tx| { tasks::start(tx, &boss, &chat)?; messages::close_tasks(tx, &boss, &chat, "done", "Corretto anche il caso segnalato") }).unwrap();
-    assert_eq!(current().state, "done");
     let revision = current().revision;
-    db.write(|tx| tasks::review(tx, &Actor::User, &root, revision, "accept", "")).unwrap();
+    db.write(|tx| tasks::complete(tx, &Actor::User, &root, revision)).unwrap();
     let board = db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap();
-    assert_eq!(board[0]["stage"], "done");
-    assert_eq!(board[0]["needs_input"], false);
-    assert_eq!(board[0]["children"][0]["state"], "failed");
+    assert_eq!((board[0]["stage"].clone(), board[0]["needs_input"].clone(), board[0]["children"][0]["state"].clone()), (json!("done"), json!(false), json!("failed")));
 }
 
 #[test]
@@ -1204,9 +1385,377 @@ fn task_move_keeps_the_objective_and_source_and_closes_only_in_its_project() {
     db.write(|tx| messages::close_tasks(tx, &a, "pc", "cancelled", "Interrotto")).unwrap();
     let shown = db.read(|c| Ok(tasks::detail(c, &id, &Default::default()))).unwrap().unwrap();
     assert_eq!(shown["state"], "cancelled");
-    assert_eq!(shown["stage"], "active");
+    assert_eq!(shown["stage"], "review", "a cancelled objective waits for the user but can never be completed");
     assert_eq!(shown["project_name"], "Progetto");
     assert_eq!(shown["needs_input"], true);
+}
+
+#[test]
+fn task_titles_stay_short_and_the_estimate_is_filled_in_once() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let long = format!("{}\nseconda riga", "parola ".repeat(30));
+    assert_eq!(tasks::clean_title(&long).chars().count(), tasks::TITLE_MAX);
+    assert!(!tasks::clean_title(&long).contains("seconda"));
+    let source = say(&cx, &direct, message("user", &long, None));
+    let id = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, &long, None)).unwrap().unwrap();
+    let task = db.read(|c| Ok(tasks::get(c, &id))).unwrap().unwrap();
+    assert_eq!((task.title.chars().count(), task.title_state.as_str(), task.estimate_minutes), (tasks::TITLE_MAX, "pending", None));
+    assert_eq!(db.write(|tx| tasks::to_summarize(tx)).unwrap().len(), 1);
+    // The short request to the model: title while provisional, estimate while missing.
+    assert!(db.write(|tx| tasks::apply_summary(tx, &id, Some("Correggere le notifiche"), Some(45))).unwrap());
+    let task = db.read(|c| Ok(tasks::get(c, &id))).unwrap().unwrap();
+    assert_eq!((task.title.as_str(), task.estimate_minutes, task.title_state.as_str()), ("Correggere le notifiche", Some(45), "ready"));
+    assert!(!db.write(|tx| tasks::apply_summary(tx, &id, Some("Un altro titolo"), Some(5))).unwrap(), "nothing left to fill");
+    assert!(db.write(|tx| tasks::to_summarize(tx)).unwrap().is_empty());
+
+    // What the agent states explicitly wins; the model only completes what is missing.
+    let source = say(&cx, &direct, message("user", "Altro lavoro", None));
+    let other = db.write(|tx| tasks::fresh(tx, &a, &direct, &source, "Altro lavoro", None, None)).unwrap();
+    db.write(|tx| tasks::describe(tx, &a, &other, Some("Titolo deciso dall'agente"), None, None)).unwrap();
+    assert!(db.write(|tx| tasks::apply_summary(tx, &other, Some("Titolo del modello"), Some(30))).unwrap());
+    let task = db.read(|c| Ok(tasks::get(c, &other))).unwrap().unwrap();
+    assert_eq!((task.title.as_str(), task.estimate_minutes, task.title_state.as_str()), ("Titolo deciso dall'agente", Some(30), "ready"));
+    for bad in [0, -3, tasks::MAX_ESTIMATE + 1] {
+        assert_eq!(db.write(|tx| tasks::describe(tx, &a, &other, None, Some(bad), None)).err().as_deref(), Some("estimate_invalid"));
+    }
+    assert_eq!(db.write(|tx| tasks::describe(tx, &a, &other, None, None, Some("nope"))).err().as_deref(), Some("project_not_found"));
+    let shown = db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap();
+    assert!(shown.iter().all(|t| t["title"].as_str().unwrap().chars().count() <= tasks::TITLE_MAX));
+}
+
+#[test]
+fn the_effective_time_counts_only_the_intervals_of_real_work() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let source = say(&cx, &direct, message("user", "Scrivi il report", None));
+    let id = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Scrivi il report", None)).unwrap().unwrap();
+    let get = || db.read(|c| Ok(tasks::get(c, &id))).unwrap().unwrap();
+    let past = |ms: i64| db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_tasks SET active_since=?2 WHERE id=?1 AND active_since IS NOT NULL", rusqlite::params![id, super::now() - ms]))).unwrap();
+    assert!(get().active_since.is_some(), "working: the clock runs");
+    past(10_000);
+    db.write(|tx| tasks::wait(tx, &a, &direct, Some("question"))).unwrap();
+    let waited = get();
+    assert!(waited.active_since.is_none() && waited.active_ms >= 10_000, "a question stops the clock and keeps what was spent");
+    let spent = waited.active_ms;
+    db.write(|tx| tasks::wait(tx, &a, &direct, Some("approval"))).unwrap();
+    assert_eq!((get().active_since, get().active_ms), (None, spent), "waiting for the user does not count");
+    db.write(|tx| tasks::wait(tx, &a, &direct, None)).unwrap();
+    assert!(get().active_since.is_some());
+    past(5_000);
+    let shown = db.read(|c| Ok(tasks::detail(c, &id, &HashSet::from([direct.clone()])))).unwrap().unwrap();
+    assert_eq!(shown["timer_running"], true);
+    assert!(shown["elapsed_ms"].as_i64().unwrap() >= spent + 5_000);
+    // Delivered: the interval is closed; a correction on the same objective goes on from the time already spent.
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto")).unwrap();
+    let delivered = get();
+    assert!(delivered.active_since.is_none() && delivered.active_ms >= spent + 5_000);
+    db.write(|tx| tasks::start(tx, &a, &direct, false)).unwrap();
+    assert_eq!(get().active_ms, delivered.active_ms, "a task in review that nobody works on has no running clock");
+    // A restart closes the interval too.
+    let source = say(&cx, &direct, message("user", "Un altro giro", None));
+    assert_eq!(db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Un altro giro", None)).unwrap().as_deref(), Some(id.as_str()));
+    past(3_000);
+    db.write(|tx| tasks::recover(tx, &HashSet::new())).unwrap();
+    assert!(get().active_since.is_none());
+}
+
+#[test]
+fn the_same_activity_reuses_its_objective_and_only_different_work_opens_a_new_one() {
+    use super::tasks;
+    use super::Actor;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let live = HashSet::from([direct.clone()]);
+    let list = || db.read(|c| Ok(tasks::list(c, &live))).unwrap().unwrap();
+    let source = say(&cx, &direct, message("user", "Correggi le notifiche", None));
+    let first = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Correggi le notifiche", None)).unwrap().unwrap();
+    // Still in progress: the next plan is the same objective.
+    let again = say(&cx, &direct, message("user", "E aggiungi il suono", None));
+    assert_eq!(db.write(|tx| tasks::ensure(tx, &a, &direct, &again, "E aggiungi il suono", None)).unwrap().as_deref(), Some(first.as_str()));
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto")).unwrap();
+    // Delivered and waiting for the user's check: a follow-up reopens it instead of adding a card.
+    let follow = say(&cx, &direct, message("user", "Manca il suono su Windows", None));
+    let turn = AgentTurn::start(db.clone(), None, UID, &direct, true).unwrap().unwrap();
+    assert_eq!(list()[0]["stage"], "active", "an ordinary message reopens the delivery before any tool");
+    turn.finish(&Usage::default(), "Corretto senza strumenti");
+    assert_eq!(list()[0]["stage"], "review");
+    assert_eq!(db.write(|tx| tasks::ensure(tx, &a, &direct, &follow, "Manca il suono su Windows", None)).unwrap().as_deref(), Some(first.as_str()));
+    assert_eq!((list().len(), list()[0]["stage"].clone()), (1, json!("active")));
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto anche questo")).unwrap();
+
+    // Different work is the agent's explicit choice, and the delivered one stays for the user's check.
+    let other = say(&cx, &direct, message("user", "Prepara il preventivo", None));
+    let previous = db.write(|tx| tasks::start(tx, &a, &direct, true)).unwrap().unwrap();
+    let second = db.write(|tx| tasks::fresh(tx, &a, &direct, &other, "Prepara il preventivo", Some("Preventivo"), Some(&previous))).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(list().len(), 2);
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().state, "done");
+    assert_eq!(db.read(|c| Ok(tasks::target(c, &a, &direct))).unwrap().unwrap().unwrap().id, second);
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Preventivo pronto")).unwrap();
+    let unchanged = db.write(|tx| tasks::get(tx, &first)).unwrap();
+    assert_eq!((unchanged.result, unchanged.active_ms), (previous.result, previous.active_ms));
+
+    // Two delivered objectives in one chat: the one the user opened is the one that reopens.
+    let revision = db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().revision;
+    assert!(db.write(|tx| tasks::anchor(tx, &model(&a), &first)).is_err());
+    assert_eq!(db.write(|tx| tasks::anchor(tx, &Actor::User, &first)).unwrap()["anchored"], true);
+    let plain = say(&cx, &direct, message("user", "Controlla anche il volume", None));
+    assert_eq!(db.write(|tx| tasks::ensure(tx, &a, &direct, &plain, "Controlla anche il volume", None)).unwrap().as_deref(), Some(first.as_str()),
+        "the anchor wins over the newest delivered objective");
+    assert!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().revision > revision);
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Volume controllato")).unwrap();
+    // A plain text answer after «Apri chat» (no tool at all) reopens that objective on its own, once.
+    assert_eq!(db.write(|tx| tasks::anchor(tx, &Actor::User, &first)).unwrap()["anchored"], true);
+    db.write(|tx| tasks::start(tx, &a, &direct, true)).unwrap();
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().state, "running");
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &second))).unwrap().unwrap().state, "done");
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Corretto")).unwrap();
+    let revision = db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().revision;
+    db.write(|tx| tasks::complete(tx, &Actor::User, &first, revision)).unwrap();
+    // Completed work is never reopened: the next request is a new objective.
+    assert_eq!(db.write(|tx| tasks::anchor(tx, &Actor::User, &first)).unwrap()["anchored"], false);
+    let late = say(&cx, &direct, message("user", "Un'altra richiesta", None));
+    let third = db.write(|tx| tasks::ensure(tx, &a, &direct, &late, "Un'altra richiesta", None)).unwrap().unwrap();
+    assert_eq!(third, second, "the newest delivered objective of the chat is reused, never the completed one");
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().review, "accepted");
+}
+
+#[test]
+fn project_chats_and_delegations_are_part_of_the_objective_and_never_cards() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Responsabile", None);
+    let report = create(&cx, "Sviluppo", Some(&a));
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let source = say(&cx, &direct, message("user", "Correggi il login nel progetto", None));
+    let root = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Correggi il login nel progetto", None)).unwrap().unwrap();
+    s.edit_tree(UID, |tree| {
+        let child = |id: &str, origin: Option<&str>, task: &str, agent: Option<&str>| {
+            let mut c = chat(id, agent);
+            c.origin = origin.map(str::to_string);
+            c.task_id = Some(task.to_string());
+            c
+        };
+        tree.projects.push(project("p", "Progetto", vec![child("c1", Some("agent"), &root, Some(&a)), child("c2", Some("agent"), &root, Some(&a)),
+            child("mine", None, &root, Some(&a)), child("released", Some("agent"), &root, None), child("elsewhere", Some("agent"), "t_other", Some(&a))]));
+        Ok(())
+    }).unwrap();
+    db.write(|tx| { tasks::open_chat(tx, &root, &a, "c1", "p", "Parte uno", "Nota uno")?; tasks::open_chat(tx, &root, &a, "c2", "p", "Parte due", "Nota due").map(|_| ()) }).unwrap();
+    let (_, delegated) = messages::delegate(&cx, &a, &report, "Controlla i test", &Provenance::default(), Some(&source)).unwrap();
+    let live = HashSet::new();
+    let running = HashSet::from([direct.clone(), "c1".to_string(), "c2".to_string(), direct_id(&report)]);
+    let board = || db.read(|c| Ok(tasks::list(c, &running))).unwrap().unwrap();
+    let card = board();
+    assert_eq!(card.len(), 1, "two chats and a delegation are one card");
+    assert_eq!(card[0]["id"], root.as_str());
+    assert_eq!(card[0]["project_id"], "p", "the objective takes the project of its chats");
+    assert_eq!(card[0]["chat_links"].as_array().unwrap().iter().map(|l| l["conversation_id"].as_str().unwrap()).collect::<Vec<_>>(), ["c1", "c2"]);
+    assert_eq!(card[0]["conversation_id"], direct.as_str(), "the objective stays in the chat it came from");
+
+    // The objective's own turn ends while its chats work: waiting, not delivered.
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Ho aperto due chat")).unwrap();
+    assert_eq!((board()[0]["stage"].clone(), board()[0]["activity"]["reason"].clone()), (json!("active"), json!("delegation")));
+    // The plan of a chat of the objective is the progress of that chat's row; it never starts a card.
+    let inside = say(&cx, "c1", message("user", "Lavora qui", None));
+    let inside_row = db.write(|tx| tasks::ensure(tx, &a, "c1", &inside, "Lavora qui", None)).unwrap().unwrap();
+    assert_ne!(inside_row, root);
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &inside_row))).unwrap().unwrap().kind, "chat");
+    assert_eq!(board().len(), 1);
+    db.write(|tx| tasks::activate(tx, &delegated["id"].as_str().unwrap().to_string())).unwrap();
+    db.write(|tx| { tasks::start(tx, &a, "c1", false)?; tasks::start(tx, &a, "c2", false) }).unwrap();
+    assert_eq!(board().len(), 1);
+    // One chat ends while the other goes on: still not delivered. Real work only: waiting is not working.
+    db.write(|tx| messages::close_tasks(tx, &a, "c1", "done", "Uno finito")).unwrap();
+    let state = board();
+    assert_eq!((state[0]["state"].clone(), state[0]["stage"].clone()), (json!("running"), json!("active")));
+    let working: Vec<&Value> = state[0]["children"].as_array().unwrap().iter().filter(|c| c["activity"]["kind"] == "working").map(|c| &c["id"]).collect();
+    assert_eq!(working.len(), 2, "the second chat and the delegation");
+    assert!(working.contains(&&state[0]["performer_id"]), "who executes is someone who really works, never the chat that already ended");
+    // The last chat ends: the objective is delivered once, never before.
+    db.write(|tx| messages::close_tasks(tx, &report, &direct_id(&report), "done", "Test controllati")).unwrap();
+    db.write(|tx| messages::close_tasks(tx, &a, "c2", "done", "Due finito")).unwrap();
+    let state = board();
+    assert_eq!((state[0]["state"].clone(), state[0]["stage"].clone(), state[0]["needs_input"].clone()), (json!("done"), json!("review"), json!(false)));
+    assert!(db.write(|tx| tasks::ensure(tx, &a, "c1", &inside, "Lavora qui", None)).unwrap().is_none(), "a finished chat of the objective still never makes a card");
+
+    // «Elimina» is only for completed work and takes only the chats the agent opened for it. is only for completed work and takes only the chats the agent opened for it.
+    assert_eq!(db.write(|tx| tasks::remove(tx, &root, &live)).err().as_deref(), Some("task_not_completed"));
+    let revision = state[0]["revision"].as_i64().unwrap();
+    db.write(|tx| tasks::complete(tx, &Actor::User, &root, revision)).unwrap();
+    assert_eq!(db.write(|tx| tasks::remove(tx, &root, &HashSet::from(["c2".to_string()]))).err().as_deref(), Some("chat_in_progress"));
+    assert!(s.load_conversation(UID, "c1").is_ok(), "a refused deletion changes nothing");
+    let mut hidden = db.write(|tx| tasks::remove(tx, &root, &live)).unwrap();
+    hidden.sort();
+    assert_eq!(hidden, ["c1", "c2"]);
+    for kept in [direct.as_str(), "mine", "released", "elsewhere"] { assert!(s.load_conversation(UID, kept).is_ok(), "{kept} must be kept"); }
+    for gone in ["c1", "c2"] { assert!(s.load_conversation(UID, gone).is_err(), "{gone} is hidden"); }
+    assert!(board().is_empty());
+    let left: i64 = db.read(|c| c.query_row("SELECT (SELECT count(*) FROM agent_tasks)+(SELECT count(*) FROM agent_task_events)", [], |r| r.get(0))).unwrap();
+    assert_eq!(left, 0, "delegations and history go with the task");
+}
+
+#[test]
+fn activities_added_by_hand_wait_for_an_agent_and_start_on_dispatch() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    s.edit_tree(UID, |tree| { tree.projects.push(project("p", "Progetto", vec![])); Ok(()) }).unwrap();
+    let db = cx.db().unwrap();
+    let user = Actor::User;
+    let add = |title: &str, project: Option<&str>, agent: Option<&str>| db.write(|tx| tasks::add(tx, &user, title, "", project, agent));
+    assert_eq!(add("  ", None, None).err().as_deref(), Some("task_title_required"));
+    assert_eq!(add("Titolo", Some("nope"), None).err().as_deref(), Some("project_not_found"));
+    assert_eq!(add("Titolo", None, Some("nope")).err().as_deref(), Some("agent_not_found"));
+    assert_eq!(db.write(|tx| tasks::add(tx, &model(&a), "Titolo", "", None, None)).err().as_deref(), Some("user_decision_required"));
+    let loose = add(&"x".repeat(90), Some("p"), None).unwrap();
+    assert_eq!((loose.title.chars().count(), loose.state.as_str(), loose.agent_id.as_str()), (tasks::TITLE_MAX, "queued", ""));
+    let board = || db.read(|c| Ok(tasks::list(c, &HashSet::new()))).unwrap().unwrap();
+    assert_eq!((board()[0]["stage"].clone(), board()[0]["unassigned"].clone(), board()[0]["activity"]["kind"].clone()), (json!("todo"), json!(true), json!("unassigned")));
+    assert!(db.write(|tx| tasks::parked(tx)).unwrap().is_empty(), "nobody is assigned: nothing starts");
+    assert_eq!(db.write(|tx| tasks::complete(tx, &user, &loose.id, loose.revision)).err().as_deref(), Some("task_not_delivered"));
+    assert_eq!(db.write(|tx| tasks::assign(tx, &user, &loose.id, "nope")).err().as_deref(), Some("agent_not_found"));
+    assert_eq!(db.write(|tx| tasks::assign(tx, &model(&a), &loose.id, &a)).err().as_deref(), Some("user_decision_required"));
+
+    // Assigned (now or at creation): it waits only for its agent to be free.
+    let assigned = db.write(|tx| tasks::assign(tx, &user, &loose.id, &a)).unwrap();
+    assert_eq!((assigned.agent_id.as_str(), assigned.activity["kind"].clone()), (a.as_str(), json!("queued")));
+    let direct = add("Con agente", None, Some(&a)).unwrap();
+    let parked = db.write(|tx| tasks::parked(tx)).unwrap();
+    assert_eq!(parked.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [loose.id.as_str(), direct.id.as_str()]);
+    let chat = direct_id(&a);
+    assert!(db.write(|tx| tasks::claim(tx, &loose.id, &chat)).unwrap());
+    assert!(!db.write(|tx| tasks::claim(tx, &loose.id, &chat)).unwrap(), "a task is dispatched once");
+    assert_eq!(db.write(|tx| tasks::parked(tx)).unwrap().len(), 0, "one chat at a time per agent: the second waits until the first is no longer queued");
+    assert_eq!(db.write(|tx| tasks::assign(tx, &user, &loose.id, &a)).err().as_deref(), Some("task_not_assignable"), "once started it cannot change agent");
+    db.write(|tx| tasks::start(tx, &a, &chat, false)).unwrap();
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &loose.id))).unwrap().unwrap().state, "running");
+    db.write(|tx| messages::close_tasks(tx, &a, &chat, "done", "Fatto")).unwrap();
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &loose.id))).unwrap().unwrap().state, "done");
+    assert_eq!(db.write(|tx| tasks::parked(tx)).unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [direct.id.as_str()]);
+    let revision = db.read(|c| Ok(tasks::get(c, &loose.id))).unwrap().unwrap().revision;
+    assert_eq!(db.write(|tx| tasks::complete(tx, &user, &loose.id, revision)).unwrap().review, "accepted");
+    assert_eq!(db.write(|tx| tasks::complete(tx, &user, &loose.id, revision + 5)).err().as_deref(), Some("task_revision_conflict"));
+}
+
+#[test]
+fn after_a_restart_nothing_runs_until_the_user_resumes_it() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let source = say(&cx, &direct, message("user", "Rifai il report", None));
+    let root = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Rifai il report", None)).unwrap().unwrap();
+    let board = || db.read(|c| Ok(tasks::list(c, &HashSet::new()))).unwrap().unwrap().remove(0);
+    assert_eq!(db.write(|tx| tasks::recover(tx, &HashSet::from([direct.clone()]))).unwrap(), 0, "a chat that is really running is not interrupted");
+    assert_eq!(db.write(|tx| tasks::recover(tx, &HashSet::new())).unwrap(), 1);
+    let card = board();
+    assert_eq!((card["stage"].clone(), card["interrupted"].clone(), card["state"].clone(), card["timer_running"].clone()), (json!("todo"), json!(true), json!("queued"), json!(false)));
+    assert_eq!(db.write(|tx| tasks::recover(tx, &HashSet::new())).unwrap(), 0, "recovering twice changes nothing");
+    assert_eq!(db.write(|tx| tasks::resumable(tx, &model(&a), &root)).err().as_deref(), Some("user_decision_required"));
+    let plan = db.write(|tx| tasks::resumable(tx, &Actor::User, &root)).unwrap();
+    assert_eq!((plan.nested, plan.targets.iter().map(|t| t.chat.as_str()).collect::<Vec<_>>()), (false, vec![direct.as_str()]));
+    db.write(|tx| tasks::request_resume(tx, &plan)).unwrap();
+    db.write(|tx| tasks::start(tx, &a, &direct, false)).unwrap();
+    assert_eq!(board()["state"], "running");
+    assert_eq!(db.write(|tx| tasks::resumable(tx, &Actor::User, &root)).err().as_deref(), Some("task_not_interrupted"), "only an interrupted task can be resumed");
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto")).unwrap();
+    assert_eq!(db.write(|tx| tasks::resumable(tx, &Actor::User, &root)).err().as_deref(), Some("task_not_interrupted"));
+}
+
+#[test]
+fn an_interrupted_project_chat_is_resumed_through_its_objective() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Responsabile", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let source = say(&cx, &direct, message("user", "Sistema il progetto", None));
+    let root = db.write(|tx| tasks::ensure(tx, &a, &direct, &source, "Sistema il progetto", None)).unwrap().unwrap();
+    s.edit_tree(UID, |tree| {
+        let mut c = chat("c1", Some(&a));
+        c.origin = Some("agent".into());
+        c.task_id = Some(root.clone());
+        tree.projects.push(project("p", "Progetto", vec![c]));
+        Ok(())
+    }).unwrap();
+    db.write(|tx| {
+        tasks::open_chat(tx, &root, &a, "c1", "p", "Parte", "Nota")?;
+        messages::close_tasks(tx, &a, &direct, "done", "Aperta una chat")?;
+        Ok(())
+    }).unwrap();
+    let card = || db.read(|c| Ok(tasks::list(c, &HashSet::new()))).unwrap().unwrap().remove(0);
+    assert_eq!(card()["activity"]["reason"], "delegation");
+    // The restart happened between opening the child and actually starting its turn.
+    assert_eq!(db.write(|tx| tasks::recover(tx, &HashSet::new())).unwrap(), 2);
+    assert_eq!((card()["stage"].clone(), card()["interrupted"].clone()), (json!("todo"), json!(true)));
+    let plan = db.write(|tx| tasks::resumable(tx, &Actor::User, &root)).unwrap();
+    assert_eq!((plan.nested, plan.targets.iter().map(|t| t.chat.as_str()).collect::<Vec<_>>()), (true, vec!["c1"]), "the work goes on in the chat where it ran");
+    s.edit_conversation(UID, "c1", |c| c.agent_id = None).unwrap();
+    assert_eq!(db.write(|tx| tasks::request_resume(tx, &plan)).unwrap_err(), "task_chat_unavailable");
+    assert_eq!(card()["interrupted"], true, "never resume into a chat released to its user");
+    s.edit_conversation(UID, "c1", |c| c.agent_id = Some(a.clone())).unwrap();
+    db.write(|tx| tasks::request_resume(tx, &plan)).unwrap();
+    assert_eq!((card()["state"].clone(), card()["activity"]["reason"].clone()), (json!("running"), json!("delegation")));
+    db.write(|tx| tasks::start(tx, &a, "c1", false)).unwrap();
+    db.write(|tx| messages::close_tasks(tx, &a, "c1", "done", "Finita")).unwrap();
+    assert_eq!((card()["state"].clone(), card()["stage"].clone()), (json!("done"), json!("review")));
+}
+
+#[test]
+fn completed_tasks_are_cleaned_up_after_a_week_with_the_same_effects() {
+    use super::tasks;
+    use std::collections::HashSet;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Sviluppo", None);
+    let db = cx.db().unwrap();
+    let direct = direct_id(&a);
+    let deliver = |text: &str| {
+        let source = say(&cx, &direct, message("user", text, None));
+        let id = db.write(|tx| tasks::fresh(tx, &a, &direct, &source, text, None, None)).unwrap();
+        db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto")).unwrap();
+        id
+    };
+    let old = deliver("Vecchio lavoro");
+    let unchecked = deliver("Consegnato ma non verificato");
+    let recent = deliver("Completato ieri");
+    let complete = |id: &str| { let revision = db.read(|c| Ok(tasks::get(c, id))).unwrap().unwrap().revision; db.write(|tx| tasks::complete(tx, &Actor::User, id, revision)).unwrap(); };
+    complete(&old);
+    complete(&recent);
+    assert!(db.write(|tx| tasks::expired(tx)).unwrap().is_empty(), "a task completed just now stays");
+    let day = 24 * 60 * 60 * 1000;
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_tasks SET reviewed_at=?2 WHERE id=?1", rusqlite::params![old, super::now() - 8 * day]))).unwrap();
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_tasks SET reviewed_at=?2 WHERE id=?1", rusqlite::params![recent, super::now() - day]))).unwrap();
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_tasks SET updated_at=?2 WHERE id=?1", rusqlite::params![unchecked, super::now() - 30 * day]))).unwrap();
+    assert_eq!(db.write(|tx| tasks::expired(tx)).unwrap(), [old.clone()], "only completed work expires, never one that still waits for the user");
+    assert!(db.write(|tx| tasks::remove(tx, &old, &HashSet::new())).unwrap().is_empty());
+    assert!(db.read(|c| Ok(tasks::get(c, &old))).unwrap().is_err());
+    assert!(s.load_conversation(UID, &direct).is_ok(), "the chat the work came from is never deleted");
+    assert_eq!(db.read(|c| Ok(tasks::list(c, &HashSet::new()))).unwrap().unwrap().len(), 2);
 }
 
 #[test]

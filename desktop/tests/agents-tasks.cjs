@@ -20,28 +20,29 @@ function seedTaskBoard() {
   fixture.objectives.push(
     task('goal-notifications', 'rodrigo', 'Mostrare la foto nelle notifiche desktop', 'running', {
       plan, activity:{kind:'waiting', reason:'delegation'}, performer_id:'child-notifications',
+      chat_links:[{conversation_id:'native-child',title:'Prova notifica nativa'},{conversation_id:'fallback-child',title:'Prova senza foto'}],
       children:[task('child-notifications', 'greta', 'Collegare l’immagine al canale nativo', 'running', {
         parent_id:'goal-notifications', from_agent:'rodrigo', plan:[{id:'native', title:'Controllare il fallback della foto', status:'in_progress', depends_on:[]}],
       })],
     }),
-    task('goal-palette', 'lia', 'Definire i contrasti della pagina clienti', 'running', {activity:{kind:'waiting', reason:'question'}, needs_input:true}),
+    task('goal-palette', 'lia', 'Definire i contrasti della pagina clienti', 'running', {stage:'review',activity:{kind:'waiting', reason:'question'}, needs_input:true}),
     task('goal-tables', 'bruno', 'Rendere consultabili le tabelle su mobile', 'done', {
-      plan:plan.map(item => ({...item, status:'done'})),
+      estimate_minutes:12,elapsed_ms:190000,plan:plan.map(item => ({...item, status:'done'})),
       events:['created', 'started', ...Array(8).fill(['waiting', 'resumed']).flat(), 'delivered'].map((kind, i) =>
         ({id:i + 1, task_id:'goal-tables', kind, actor:'bruno', body:'', created_at:now - (20 - i) * 60000})),
       result:'## Consegna\n\nLe righe si leggono su schermi stretti. Lo scorrimento della conversazione non si blocca sulle tabelle.\n\n- Vista compatta per ogni riga\n- Copia del contenuto come testo\n- Intestazioni mantenute nella vista completa',
     }),
     task('goal-picker', 'olga', 'Uniformare i selettori degli agenti', 'done', {review:'accepted', stage:'done'}),
-    task('goal-docs', 'rodrigo', 'Aggiornare la guida ai progetti', 'queued'),
-    task('goal-failed', 'greta', 'Verificare il collegamento al browser', 'failed', {result:'Il browser non era disponibile.'}),
+    task('goal-docs', 'rodrigo', 'Aggiornare la guida ai progetti', 'queued',{interrupted:true}),
+    task('goal-failed', 'greta', 'Verificare il collegamento al browser', 'failed', {stage:'review',result:'Il browser non era disponibile.'}),
   );
 }
 
 async function run() {
-  const app = await openAgentsApp({height:1000, setup:seedTaskBoard, reducedMotion:'reduce'});
+  const projectChats = ['native-child','fallback-child'].map(id=>({id,title:id,origin:'agent',agent_id:'rodrigo',type:'chat',messages:[]}));
+  const app = await openAgentsApp({height:1000, setup:seedTaskBoard, projectChats, reducedMotion:'reduce'});
   const {page, browser, errors, locales} = app;
   const card = id => page.locator(`#at-board [data-task-id="${id}"]`);
-  const taskCall = () => page.evaluate(() => window.__agentsFixture.calls.filter(([cmd]) => cmd === 'agent_task_review').at(-1));
   const emit = async fn => {await page.evaluate(fn);};
   const board = () => page.locator('#at-board .at-card');
   const shots = process.env.AURACHAT_TEST_ARTIFACTS;
@@ -57,34 +58,21 @@ async function run() {
     await page.locator('#at-new').focus();await page.mouse.move(800, 900);
     assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity), '1', 'keyboard focus reveals the same actions');
     await page.keyboard.press('Enter');
-    const requestMenu = page.locator(`#${await page.locator('#at-new').getAttribute('aria-controls')}`);
-    assert.equal(await requestMenu.locator('[data-value="ettore"]').getAttribute('aria-disabled'), 'true');
-    assert.equal(await requestMenu.locator('[data-value="lia"] [data-agent-avatar="lia"]').count(), 1);
-    assert.equal(await page.locator('#at-new').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+    await page.locator('#at-create').waitFor();
+    assert.equal(await page.locator('#at-name').evaluate(el=>el===document.activeElement),true);
+    assert.equal(await page.locator('#at-new-agent option[value=ettore]').count(),0);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#at-sidebar').evaluate(el => el.open), true, 'header actions never collapse their section');
-    assert.equal(await page.locator('#at-new').getAttribute('aria-expanded'), 'false');
-    await choose(page, '#at-new', 'lia');
-    await page.waitForFunction(() => window.saAgents.ui.activeConversationId() === 'chat-lia');
-    await page.waitForFunction(() => document.activeElement.id === 'composer-input');
-    assert.equal(await page.locator('#at-new-native').inputValue(), '', 'the same agent can be chosen again');
-    assert.equal(await page.evaluate(() => window.__agentsFixture.objectives.length), 6, 'choosing an agent does not invent a task or send a message');
-    await page.setViewportSize({width:390, height:844});
-    await page.click('#sidebar-collapse');await page.locator('#at-new').focus();
-    await page.keyboard.press('Enter');await page.keyboard.press('r');await page.keyboard.press('Enter');
-    await page.waitForFunction(() => window.saAgents.ui.activeConversationId() === 'chat-rodrigo');
-    await page.waitForFunction(() => document.activeElement.id === 'composer-input');
-    assert.equal(await page.locator('#composer-input').isVisible(), true, 'new requests reveal the chat instead of a compact tools panel');
-    assert.equal(await page.locator('.sidebar').isVisible(), false);
-    await page.setViewportSize({width:1440, height:1000});
+    assert.equal(await page.evaluate(() => window.__agentsFixture.objectives.length),6,'dismissing the form creates nothing');
     await page.locator('#at-sidebar summary').hover();await page.click('#at-all');
     await page.waitForFunction(() => document.querySelectorAll('#at-board .at-card').length === 6);
     assert.equal(await page.locator('#at-refresh').textContent(), locales['tasks.refresh']);
     assert.equal(await page.locator('#sa-agent-list [aria-current="page"]').count(), 0);
     assert.equal(await board().evaluateAll(nodes => nodes.some(node => [...node.childNodes].some(child => child.nodeType === 3 && child.textContent === 'null'))), false);
     assert.equal(await page.evaluate(() => !!(document.getElementById('at-sidebar').compareDocumentPosition(document.getElementById('sa-sidebar')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-    assert.equal(await page.locator('#at-count-active').textContent(), '3');
-    assert.equal(await page.locator('#at-count-review').textContent(), '1');
+    assert.equal(await page.locator('#at-count-active').textContent(), '1');
+    assert.equal(await page.locator('#at-count-review').textContent(), '3');
+    assert.equal(await page.locator('#at-view-board').textContent(),'Board');
     assert.equal(await card('goal-notifications').locator('[data-agent-avatar="greta"].is-working').count(), 1);
     assert.match(await card('goal-notifications').textContent(), /Controllare il fallback/);
     assert.equal(await card('goal-docs').locator('.is-working').count(), 0, 'same agent, different objective: no borrowed activity');
@@ -92,6 +80,12 @@ async function run() {
     assert.equal(await card('goal-failed').locator('.is-working').count(), 0);
     assert.equal(await card('goal-notifications').locator('progress').getAttribute('max'), '2');
     assert.equal(await card('goal-notifications').locator('progress').evaluate(el => el.value), 1);
+    await card('goal-notifications').click();
+    assert.equal(await page.locator('#at-pane-goal [data-sa-key^=work-]').count(),2);
+    await page.getByRole('button',{name:'Prova senza foto'}).click();
+    await page.waitForFunction(()=>state.activeConversationId==='fallback-child');
+    await page.evaluate(()=>window.saTasks.open());
+    assert.equal(await board().count(),6,'working chats stay in the objective, not separate cards');
 
     await page.route('https://avatars.example.test/greta.svg', route => route.fulfill({contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#276579"/><circle cx="16" cy="16" r="9" fill="#fff"/></svg>'}));
@@ -116,6 +110,11 @@ async function run() {
         const cols = await page.locator('#at-board').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
         assert.equal(cols, width === 1440 ? 4 : width === 768 ? 2 : 1);
     }
+    await page.locator('#sidebar-collapse[aria-expanded=false]').click();
+    await page.locator('#at-sidebar summary').hover();await page.click('#at-new');
+    await page.locator('#at-create').waitFor();
+    assert.equal(await page.locator('#sidebar-collapse').getAttribute('aria-expanded'),'false','the sidebar does not cover the Board after adding a task');
+    await page.keyboard.press('Escape');
     await page.setViewportSize({width:1440, height:1000});
 
     await emit(() => {
@@ -132,7 +131,7 @@ async function run() {
       Object.assign(root.children[0], {state:'done', stage:'review', activity:{kind:'idle'}, needs_input:false});
       root.revision++;window.__emit('agent-tasks-changed', {});
     });
-    await page.waitForFunction(() => document.querySelector('#at-count-review').textContent === '2');
+    await page.waitForFunction(() => document.querySelector('#at-count-review').textContent === '4');
     assert.equal(await page.locator('#at-count-done').textContent(), '1', 'delivery is not human acceptance');
     assert.equal(await card('goal-notifications').locator('.is-working').count(), 0);
 
@@ -151,15 +150,18 @@ async function run() {
     await page.evaluate(() => {
       const f = window.__agentsFixture, base = f.handle.bind(f);
       f.failRequest = true;
-      f.handle = (cmd, args) => cmd === 'agent_open_chat' && f.failRequest ? Promise.reject('task_chat_unavailable') : base(cmd, args);
+      f.handle = (cmd, args) => cmd === 'agent_task_add' && f.failRequest ? Promise.reject('project_not_found') : base(cmd, args);
     });
-    await page.locator('#at-sidebar summary').hover();await choose(page, '#at-new', 'bruno');
-    await page.locator('#snackbar').waitFor({state:'visible'});
-    assert.equal(await page.locator('#snackbar-text').textContent(), locales['errors.task_chat_unavailable']);
-    assert.equal(await page.locator('#view-agent-tasks').isVisible(), true, 'request errors are visible without abandoning the board');
-    assert.equal(await page.locator('#at-new').isDisabled(), false, 'request failure allows retry');
+    await page.click('#at-add');await page.fill('#at-name','Orari estivi');await page.selectOption('#at-new-project','p');
+    await page.click('#at-create-submit');await page.locator('#at-create-error').waitFor();
+    assert.equal(await page.locator('#at-name').inputValue(),'Orari estivi','failed creation preserves input');
     await page.evaluate(() => {window.__agentsFixture.failRequest = false;});
-    await page.click('#snackbar-close');
+    await page.click('#at-create-submit');await page.locator('#at-assignee').waitFor();
+    assert.equal(await page.locator('#at-open-chat').isVisible(),false,'unassigned work has no chat yet');
+    await page.selectOption('#at-assignee','lia');await page.click('#at-assign');await page.locator('#at-open-chat').waitFor();
+    await page.click('#at-detail-close');await page.locator('#at-lane-todo').getByText('Orari estivi').waitFor();
+    await card('goal-docs').click();await page.click('#at-resume');
+    await page.locator('#at-lane-active [data-task-id="goal-docs"]').waitFor();await page.click('#at-detail-close');
     const restingShadow = await page.locator('#at-project').evaluate(el => getComputedStyle(el.closest('.sa-input')).boxShadow);
     await page.click('#at-project');
     assert.equal(await page.locator('#at-project').getAttribute('aria-expanded'), 'true');
@@ -170,47 +172,43 @@ async function run() {
 
     await page.setViewportSize({width:1440, height:520});
     await page.locator('#at-scroll').evaluate(el => {el.scrollTop = 60;});
+    await card('goal-tables').scrollIntoViewIfNeeded();
     const before = await page.locator('#at-board').evaluate(el => ({x:el.getBoundingClientRect().x, width:el.getBoundingClientRect().width, scroll:document.getElementById('at-scroll').scrollTop}));
     assert.ok(before.scroll > 0, 'exercise a genuinely scrolled board');
-    const target = await card('goal-tables').boundingBox(), scrollBox = await page.locator('#at-scroll').boundingBox();
-    await page.mouse.click(target.x + 30, Math.max(target.y + 90, scrollBox.y + 20));
+    await card('goal-tables').click();
     await page.locator('#at-detail-title').filter({hasText:'Rendere consultabili'}).waitFor();
     const after = await page.locator('#at-board').evaluate(el => ({x:el.getBoundingClientRect().x, width:el.getBoundingClientRect().width, scroll:document.getElementById('at-scroll').scrollTop}));
     assert.deepEqual(after, before, 'the drawer overlays without moving the board or its scroll');
     assert.equal(Math.round((await page.locator('#at-detail').boundingBox()).x + (await page.locator('#at-detail').boundingBox()).width), 1440);
     await page.setViewportSize({width:1440, height:1000});
     if (shots) await page.screenshot({path:join(shots, 'detail-desktop.png')});
-    await page.click('#at-changes');
-    await page.fill('#at-feedback', 'Mantieni leggibili anche le note lunghe.');
+    assert.equal(await page.locator('#at-detail').getByRole('button',{name:'Apri chat',exact:true}).count(),1);
+    assert.equal(await page.locator('#at-detail').getByRole('button',{name:'Richiedi modifiche'}).count(),0);
+    assert.match(await page.locator('#at-pane-goal').textContent(),/Stima: ~12 min.*Lavoro effettivo: 3m 10s/);
     await page.click('#at-tab-history');
     await page.locator('#at-detail-scroll').evaluate(el => {el.scrollTop = 120;});
     const detailScroll = await page.locator('#at-detail-scroll').evaluate(el => el.scrollTop);
     assert.ok(detailScroll > 0, 'exercise a genuinely scrolled detail');
-    await page.locator('#at-feedback').evaluate(el => {el.focus();el.setSelectionRange(3, 8);});
+    await page.locator('#at-tab-history').focus();
     await emit(() => {
       const task = window.__agentsFixture.objectives.find(task => task.id === 'goal-tables');
       task.revision++;task.result += '\n\nConsegna aggiornata mentre scrivi.';
       window.__emit('agent-tasks-changed', {});
     });
     await page.waitForFunction(() => document.querySelector('#at-pane-goal').textContent.includes('Consegna aggiornata'));
-    assert.deepEqual(await page.locator('#at-feedback').evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value]),
-      [true, 3, 8, 'Mantieni leggibili anche le note lunghe.']);
+    assert.equal(await page.locator('#at-tab-history').evaluate(el => document.activeElement === el),true);
     assert.equal(await page.locator('#at-tab-history').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('#at-detail-scroll').evaluate(el => el.scrollTop), detailScroll, 'live updates retain detail scroll');
-    await page.click('#at-send-feedback');
-    await page.locator('#at-review-error').waitFor({state:'visible'});
-    assert.match(await page.locator('#at-review-error').textContent(), /attività è cambiata/);
-    assert.equal((await taskCall())[1].revision, 1, 'a draft stays bound to the version being reviewed');
-    assert.equal(await page.locator('#at-feedback').inputValue(), 'Mantieni leggibili anche le note lunghe.');
-    await page.click('#at-reread');
-    await page.waitForFunction(() => document.querySelector('#at-reread').hidden);
-    await page.click('#at-send-feedback');
-    await page.waitForFunction(() => document.querySelector('#at-feedback-form').hidden);
-    assert.equal((await taskCall())[1].feedback, 'Mantieni leggibili anche le note lunghe.');
-    assert.equal((await taskCall())[1].revision, 2);
-    await page.click('#at-detail-close');
+    await page.evaluate(()=>window.__agentsFixture.objectives.find(t=>t.id==='goal-tables').revision++);
+    await page.click('#at-accept');await page.locator('#at-review-error').waitFor();
+    assert.match(await page.locator('#at-review-error').textContent(), /attività è cambiata/i);
+    await page.click('#at-open-chat');await page.locator('#view-chat').waitFor();
+    assert.equal(await page.evaluate(()=>window.__agentsFixture.calls.filter(([cmd])=>cmd==='agent_task_anchor').at(-1)?.[1].id),'goal-tables','continue the chosen objective rather than the newest one');
+    await page.evaluate(()=>window.saTasks.open());
     await page.locator('#at-detail').waitFor({state:'hidden'});
-    await page.waitForFunction(() => document.querySelector('#at-lane-todo [data-task-id="goal-tables"]'));
+    await card('goal-palette').click();await page.locator('#at-open-chat').waitFor();
+    assert.equal(await page.locator('#at-accept').isVisible(),false,'an unanswered question is not a delivery');
+    await page.click('#at-detail-close');
     await card('goal-notifications').click();
     await page.locator('#at-accept').waitFor({state:'visible'});
     assert.equal(await page.locator('#at-accept').textContent(), locales['tasks.accept']);
@@ -220,6 +218,10 @@ async function run() {
     await page.locator('#at-detail').waitFor({state:'hidden'});
     await page.evaluate(() => {window.saTasks.close();window.saTasks.open();});
     await page.waitForFunction(() => document.querySelector('#at-lane-done [data-task-id="goal-notifications"]'));
+    await card('goal-notifications').click();await page.click('#at-delete');
+    await page.locator('#at-delete-dialog button[value=cancel]').click();await page.click('#at-delete');
+    await page.locator('#at-delete-dialog button[value=delete]').click();
+    await card('goal-notifications').waitFor({state:'detached'});
 
     await emit(() => {
       const f = window.__agentsFixture;
@@ -263,14 +265,14 @@ async function run() {
 
     await page.evaluate(() => window.saTasks.open());
     await card('goal-picker').click();await page.locator('#at-detail-title').filter({hasText:'Uniformare'}).waitFor();
-    await page.click('#at-tab-source');await page.click('#at-work-chat');
+    await page.click('#at-tab-source');await page.click('#at-open-chat');
     await page.locator('#view-chat').waitFor({state:'visible'});
     assert.equal(await page.locator('#view-agent-tasks').isVisible(), false);
     assert.equal(await page.locator('#at-detail').isVisible(), false);
     await page.evaluate(() => window.saTasks.open());
     await card('goal-failed').click();
-    await page.locator('#at-changes').waitFor({state:'visible'});
-    await page.click('#at-changes');await page.fill('#at-feedback', 'Bozza del primo account');
+    await page.locator('#at-open-chat').waitFor();
+    assert.equal(await page.locator('#at-delete').isVisible(),false);
     await page.evaluate(() => {
       const f = window.__agentsFixture, base = f.handle.bind(f);
       f.oldObjectives = structuredClone(f.objectives);
@@ -300,10 +302,10 @@ async function run() {
     });
     await card('goal-failed').waitFor();
     await card('goal-failed').click();
-    await page.locator('#at-changes').waitFor({state:'visible'});
-    assert.equal(await page.locator('#at-feedback').inputValue(), '', 'account switching clears drafts');
+    await page.locator('#at-open-chat').waitFor();
+    assert.equal(await page.locator('#at-accept').isVisible(),false);
     assert.deepEqual(errors, []);
-    console.log('PASS: hover/keyboard header actions, agent requests/errors, real avatars, task-scoped activity, live board, filters, overlay, drafts/focus/scroll, revision guards, review persistence, chat navigation and explicit cleanup consent.');
+    console.log('PASS: manual creation, assignment, resume, active time, review, deletion consent, linked chats, filters, focus/scroll and account isolation.');
   } finally {await browser.close();}
 }
 module.exports = {seedTaskBoard};

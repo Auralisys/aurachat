@@ -31,6 +31,7 @@ mod browser;
 mod computer;
 mod balance;
 mod localdb;
+mod usage;
 mod store;
 mod sync;
 mod migration_v3;
@@ -784,7 +785,9 @@ async fn chat_inner(
     let mentioned:Vec<String>=llm::agent_mentions(&user_message.mentions).map(str::to_string).filter(|id|super_agent.as_ref()!=Some(id)).collect();
     // v3:agents — a Super agent's chat: active and within budget, shown working until the turn ends.
     // Mentioned agents answer instead of the chat's own agent, which then does not act.
-    let agent_turn = if mentioned.is_empty() { super_agents::runtime::begin_turn(&app, &uid, &conversation_id)? } else { None };
+    let spawn_chats = !state.spawned_chats.lock().unwrap().contains_key(&conversation_id);
+    let human_request = spawn_chats && user_message.author.as_ref().is_none_or(|a| a.on_behalf_of_user);
+    let agent_turn = if mentioned.is_empty() { super_agents::runtime::begin_turn(&app, &uid, &conversation_id, human_request)? } else { None };
     // The phone follows this message while the turn runs; a retry already has it saved.
     let previews = if retry {Vec::new()} else {
         let files = user_message.attachments.clone();
@@ -874,15 +877,14 @@ async fn chat_inner(
         intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone()),
         super_agent:super_agent.clone()
     });
-    // A turn started by another chat may not create further chats.
-    let spawn_chats = !state.spawned_chats.lock().unwrap().contains_key(&conversation_id);
+    let previous_delivery = agent_turn.as_ref().and_then(|turn| turn.previous_delivery.clone());
     let chat_title = state.data.lock().unwrap().find_conversation(&conversation_id).map(|c| c.title.clone()).unwrap_or_default();
     let completion = async {
         if !mentioned.is_empty() {
-            let at = super_agents::mentions::Mention { app: &app, owner: &uid, title: &chat_title };
+            let at = super_agents::mentions::Mention { app: &app, owner: &uid, title: &chat_title, conversation: &conversation_id };
             return super_agents::mentions::answer(at, &history, &mentioned, &progress, &meter).await;
         }
-        llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
+        llm::chat_completion_steered(&state.client, &base_url, &model, &api_key, &history, project, Some(agent_runs::Runtime{app:app.clone(),owner:uid.clone(),conversation:conversation_id.clone(),execution,spawn_chats,previous_delivery}), Some(guidance.clone()), Some(&meter), &progress, |mut agent| {
         agent["conversation_id"] = serde_json::json!(conversation_id);
         let mut events = turn_activity.lock().unwrap();
         let mut segments = segments.lock().unwrap();
@@ -976,6 +978,7 @@ async fn chat_inner(
     let mut tree=tree;
     let conversation=tree.find_conversation(&conversation_id).ok_or("conversation_not_found")?.clone();
     let saved=state.store.save_conversation(&uid,&conversation,&tree)?;
+    if let Some(agent) = conversation_id.strip_suffix("-direct") { super_agents::runtime::emit_agents(&app, &[agent]); }
     if let Some(cached)=tree.find_conversation_mut(&conversation_id) { *cached=saved; }
     let tree=state.store.refreshed(&uid,&tree)?;
     *state.data.lock().unwrap() = tree.clone();
@@ -1135,10 +1138,11 @@ async fn generate_chat_title(app:&tauri::AppHandle,owner:&str,conversation:&data
     let model=conversation.model.as_ref().unwrap_or(&user.active_model);
     let config=user.models.get(model).ok_or("model_not_found")?;
     let key=user.model_key(config);
+    let billing = usage::Recorder::new(app,owner,Some(&conversation.id),None)?;
     if !change_auto_title(app,owner,conversation,"pending",&conversation.title,"generating").await? {return Ok(());}
     let prompt=conversation.messages.iter().find(|message|message.role=="user")
         .map(|message|llm::title_text(&message.content,&message.attachments)).unwrap_or_default();
-    match llm::conversation_title(&state.client,&config.base_url,&config.model,key,&prompt).await {
+    match llm::conversation_title(&state.client,&config.base_url,&config.model,key,&prompt,Some(&billing)).await {
         Ok(title)=>{change_auto_title(app,owner,conversation,"generating",&title,"generated").await?;Ok(())},
         Err(error)=>{
             change_auto_title(app,owner,conversation,"generating",&conversation.title,"failed").await?;
@@ -1462,12 +1466,12 @@ async fn project_folder_access(state: tauri::State<'_, AppState>, project_id: St
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn project_git(state: tauri::State<'_,AppState>, project_id:String, root:String, action:String,
+async fn project_git(app:tauri::AppHandle, state: tauri::State<'_,AppState>, project_id:String, root:String, action:String,
     paths:Option<Vec<String>>, revision:Option<String>, message:Option<String>, conversation_id:Option<String>) -> Result<serde_json::Value,String> {
-    project_git_for_owner(state,project_id,root,action,paths,revision,message,conversation_id,None).await
+    project_git_for_owner(&app,state,project_id,root,action,paths,revision,message,conversation_id,None).await
 }
 
-async fn project_git_for_owner(state: tauri::State<'_,AppState>, project_id:String, root:String, action:String,
+async fn project_git_for_owner(app:&tauri::AppHandle, state: tauri::State<'_,AppState>, project_id:String, root:String, action:String,
     paths:Option<Vec<String>>, revision:Option<String>, message:Option<String>, conversation_id:Option<String>,
     expected_owner:Option<String>) -> Result<serde_json::Value,String> {
     let _account=state.account_lock.lock().await;
@@ -1519,10 +1523,11 @@ async fn project_git_for_owner(state: tauri::State<'_,AppState>, project_id:Stri
         Some(id)=>state.data.lock().unwrap().find_conversation(id).map(|c|llm::conversation_context(&c.messages,4000)),
         None=>None,
     };
+    let billing=usage::Recorder::new(app,&uid,conversation_id.as_deref(),None)?.in_project(project_id);
     let model_id=conversation_id.and_then(|id|state.data.lock().unwrap().find_conversation(&id).and_then(|c|c.model.clone())).unwrap_or_else(||user.active_model.clone());
     let model=user.models.get(&model_id).ok_or("model_not_found")?;
     if user.model_key(model).is_empty() {return Err("no_api_key".into());}
-    let message=llm::commit_message(&state.client,&model.base_url,&model.model,user.model_key(model),result["diff"].as_str().ok_or("Invalid Git preview.")?,context.as_deref()).await?;
+    let message=llm::commit_message(&state.client,&model.base_url,&model.model,user.model_key(model),result["diff"].as_str().ok_or("Invalid Git preview.")?,context.as_deref(),Some(&billing)).await?;
     let mut result=result;result["message"]=serde_json::json!(message);Ok(result)
 }
 
@@ -1805,6 +1810,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            usage::dashboard_usage,
             mcp::mcp_integrations, mcp::mcp_connect, mcp::mcp_disconnect,
             browser::browser_preferences,
             terminal::terminal_open, terminal::terminal_read, terminal::terminal_write,
@@ -1866,8 +1872,9 @@ pub fn run() {
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
             // v3:agents
+            ,super_agents::commands::agent_mark_read
             ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agent_release_chat, super_agents::commands::agent_close_session, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject, super_agents::commands::clients_list, super_agents::commands::client_create, super_agents::commands::client_update, super_agents::commands::client_delete, super_agents::commands::client_trait_delete, super_agents::commands::client_unlink
-            ,super_agents::commands::agent_tasks_list, super_agents::commands::agent_task_get, super_agents::commands::agent_task_review
+            ,super_agents::commands::agent_tasks_list, super_agents::commands::agent_task_get, super_agents::commands::agent_task_add, super_agents::commands::agent_task_assign, super_agents::commands::agent_task_complete, super_agents::commands::agent_task_delete, super_agents::commands::agent_task_resume, super_agents::commands::agent_task_anchor
             // v3:grill
             ,grill::grill_nodes, grill::grill_node_update
             // v3:registry

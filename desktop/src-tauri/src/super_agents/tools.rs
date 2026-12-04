@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-pub const NAMES: [&str; 12] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
-    "schedule_check", "cancel_check"];
+pub const NAMES: [&str; 13] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
+    "task_update", "schedule_check", "cancel_check"];
 
 pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
 
@@ -119,12 +119,22 @@ fn agent_definitions() -> Vec<Value> {
             The review starts when your reply ends: finish your reply right after calling it.",
             json!({"type": "object", "properties": {"summary": {"type": "string", "description": "What you did and how you checked it, briefly."}},
                 "required": ["summary"], "additionalProperties": false})),
-        function("open_project_chat", "Open a chat in one of the user's projects and work there on a task: you follow that chat, your running tasks move \
-            with you and the work starts at once in a new turn. Use it when a task needs real work inside a project (its files, code, a fix).",
+        function("open_project_chat", "Open a chat in one of the user's projects and work there on a task: you follow that chat and the work starts at once in a new turn. \
+            Use it when a task needs real work inside a project (its files, code, a fix). The chat belongs to your current objective in Activities (no card of its own): \
+            the objective is delivered for the user's check only when all its chats have finished.",
             json!({"type": "object", "properties": {"project": {"type": "string", "description": "Project id or name."},
                 "title": {"type": "string", "description": "Short title of the chat."},
                 "task": {"type": "string", "description": "The task, self-contained: the chat does not see this conversation."}},
                 "required": ["project", "title", "task"], "additionalProperties": false})),
+        function("task_update", "Correct the Activities objective of this chat without asking the user: its title (max 60 characters, concise, same language as the request), \
+            estimate_minutes (realistic duration of the work) and project (id or name). Keep a title that already describes the objective; do not rewrite it every turn. \
+            Follow-ups of the same activity continue the current or delivered objective on their own. Set new_task=true only for genuinely different work, \
+            before update_plan: it opens a new objective (optionally with title and estimate_minutes) and leaves the delivered one for the user's check.",
+            json!({"type": "object", "properties": {"title": {"type": "string", "description": "At most 60 characters."},
+                "estimate_minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+                "project": {"type": "string", "description": "Project id or exact name to associate with the objective."},
+                "new_task": {"type": "boolean", "default": false, "description": "The request is different work: a new objective."}},
+                "additionalProperties": false})),
     ]
 }
 
@@ -261,7 +271,14 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
         "open_project_chat" => {
             let me = me.ok_or("tool_unavailable")?;
             messages::check_links(links)?;
-            Ok((open_project_chat(runtime, &cx, &me, args).await?, vec![]))
+            let result = open_project_chat(runtime, &cx, &me, args).await?;
+            let card = json!({"type":"agent_project_chat","id":format!("project-chat:{}", result["chat_id"].as_str().unwrap_or_default()),
+                "conversation_id":result["chat_id"],"project_id":result["project_id"],"title":result["title"]});
+            Ok((result, vec![card_event(&card)]))
+        }
+        "task_update" => {
+            let me = me.ok_or("tool_unavailable")?;
+            Ok((task_update(runtime, &db, &me, args, request)?, vec![]))
         }
         "list_project_chats" | "delete_project_chats" => Ok((super::project_chats::dispatch(runtime, name, args).await?, vec![])),
         "schedule_check" => Ok((super::checks::schedule(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args, request)?, vec![])),
@@ -283,7 +300,9 @@ pub(crate) fn find_project(tree: &ChatData, value: &str) -> Result<String, Strin
 }
 
 /// `open_project_chat`: a new project chat the agent follows, started with the task as a message of
-/// the agent; its running tasks of the direct chat move there, so they close (and report) there.
+/// the agent. The chat belongs to the objective it was opened for (`origin`/`task_id`): the objective
+/// stays in the direct chat and is delivered when its chats have finished. A delegation instead moves
+/// there, so it closes (and reports) in the project chat.
 async fn open_project_chat(runtime: &Runtime, cx: &Ctx<'_>, me: &str, args: &Value) -> Result<Value, String> {
     let request = crate::chat_links::parse(&json!({"title": args["title"], "message": args["task"]}))?;
     let state = runtime.app.state::<crate::AppState>();
@@ -293,37 +312,86 @@ async fn open_project_chat(runtime: &Runtime, cx: &Ctx<'_>, me: &str, args: &Val
     let model = model.filter(|m| cx.models.as_ref().is_some_and(|models| models.contains(m)));
     let id = crate::chat_links::new_id();
     let project = {
+        let _account = state.account_lock.lock().await;
         let _save = state.history_save_lock.lock().await;
         if state.firestore.uid().as_deref() != Some(runtime.owner.as_str()) { return Err("login_required".into()); }
         let local = state.data.lock().unwrap().clone();
-        let project = find_project(&local, args["project"].as_str().unwrap_or_default())?;
-        let mut chat = Conversation::new(&id, &request.title);
-        chat.title_state = Some("manual".into());
-        chat.agent_id = Some(me.into());
-        chat.model = model.or_else(|| local.find_conversation(&runtime.conversation).and_then(|c| c.model.clone()));
-        state.store.edit_tree(&runtime.owner, |tree| {
-            tree.projects.iter_mut().find(|p| p.id == project).ok_or("project_not_found")?.conversations.push(chat);
-            Ok(())
-        })?;
+        let source = current_request(&runtime.owner, &runtime.conversation);
+        let project = db.write(|tx| persist_project_chat(tx, me, &runtime.conversation, &source,
+            args["project"].as_str().unwrap_or_default(), &id, &request, model))?;
         *state.data.lock().unwrap() = state.store.refreshed(&runtime.owner, &local)?;
         project
     };
-    db.write(|tx| {
-        super::tasks::ensure(tx, me, &runtime.conversation, &current_request(&runtime.owner, &runtime.conversation), &request.message, Some(&request.title))?;
-        super::tasks::move_to_project(tx, me, &runtime.conversation, &id, &project)
-    })?;
     super::tasks::changed(&runtime.app);
+    super::board::summarize_kick(&runtime.app);
     let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: me.into(), via: vec![], on_behalf_of_user: false }), profile_version: None,
         role: "user".into(), content: format!("[Compito aperto da {name} dalla sua chat diretta, non scritto dall'utente]\n\n{}", request.message),
         attachments: vec![], feedback: None, activity: vec![], created_at: Some(crate::data::now_millis()), pastes: vec![] };
     let provenance = messages::provenance(&runtime.owner, &runtime.conversation);
     let (app, owner, agent, chat) = (runtime.app.clone(), runtime.owner.clone(), me.to_string(), id.clone());
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = messages::hand_to_chat(&app, &owner, &agent, &chat, message, provenance).await { eprintln!("Super agent project chat {chat}: {error}"); }
+        if let Err(error) = messages::hand_to_chat(&app, &owner, &agent, &chat, message, provenance).await {
+            eprintln!("Super agent project chat {chat}: {error}");
+            if let Err(error) = db.write(|tx| super::tasks::fail_chat(tx, &chat, &error)) { eprintln!("Super agent task: {error}"); }
+            super::tasks::changed(&app);
+            runtime::emit_agents(&app, &[&agent]);
+        }
     });
     runtime::emit_agents(&runtime.app, &[me]);
     Ok(json!({"chat_id": id, "project_id": project, "title": request.title, "status": "started",
-        "note": "You follow that chat now and the work starts there in a new turn; your running tasks moved with it. Tell the user briefly."}))
+        "note": "You follow that chat now and the work starts there in a new turn. The chat belongs to your objective in Activities: it is delivered to the user when the chat finishes. Tell the user briefly."}))
+}
+
+/// Store both ends of a project handoff in the same transaction. An ambiguous objective gets no private chat.
+pub(crate) fn persist_project_chat(tx: &Connection, me: &str, from: &str, source: &Value, project: &str,
+    id: &str, request: &crate::chat_links::Request, model: Option<String>) -> Result<String, String> {
+    let mut tree = sql(crate::store::read_tree(tx))?;
+    let project = find_project(&tree, project)?;
+    let root = super::tasks::ensure(tx, me, from, source, &request.message, Some(&request.title))?.ok_or("task_unavailable")?;
+    let mut chat = Conversation::new(id, &request.title);
+    chat.title_state = Some("manual".into());
+    chat.agent_id = Some(me.into());
+    chat.model = model.or_else(|| tree.find_conversation(from).and_then(|c| c.model.clone()));
+    chat.origin = Some("agent".into());
+    chat.task_id = Some(root.clone());
+    tree.projects.iter_mut().find(|p| p.id == project).ok_or("project_not_found")?.conversations.push(chat);
+    tree.index()?;
+    crate::store::apply_index(tx, &tree)?;
+    if super::tasks::get(tx, &root)?.kind == "objective" {
+        super::tasks::open_chat(tx, &root, me, id, &project, &request.title, &request.message)?;
+    } else {
+        super::tasks::move_to_project(tx, me, from, id, &project)?;
+    }
+    Ok(project)
+}
+
+/// `task_update`: the agent corrects title, estimate and project of the objective of this chat, or says the
+/// request is different work (`new_task`). No confirmation is asked of the user.
+fn task_update(runtime: &Runtime, db: &LocalDb, me: &str, args: &Value, request: Option<&Value>) -> Result<Value, String> {
+    let title = args["title"].as_str().filter(|t| !t.trim().is_empty());
+    let estimate = match &args["estimate_minutes"] {
+        Value::Null => None,
+        value => Some(value.as_i64().or_else(|| value.as_f64().map(|m| m.round() as i64)).ok_or("estimate_invalid")?),
+    };
+    let project = match args["project"].as_str().filter(|p| !p.trim().is_empty()) {
+        Some(value) => Some(find_project(&runtime.app.state::<crate::AppState>().data.lock().unwrap(), value)?),
+        None => None,
+    };
+    let fresh = args["new_task"].as_bool().unwrap_or(false);
+    if !fresh && title.is_none() && estimate.is_none() && project.is_none() { return Err("nothing_to_update".into()); }
+    let chat = &runtime.conversation;
+    let task = db.write(|tx| {
+        let id = if fresh {
+            let source = request.cloned().unwrap_or_else(|| json!({"conversation_id": chat}));
+            super::tasks::fresh(tx, me, chat, &source, &runtime.execution.intent, title, runtime.previous_delivery.as_deref())?
+        } else {
+            super::tasks::target(tx, me, chat)?.ok_or("no_task")?.id
+        };
+        super::tasks::describe(tx, me, &id, title, estimate, project.as_deref())
+    })?;
+    super::tasks::changed(&runtime.app);
+    super::board::summarize_kick(&runtime.app);
+    Ok(json!({"status": if fresh { "created" } else { "updated" }, "task_id": task.id, "title": task.title, "estimate_minutes": task.estimate_minutes, "project_id": task.project_id}))
 }
 
 /// `follow_chat`: only for a turn that answers the user, never a message from another agent, so an
@@ -367,7 +435,7 @@ async fn ask(runtime: &Runtime, cx: &Ctx<'_>, db: &Arc<LocalDb>, me: &str, to: &
     let sent = messages::send(cx, me, to, "request", question, current)?;
     if sent.to.is_none() { return sent_outcome(runtime, db, me, to, sent, None); }
     let system = db.read(|c| runtime::system_for(c, to))?.ok_or("agent_not_found")?;
-    let choice = runtime::model_for(&runtime.app, &runtime.owner, to)?;
+    let choice = runtime::model_for(&runtime.app, &runtime.owner, to)?.in_chat(&runtime.conversation)?;
     let client = runtime.app.state::<crate::AppState>().client.clone();
     let typing = runtime::set_activity(db, to, json!({"kind": "typing", "conversation_id": direct_id(to), "since": now()}))?;
     runtime::emit_activity(&runtime.app, to, &typing);

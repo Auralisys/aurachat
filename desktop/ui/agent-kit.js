@@ -116,8 +116,8 @@ function agentStatus(agent) {
   if (agent?.state === 'stopped') return {tone:'quiet', glyph:'ban', text:agentTranslate('agents.status.stopped', 'fermato')};
   const reason = activity.reason ? agentTranslate(`agents.reason.${activity.reason}`, activity.reason) : '';
   switch (activity.kind) {
-  case 'typing': return {tone:'accent', text:agentTranslate('agents.status.typing', 'sta scrivendo'), typing:true};
-  case 'working': return {tone:'accent', spin:true, text:activity.steps
+  case 'typing': return {tone:'accent', text:agentTranslate('agents.status.typing', 'sta scrivendo'), dots:true};
+  case 'working': return {tone:'accent', dots:true, text:activity.steps
     ? agentTranslate('agents.status.working_step', 'sta lavorando · passo {step} di {steps}', activity)
     : agentTranslate('agents.status.working', 'sta lavorando')};
   case 'queued': return {tone:'muted', glyph:'clock', text:agentTranslate('agents.status.queued', 'in coda · {queued} attività', {queued:activity.queued ?? 1})};
@@ -137,22 +137,20 @@ function agentStatusElement(agent, fallbackText = '') {
   const element = document.createElement('span');
   element.className = `agent-status is-${status?.tone || 'muted'}`;
   if (status?.glyph) element.append(agentGlyph(status.glyph));
-  if (status?.spin) {
-    const spin = document.createElement('span');
-    spin.className = 'agent-spin';
-    element.append(spin, ' ');
-  }
   const text = document.createElement('span');
   text.className = 'agent-status__text';
   text.textContent = status?.text ?? fallbackText;
-  if (status?.typing) {
-    const dots = document.createElement('span');
-    dots.className = 'agent-dots';
-    dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
-    text.append(dots);
-  }
+  if (status?.dots) text.append(agentDots());
   element.append(text);
   return element;
+}
+
+function agentDots() {
+  const dots = document.createElement('span');
+  dots.className = 'agent-dots';
+  dots.setAttribute('aria-hidden', 'true');
+  dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+  return dots;
 }
 
 /** Swatch whose colour this agent uses, or null when the colour is custom. */

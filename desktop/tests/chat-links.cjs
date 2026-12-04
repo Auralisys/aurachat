@@ -23,7 +23,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
     window.__calls=[];window.__events={};
     const conversation=(data,id)=>[...data.conversations,...data.projects.flatMap(p=>p.conversations)].find(c=>c.id===id);
     const config={firebase_email:'demo@example.com',firebase_auth_set:true,api_key_set:true,models:['demo'],active_model:'demo'};
-    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){window.__events[name]=fn;return()=>{};}})},core:{invoke:async(cmd,args)=>{
+    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){const prior=window.__events[name];window.__events[name]=e=>Promise.all([prior?.(e),fn(e)]);return()=>{};}})},core:{invoke:async(cmd,args)=>{
       window.__calls.push({cmd,args});
       if(cmd==='get_locale')return JSON.stringify(locales);
       if(['get_config','get_local_config'].includes(cmd))return config;
@@ -45,6 +45,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
   const row=id=>page.locator(`#recent-chats [data-conversation-id="${id}"]`);
   const shots=resolve(__dirname,'../../.artifact/chat-links');mkdirSync(shots,{recursive:true});
+  await page.evaluate(()=>openConversation('notes',false));
 
   // The same family can be explored independently in Projects and Recents.
   await page.locator('#recents-section > summary').click();

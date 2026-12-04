@@ -107,6 +107,7 @@ pub fn plan_progress(runtime: &crate::agent_runs::Runtime, plan: &[crate::plan::
             super::tasks::set_plan(tx, &agent, &runtime.conversation, plan)
         })?;
         super::tasks::changed(&runtime.app);
+        super::board::summarize_kick(&runtime.app);
     }
     if let Some((agent, activity)) = plan_activity(&db, &runtime.conversation, plan)? { emit_activity(&runtime.app, &agent, &activity); }
     Ok(())
@@ -230,31 +231,33 @@ pub(crate) fn seat(c: &Connection, conversation: &str) -> rusqlite::Result<Optio
 pub struct AgentTurn {
     app: Option<tauri::AppHandle>, db: Arc<LocalDb>, owner: String, pub agent: String, conversation: String,
     acting: bool, pub profile_version: i64, finished: bool,
+    pub(crate) previous_delivery: Option<Arc<super::tasks::Task>>,
 }
 
-pub fn begin_turn(app: &tauri::AppHandle, owner: &str, conversation: &str) -> Result<Option<AgentTurn>, String> {
+pub fn begin_turn(app: &tauri::AppHandle, owner: &str, conversation: &str, human: bool) -> Result<Option<AgentTurn>, String> {
     let db = app.state::<crate::AppState>().store.db(owner)?;
-    AgentTurn::start(db, Some(app.clone()), owner, conversation)
+    AgentTurn::start(db, Some(app.clone()), owner, conversation, human)
 }
 
 impl AgentTurn {
-    pub(crate) fn start(db: Arc<LocalDb>, app: Option<tauri::AppHandle>, owner: &str, conversation: &str) -> Result<Option<Self>, String> {
+    pub(crate) fn start(db: Arc<LocalDb>, app: Option<tauri::AppHandle>, owner: &str, conversation: &str, human: bool) -> Result<Option<Self>, String> {
         let Some(seat) = db.read(|c| seat(c, conversation))? else { return Ok(None) };
         let (agent, acting) = match seat { Seat::Agent(a) => (a, true), Seat::Training(a) => (a, false), Seat::Team => return Ok(None) };
         let profile_version = db.read(|c| active_version(c, &agent))?;
+        let mut previous_delivery = None;
         if acting {
             running_state(&db, &agent)?;
             if let Err(error) = check_budget(&db, &agent) {
                 if let (Some(app), Ok(activity)) = (&app, db.read(|c| current(c, &agent))) { emit_activity(app, &agent, &activity); }
                 return Err(error);
             }
-            db.write(|tx| super::tasks::start(tx, &agent, conversation))?;
+            previous_delivery = db.write(|tx| super::tasks::start(tx, &agent, conversation, human))?.map(Arc::new);
             let activity = set_activity(&db, &agent, json!({"kind":"working","conversation_id":conversation,"since":now()}))?;
             if let Some(app) = &app { emit_activity(app, &agent, &activity); super::tasks::changed(app); }
             super::messages::enter(owner, conversation);
             *ACTIVE.lock().unwrap().entry((owner.to_string(), agent.clone())).or_insert(0) += 1;
         }
-        Ok(Some(Self { app, db, owner: owner.into(), agent, conversation: conversation.into(), acting, profile_version, finished: false }))
+        Ok(Some(Self { app, db, owner: owner.into(), agent, conversation: conversation.into(), acting, profile_version, finished: false, previous_delivery }))
     }
 
     /// Marks an assistant message of this turn: the profile version, and the author outside the direct chat.
@@ -304,11 +307,23 @@ impl AgentTurn {
         }
         let next = if self.db.read(|c| over_budget(c, &self.agent)).unwrap_or(false) { json!({"kind":"blocked","reason":"budget","since":now()}) } else { json!({"kind":"idle"}) };
         if let (Ok(activity), Some(app)) = (set_activity(&self.db, &self.agent, next), &self.app) { emit_activity(app, &self.agent, &activity); }
+        // The agent is free: a task of the Board that waits for it can start.
+        if let Some(app) = &self.app { super::board::kick(app); }
     }
 }
 
 /// Turns running per (owner, agent): an agent can work in its direct chat and in project chats at once.
 static ACTIVE: std::sync::Mutex<std::collections::BTreeMap<(String, String), usize>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The agent has a turn running in any chat.
+pub(crate) fn busy(owner: &str, agent: &str) -> bool {
+    ACTIVE.lock().unwrap().get(&(owner.to_string(), agent.to_string())).is_some_and(|turns| *turns > 0)
+}
+
+/// Active, within budget and with no turn running: it can take a task now.
+pub(crate) fn ready(db: &LocalDb, owner: &str, agent: &str) -> bool {
+    !busy(owner, agent) && running_state(db, agent).is_ok() && !db.read(|c| over_budget(c, agent)).unwrap_or(true)
+}
 
 impl Drop for AgentTurn {
     fn drop(&mut self) {
@@ -361,9 +376,13 @@ pub(crate) fn context_for(c: &Connection, conversation: &str, query: &str, proje
     let Some(mut system) = agent_text(c, agent, training)? else { return Ok(None) };
     if !training {
         system.push_str(&flow_text(c, agent, conversation)?);
-        system.push_str("\n\nActivities tracks concrete objectives automatically from delegations, project tasks and update_plan. \
+        system.push_str("\n\nActivities tracks concrete objectives automatically from update_plan and project chats you open. \
             Use update_plan for real multi-step work, not casual answers; its steps stay inside one objective. Keep it current and finish the steps before delivering. \
-            A final reply delivers the result for human review; only the user can confirm completion or request changes. Never claim human acceptance.");
+            Follow-ups and corrections of the same activity continue its current objective, also when it was already delivered: do not open a new one. \
+            For genuinely different work call task_update with new_task=true BEFORE update_plan. \
+            task_update also corrects the existing objective's title (max 60 characters), estimate_minutes and project without asking the user; \
+            keep a title that describes the objective well and do not rewrite it every turn. \
+            A final reply delivers the result for human review; only the user can mark it completed. Never claim human acceptance.");
     }
     system.push_str(&tagged_text(c, tagged, !training)?);
     let memories = super::memory::search(c, agent, Some(query), project.or(tagged.first().map(String::as_str)), 8)?;
@@ -543,6 +562,7 @@ pub(crate) fn refresh_cache(state: &crate::AppState, owner: &str, saved: Option<
 }
 
 pub(crate) fn emit_chat(app: &tauri::AppHandle, owner: &str, id: &str) {
+    if let Some(agent) = id.strip_suffix("-direct") { emit_agents(app, &[agent]); }
     let _ = app.emit("data-changed", json!({"owner": owner, "conversation_id": id}));
     let _ = app.emit("conversations-changed", json!({"owner": owner, "ids": [id]}));
 }
@@ -589,8 +609,6 @@ pub(crate) fn post(app: &tauri::AppHandle, owner: &str, agent: &str, content: St
     let id = direct_id(agent);
     let kind = notice_kind(&cards);
     append_when_idle(app, owner, &id, vec![agent_message(agent, content.clone(), cards)])?;
-    cx.db()?.write(|tx| sql(tx.execute("UPDATE agents SET unread=unread+1 WHERE id=?1", [agent])).map(|_| ()))?;
-    emit_agents(app, &[agent]);
     if notify {
         if let Some(notice) = agent_notice(&*cx.db()?, agent, &id, content, kind)? { crate::companion::notify_agent(app, notice); }
     }
@@ -642,18 +660,56 @@ pub(crate) fn notice_kind(cards: &[Value]) -> &'static str {
 
 /// Model, endpoint and key a Super agent answers with: its own model or the user's active one.
 #[derive(Clone)]
-pub(crate) struct ModelChoice { pub key: String, pub base_url: String, pub model: String, pub api_key: String, pub user: crate::config::UserConfig }
+pub(crate) struct ModelChoice { pub key: String, pub base_url: String, pub model: String, pub api_key: String, pub user: crate::config::UserConfig, billing: crate::usage::Recorder }
+
+impl ModelChoice {
+    pub(crate) fn in_chat(mut self, conversation: &str) -> Result<Self, String> {
+        self.billing = self.billing.in_chat(conversation)?;
+        Ok(self)
+    }
+}
 
 pub(crate) fn model_for(app: &tauri::AppHandle, owner: &str, agent: &str) -> Result<ModelChoice, String> {
+    model_for_task(app, owner, agent, None, None)
+}
+
+fn model_key_for(c: &Connection, user: &crate::config::UserConfig, agent: &str, chat: Option<&str>) -> rusqlite::Result<String> {
+    let (selected, own): (Option<String>, Option<String>) = c.query_row("SELECT
+        (SELECT model FROM conversations WHERE id=?1 AND deleted_at IS NULL),
+        (SELECT model FROM agents WHERE id=?2 AND deleted_at IS NULL)",
+        rusqlite::params![chat,agent], |r| Ok((r.get(0)?,r.get(1)?)))?;
+    Ok(selected.or_else(|| own.filter(|k| user.models.contains_key(k))).unwrap_or_else(|| user.active_model.clone()))
+}
+
+pub(crate) fn model_for_task(app: &tauri::AppHandle, owner: &str, agent: &str, chat: Option<&str>, project: Option<&str>) -> Result<ModelChoice, String> {
     let state = app.state::<crate::AppState>();
     if state.firestore.uid().as_deref() != Some(owner) { return Err("login_required".into()); }
     let user = state.user.lock().unwrap().clone().ok_or("login_required")?;
-    let own: Option<String> = state.store.db(owner)?.read(|c| c.query_row("SELECT model FROM agents WHERE id=?1", [agent], |r| r.get(0)).optional())?.flatten();
-    let key = own.filter(|k| user.models.contains_key(k)).unwrap_or_else(|| user.active_model.clone());
+    let key = state.store.db(owner)?.read(|c| model_key_for(c, &user, agent, chat))?;
     let mc = user.models.get(&key).ok_or("model_not_found")?;
     let api_key = user.model_key(mc).to_string();
     if api_key.is_empty() { return Err("no_api_key".into()); }
-    Ok(ModelChoice { key: key.clone(), base_url: mc.base_url.clone(), model: mc.model.clone(), api_key, user: user.clone() })
+    let mut billing = crate::usage::Recorder::new(app,owner,chat,Some(agent))?;
+    if let Some(project) = project { billing = billing.in_project(project.into()); }
+    Ok(ModelChoice { key, base_url: mc.base_url.clone(), model: mc.model.clone(), api_key, user, billing })
+}
+
+#[cfg(test)]
+#[test]
+fn task_metadata_follows_chat_then_agent_then_active_model() {
+    let db = LocalDb::memory().unwrap();
+    let mut user = crate::config::UserConfig::default();
+    let default = user.models[&user.active_model].clone();
+    for key in ["agent-model", "chat-model"] { user.models.insert(key.into(), default.clone()); }
+    db.write(|c| {
+        sql(c.execute("INSERT INTO agents(id,name,model,created_at,updated_at) VALUES('a','Fixture','agent-model',1,1)", []))?;
+        sql(c.execute("INSERT INTO conversations(id,agent_id,model) VALUES('source','a','chat-model')", []))?;
+        Ok(())
+    }).unwrap();
+    let selected = |agent,chat| db.read(|c| model_key_for(c,&user,agent,chat)).unwrap();
+    assert_eq!(selected("a",Some("source")), "chat-model");
+    assert_eq!(selected("a",None), "agent-model");
+    assert_eq!(selected("unassigned",None), user.active_model);
 }
 
 /// One non-streaming completion without tools; the usage is priced with the user's prices.
@@ -663,6 +719,7 @@ pub(crate) async fn complete(client: &reqwest::Client, choice: &ModelChoice, mes
         .timeout(Duration::from_secs(180)).json(&request).send().await.map_err(|e| format!("provider: {e}"))?;
     if !response.status().is_success() { return Err(format!("provider_http_{}", response.status().as_u16())); }
     let value: Value = response.json().await.map_err(|e| format!("provider: {e}"))?;
+    choice.billing.record(&choice.base_url, &choice.model, &value["usage"]);
     let text = value["choices"][0]["message"]["content"].as_str().unwrap_or_default().trim().to_string();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let mut usage = Usage::default();

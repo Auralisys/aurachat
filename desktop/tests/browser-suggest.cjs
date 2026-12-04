@@ -52,7 +52,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    await page.getByRole('button', {name:'Chat one', exact:true}).first().click();
+    await page.evaluate(()=>openConversation('one',false));
 
     const address = page.locator('#browser-address'), list = page.locator('#browser-suggestions');
     const rows = () => list.locator('.browser-suggestion').allTextContents();
@@ -228,7 +228,7 @@ const assert = require('node:assert/strict');
     assert.equal(await toggle.isChecked(), false, 'The choice survives a restart');
     await toggle.check();
     await page.click('#modal-close');
-    await page.getByRole('button', {name:'Chat one', exact:true}).first().click();
+    await page.evaluate(()=>openConversation('one',false));
     await page.click('#panel-toggle');
 
     // A saved file opens as a file tab, and Clear history removes both lists.

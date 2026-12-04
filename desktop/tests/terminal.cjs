@@ -51,7 +51,7 @@ function native(cmd, args = {}) {
     }, {lang:readFileSync(resolve(__dirname,'../ui/locales/en.json'),'utf8'),root});
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    await page.getByRole('button',{name:'Local environment',exact:true}).first().click();
+    await page.evaluate(()=>openConversation('chat',false));
     await page.click('#panel-toggle');
     const launch = page.locator('#panel-open-terminal');
     assert.ok(await launch.isEnabled());

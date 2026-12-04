@@ -46,7 +46,7 @@
     return svg;
   }
 
-  const dots = () => h('span', {class:'agent-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i'));
+  const dots = agentDots;
   const meAvatar = size => h('span', {class:`agent-avatar ${size} is-me`, 'aria-hidden':'true', style:{'--av':ME_GRADIENT}}, ic('user'));
   const uuid = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const vtName = id => `sa-n-${String(id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
@@ -163,6 +163,7 @@
       queueRender();
     });
     on('agent-message', ({payload}) => {invalidate(payload?.id ? [payload.id] : null);scheduleReload();});
+    on('agent-tasks-changed', scheduleReload);
     // External sessions count among a PM's followed chats.
     on('ext-sessions-changed', scheduleReload);
     on('clients-changed', reloadClients);
@@ -177,7 +178,7 @@
       return {glyph:'pause', text:member && act.since ? tx('agents.line.paused_since', {date:longDay(act.since)}) : tx('agents.status.paused')};
     }
     if (agent.state === 'stopped') return {glyph:'ban', text:tx('agents.status.stopped')};
-    if (act.kind === 'typing') return {tone:'sa-st-typing', typing:true, text:tx('agents.status.typing')};
+    if (act.kind === 'typing') return {tone:'sa-st-typing', dots:true, text:tx('agents.status.typing')};
     if (act.kind === 'waiting') {
       const reason = msg && msg.from !== 'user' && msg.text ? msg.text : act.reason ? tx(`agents.reason.${act.reason}`) : '';
       return {tone:'sa-st-wait', glyph:'alert', text:!node && reason ? tx('agents.status.waiting_for', {reason}) : tx('agents.status.waiting')};
@@ -191,7 +192,7 @@
     }
     if (act.kind === 'working') {
       const steps = act.steps ? act : null;
-      return {tone:'sa-st-work', spin:true, text:steps
+      return {tone:'sa-st-work', dots:true, text:steps
         ? tx('agents.line.step', {step:act.step ?? 1, steps:act.steps})
         : tx('agents.status.working')};
     }
@@ -214,9 +215,8 @@
     const el = h(tag, {class:[cls, st.tone].filter(Boolean).join(' ')});
     if (st.ticks) el.append(ticksEl(st.ticks));
     else if (st.glyph) el.append(ic(st.glyph));
-    else if (st.spin) el.append(h('span', {class:'agent-spin', 'aria-hidden':'true'}));
     const text = h('span', {class:'sa-txt', text:st.text});
-    if (st.typing) text.append(dots());
+    if (st.dots) text.append(dots());
     el.append(text);
     return el;
   }
@@ -273,6 +273,8 @@
     listen();
     if (!S.loaded && !S.loading && !S.error) load();
     renderSidebarSection();
+    renderLegacyProjectCards(chatAgent(activeConv()));
+    refreshCards();
     window.saTasks?.sync();
   }
 
@@ -318,7 +320,18 @@
     } else if (!S.agents.length) {
       kids = [h('p', {class:'sa-sidebar-note'}, `${tx('agents.sidebar.empty')} `,
         h('button', {type:'button', text:tx('agents.sidebar.hire_first'), dataset:{saKey:'hire-first'}, onclick:() => openCreate()}))];
-    } else kids = recent(SIDEBAR_COUNT).map(agentRow);
+    } else kids = recent(SIDEBAR_COUNT).flatMap(agent => {
+      const rows = [agentRow(agent)];
+      for (const id of agent.active_chat_ids || []) {
+        const found = findConversation(id);
+        if (found?.conversation.origin !== 'agent' || found.conversation.agent_id !== agent.id) continue;
+        const title = found.conversation.title || tx('sidebar.new_chat');
+        rows.push(h('button', {type:'button', class:'sa-child', dataset:{saKey:`child-${id}`, conversationId:id},
+          'aria-current':!S.page && !$id('view-chat').hidden && app()?.activeConversationId === id ? 'page' : null,
+          title, onclick:() => openConversationById(id).catch(error => notify(errMsg(error)))}, ic('msg'), h('span', {text:title})));
+      }
+      return rows;
+    });
     list.setAttribute('aria-busy', String(!S.loaded && !S.error));
     withFocus(list, () => list.replaceChildren(...kids));
   }
@@ -366,6 +379,7 @@
     if (findConversation(cid)) return;
     const data = await call('get_data');
     if (data && typeof data === 'object') {applyChatData(data);window.renderSidebar?.();}
+    if (!findConversation(cid)) throw 'conversation_not_found';
   }
 
   function notify(message) {
@@ -377,6 +391,21 @@
     closePage();
     showView('chat');
     await openConversation(cid);
+  }
+
+  function acknowledgeRead() {
+    const id = app()?.activeConversationId;
+    const agent = S.agents.find(item => item.direct_chat_id === id);
+    const messages = app()?.messages;
+    if (!agent?.unread) {S.readKey = null;return;}
+    if (!messages?.length || S.sessionOpen || !isViewingConversation(id)) return;
+    const last_at = messages.at(-1).created_at ?? null;
+    const key = JSON.stringify([S.owner, id, messages.length, last_at, agent.unread]);
+    if (S.readKey === key) return;
+    S.readKey = key;
+    call('agent_mark_read', {conversation_id:id, message_count:messages.length, last_at}).catch(error => {
+      if (S.readKey === key) {S.readKey = null;notify(errMsg(error));}
+    });
   }
 
   async function openAgentChat(id, kind = 'direct') {
@@ -408,11 +437,13 @@
     const owner = chatAgent(conv);
     view.classList.toggle('sa-agent-chat', !!owner && owner.kind !== 'assigned');
     foldSessions(owner, conv);
+    renderLegacyProjectCards(owner);
     renderChatHead(owner);
     decorateMessages(owner);
     decorateTimeline(owner, conv);
     typingRow(owner, conv);
     workRow();
+    acknowledgeRead();
     syncPlaceholder();
     const key = conv?.id ?? null;
     if (key !== S.activeKey) {S.activeKey = key;renderSidebarSection();}
@@ -700,7 +731,32 @@
     if (!box) return;
     const focused = document.activeElement?.closest?.('#messages > .sa-session, #messages > .sa-session-bar');
     S.sessionFocus = focused ? focused.dataset.start ?? 'bar' : null;
-    box.querySelectorAll(':scope > .sa-session, :scope > .sa-session-bar').forEach(node => node.remove());
+    box.querySelectorAll(':scope > .sa-session, :scope > .sa-session-bar, :scope > .sa-project-links').forEach(node => node.remove());
+  }
+
+  // Chats created before link cards shipped still need a route after leaving the project index.
+  function renderLegacyProjectCards(owner) {
+    const box = $id('messages');
+    let group = box?.querySelector(':scope > .sa-project-links');
+    const chats = owner?.kind === 'direct' && !S.sessionOpen ? (app()?.data.projects || [])
+      .flatMap(p => p.conversations.filter(c => c.origin === 'agent' && c.agent_id === owner.agent.id)) : [];
+    if (chats.length) {
+      const linked = new Set((app()?.messages || []).flatMap(m => (m.activity || [])
+        .filter(e => e.card?.type === 'agent_project_chat').map(e => e.card.conversation_id)));
+      const missing = chats.filter(c => !linked.has(c.id));
+      if (missing.length && box) {
+        group ||= h('div', {class:'sa-project-links'});
+        const sig = JSON.stringify(missing.map(c => [c.id, c.title]));
+        if (group.dataset.sig !== sig) {
+          group.dataset.sig = sig;
+          group.replaceChildren(...missing.map(c => agentCards.render({kind:'card', id:`project-chat:${c.id}`,
+            card:{type:'agent_project_chat', title:c.title, conversation_id:c.id}})));
+        }
+        if (!group.isConnected) box.append(group);
+        return;
+      }
+    }
+    group?.remove();
   }
 
   function foldSessions(owner, conv) {
@@ -952,7 +1008,7 @@
     const sig = JSON.stringify([info.title, info.text]);
     if (row?.dataset.sig !== sig) {
       const next = h('div', {class:'sa-work', dataset:{sig}},
-        h('span', {class:'agent-spin', 'aria-hidden':'true'}),
+        dots(),
         h('span', {class:'sa-work__text'}, h('strong', {text:info.title}), info.text ? ` · ${info.text}` : null),
         h('time'));
       if (row) row.replaceWith(next);
@@ -1003,6 +1059,7 @@
   }
 
   function openPage(view = 'list') {
+    window.dashboard?.close();
     window.saTasks?.close();
     const page = $id('view-agents');
     if (!page) return;
@@ -2265,9 +2322,9 @@
 
   mount();
   window.saAgents = {
-    renderSidebar, afterRender, beforeRender, sessionScope, closePage, openPage, openAgentChat, openCreate, refresh, placeholder,
+    renderSidebar, afterRender, beforeRender, sessionScope, closePage, openPage, openAgentChat, openCreate, refresh, placeholder, acknowledgeRead,
     // Followed project chats stay in their project and in Recenti; the agent's own chats live in its section.
-    isAgentChat:conv => !!conv && (conv.type === 'training' || conv.type === 'team_management' || !!conv.agent_id && !followed(conv)),
+    isAgentChat:conv => !!conv && (conv.type === 'training' || conv.type === 'team_management' || !!conv.agent_id && (conv.origin === 'agent' || !followed(conv))),
     // Shared helpers for agent-cards.js.
     ui:{
       h, ic, tx, count, call, errMsg, byId, isPaused, listJoin, loc, hm, shortTime, longDay, openAgentChat, openConversationById, line,

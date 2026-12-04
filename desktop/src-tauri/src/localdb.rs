@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS projects(
   deleted_at INTEGER, remote_update_time TEXT);
 CREATE TABLE IF NOT EXISTS conversations(
   id TEXT PRIMARY KEY, project_id TEXT, agent_id TEXT, type TEXT NOT NULL DEFAULT 'chat',
-  title TEXT NOT NULL DEFAULT '', title_state TEXT, model TEXT, linked_from TEXT,
+  title TEXT NOT NULL DEFAULT '', title_state TEXT, model TEXT, linked_from TEXT, origin TEXT, task_id TEXT,
   created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,
   context_tokens INTEGER NOT NULL DEFAULT 0, usage TEXT, message_count INTEGER NOT NULL DEFAULT 0,
   epoch INTEGER NOT NULL DEFAULT 0, rewritten_from INTEGER, position INTEGER NOT NULL DEFAULT 0,
@@ -34,15 +34,18 @@ CREATE TABLE IF NOT EXISTS permissions(scope TEXT PRIMARY KEY, mode TEXT NOT NUL
 "#;
 
 /// Every module that owns tables adds its `CREATE ... IF NOT EXISTS` script here.
-fn schemas() -> [&'static str; 3] { [CORE_SCHEMA, crate::super_agents::SCHEMA, crate::registry::SCHEMA] }
+fn schemas() -> [&'static str; 4] { [CORE_SCHEMA, crate::super_agents::SCHEMA, crate::registry::SCHEMA, crate::usage::SCHEMA] }
 
 /// Columns added after their table shipped: `CREATE TABLE IF NOT EXISTS` never adds them to an existing file.
 const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("conversations", "origin", "TEXT"), ("conversations", "task_id", "TEXT"),
     ("agents", "avatar_url", "TEXT NOT NULL DEFAULT ''"), ("agents", "tags", "TEXT NOT NULL DEFAULT '[]'"),
     ("agent_tasks", "parent_id", "TEXT"), ("agent_tasks", "source_ref", "TEXT NOT NULL DEFAULT '{}'"),
     ("agent_tasks", "review", "TEXT NOT NULL DEFAULT 'pending'"), ("agent_tasks", "revision", "INTEGER NOT NULL DEFAULT 1"),
     ("agent_tasks", "plan", "TEXT NOT NULL DEFAULT '[]'"), ("agent_tasks", "activity", "TEXT NOT NULL DEFAULT '{\"kind\":\"idle\"}'"),
     ("agent_tasks", "result", "TEXT NOT NULL DEFAULT ''"), ("agent_tasks", "reviewed_at", "INTEGER"),
+    ("agent_tasks", "estimate_minutes", "INTEGER"), ("agent_tasks", "active_ms", "INTEGER NOT NULL DEFAULT 0"),
+    ("agent_tasks", "active_since", "INTEGER"), ("agent_tasks", "title_state", "TEXT NOT NULL DEFAULT 'ready'"),
 ];
 
 pub struct LocalDb { conn: Mutex<Connection>, pub path: PathBuf }
@@ -69,7 +72,18 @@ impl LocalDb {
                 .map_err(|e| format!("schema: {e}"))?;
             if has == 0 { conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}")).map_err(|e| format!("schema: {e}"))?; }
         }
-        Ok(Self { conn: Mutex::new(conn), path })
+        let db = Self { conn: Mutex::new(conn), path };
+        if db.meta("agent_chat_origins_v1")?.is_none() {
+            db.write(|tx| {
+                let ids = sql(tx.prepare("SELECT id FROM conversations WHERE project_id IS NOT NULL
+                    AND type='chat' AND origin IS NULL AND deleted_at IS NULL")
+                    .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()))?;
+                for id in ids { infer_legacy_chat_origin(tx, &id)?; }
+                sql(tx.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('agent_chat_origins_v1','1')", []))?;
+                Ok(())
+            })?;
+        }
+        Ok(db)
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
@@ -111,9 +125,53 @@ pub static NOTIFY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 pub fn sql<T>(result: rusqlite::Result<T>) -> Result<T, String> { result.map_err(|e| e.to_string()) }
 
+/// Older gateways wrote no origin flag. Only the structured first-message author AND the
+/// open_project_chat envelope identify a child; assignment or a mention alone is not evidence.
+pub(crate) fn infer_legacy_chat_origin(tx: &Connection, id: &str) -> Result<(), String> {
+    let updated = sql(tx.execute("WITH opener(agent) AS (
+            SELECT json_extract(body,'$.author.agent_id') FROM messages WHERE conversation_id=?1 AND seq=0
+              AND json_type(body,'$.author.agent_id')='text' AND json_extract(body,'$.author.agent_id')!=''
+              AND json_extract(body,'$.role')='user'
+              AND coalesce(json_extract(body,'$.author.on_behalf_of_user'),0)=0
+              AND coalesce(json_array_length(body,'$.author.via'),0)=0
+              AND json_extract(body,'$.content') LIKE '[Compito aperto da % dalla sua chat diretta, non scritto dall''utente]'||char(10,10)||'%')
+        UPDATE conversations SET origin='agent', task_id=(
+            SELECT min(t.id) FROM agent_task_events e JOIN agent_tasks t ON t.id=e.task_id
+            WHERE e.kind='project' AND e.body=?1 AND e.actor=(SELECT agent FROM opener) AND t.parent_id IS NULL
+            HAVING count(DISTINCT t.id)=1)
+        WHERE id=?1 AND origin IS NULL AND project_id IS NOT NULL AND type='chat' AND deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM opener WHERE id!=agent||'-direct')",
+        [id]))?;
+    if updated != 0 { enqueue(tx, &format!("conversation:{id}"))?; }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrading_only_marks_agent_opened_project_chats() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(&CORE_SCHEMA.replace(", origin TEXT, task_id TEXT", "")).unwrap();
+        c.execute_batch("INSERT INTO projects(id,name) VALUES('p','P');
+            INSERT INTO conversations(id,project_id,agent_id) VALUES('child','p','a'),('released','p',NULL),('assigned','p','a'),('forwarded','p','a'),('a-direct',NULL,'a');").unwrap();
+        let content = "[Compito aperto da A dalla sua chat diretta, non scritto dall'utente]\n\nLavoro";
+        for (chat, author) in [("child", serde_json::json!({"agent_id":"a"})), ("released", serde_json::json!({"agent_id":"a"})), ("assigned", serde_json::Value::Null),
+            ("forwarded", serde_json::json!({"agent_id":"a","on_behalf_of_user":true})), ("a-direct", serde_json::json!({"agent_id":"a"}))] {
+            c.execute("INSERT INTO messages(conversation_id,seq,body) VALUES(?1,0,?2)", rusqlite::params![chat,
+                serde_json::json!({"role":"user","content":content,"author":author}).to_string()]).unwrap();
+        }
+        let db = LocalDb::init(c, ":memory:".into()).unwrap();
+        let tree = db.read(crate::store::read_tree).unwrap();
+        let child = tree.find_conversation("child").unwrap();
+        assert_eq!(child.origin.as_deref(), Some("agent"));
+        assert!(child.task_id.is_none(), "without an unambiguous project event, do not guess a task for deletion");
+        for id in ["assigned", "forwarded", "a-direct"] { assert!(tree.find_conversation(id).unwrap().origin.is_none()); }
+        assert_eq!(tree.find_conversation("released").unwrap().origin.as_deref(), Some("agent"), "changing ownership cannot change who opened a chat");
+        let outbox = db.read(|c| c.prepare("SELECT key FROM outbox ORDER BY key")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()).unwrap();
+        assert_eq!(outbox, ["conversation:child", "conversation:released"]);
+    }
 
     #[test]
     fn task_review_migrates_old_tasks_and_survives_reopening() {
@@ -131,7 +189,7 @@ mod tests {
         let task = db.read(|c| Ok(crate::super_agents::tasks::get(c, "legacy"))).unwrap().unwrap();
         assert_eq!(task.review, "pending", "past execution success is not human acceptance");
         assert!(task.plan.is_empty());
-        db.write(|tx| crate::super_agents::tasks::review(tx, &crate::super_agents::Actor::User, "legacy", task.revision, "accept", "")).unwrap();
+        db.write(|tx| crate::super_agents::tasks::complete(tx, &crate::super_agents::Actor::User, "legacy", task.revision)).unwrap();
         drop(db);
         let reopened = LocalDb::open(&path).unwrap();
         let task = reopened.read(|c| Ok(crate::super_agents::tasks::get(c, "legacy"))).unwrap().unwrap();

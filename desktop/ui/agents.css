@@ -43,6 +43,9 @@
 
 /* Sidebar: «Super agents» above Progetti and Recenti */
 .sa-agents { display:grid; gap:2px; }
+.sa-child { display:flex; align-items:center; gap:6px; min-width:0; margin-left:38px; padding:5px 8px; border-radius:8px; background:transparent; color:var(--c-muted); text-align:left; }
+.sa-child span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sa-child:is(:hover,:focus-visible,[aria-current=page]) { background:var(--sa-active); color:var(--c-text); }
 .sa-agent { width:100%; display:flex; align-items:center; gap:10px; min-height:60px; padding:9px 10px 9px 8px !important; border-radius:12px; background:transparent; text-align:left; transition:background-color 140ms ease-out; }
 .sa-agent:is(:hover,:focus-visible) { background:rgba(255,255,255,.028); }
 .sa-agent.is-active { background:var(--sa-active) !important; }
@@ -99,7 +102,7 @@
 .sa-work strong { color:var(--c-text); font-weight:560; }
 .sa-work__text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sa-work time { font-variant-numeric:tabular-nums; }
-.sa-work .agent-spin { vertical-align:0; }
+.sa-work .agent-dots { margin-left:0; }
 /* Sessions of a direct chat: earlier ones fold into cards that scroll with the text; one opens alone under a bar. */
 .messages > .sa-folded { display:none; }
 #messages.sa-session-open > :is(.sa-work, .sa-typing, .msg--queued, .queue-paused, .msg--stream) { display:none; }
@@ -285,7 +288,6 @@ button.sa-onode:hover { background:#272633 !important; }
 .sa-onode .sa-st { margin-top:5px; display:flex; align-items:center; justify-content:center; gap:5px; max-width:100%; font-size:12px; line-height:18px; color:var(--c-muted); white-space:nowrap; }
 .sa-onode .sa-st .sa-i { width:13px; height:13px; }
 .sa-onode .sa-st .agent-dots { margin-left:7px; } /* dots sit inside .sa-txt, so the prototype's 5px flex gap is added here */
-.sa-onode .sa-st .agent-spin { width:11px; height:11px; }
 .sa-onode.is-paused b { color:var(--c-muted); }
 .sa-onode.me { width:auto; grid-auto-flow:column; align-items:center; gap:8px; padding:5px 14px 5px 5px !important; border-radius:999px; }
 .sa-onode.me .agent-avatar { margin:0; }

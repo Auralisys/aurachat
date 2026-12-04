@@ -177,6 +177,8 @@ pub fn start(app: tauri::AppHandle) {
             let state = app.state::<crate::AppState>();
             let Some(owner) = state.firestore.uid() else { continue };
             let Ok(db) = state.store.db(&owner) else { continue };
+            // Board upkeep: start parked tasks, settle waiting objectives, clear week-old completed ones.
+            super::board::kick(&app);
             let timers = match db.read(|c| due(c, now())) { Ok(t) => t, Err(error) => { eprintln!("Super agent timers: {error}"); continue } };
             for timer in timers {
                 if let Err(error) = fire(&app, &owner, &db, &timer) { eprintln!("Super agent timer {}: {error}", timer.id); }

@@ -54,6 +54,17 @@ async function run() {
     await page.locator('#boot-splash').waitFor({state:'hidden'});
     await page.evaluate(()=>openConversation('a',false));
     assert.equal(await page.getByRole('heading',{name:'Rifinitura della conversazione',level:1}).isVisible(),true);
+    await page.evaluate(()=>window.saTasks.open());
+    await page.waitForFunction(()=>window.__calls.filter(c=>c.cmd==='set_viewing_chat').at(-1)?.args.conversation_id===null);
+    await page.evaluate(()=>openConversation('a',false));
+    await page.waitForFunction(()=>window.__calls.filter(c=>c.cmd==='set_viewing_chat').at(-1)?.args.conversation_id==='a');
+    await page.setViewportSize({width:390,height:900});
+    await page.locator('#sidebar-collapse[aria-expanded=false]').click();
+    await page.waitForFunction(()=>window.__calls.filter(c=>c.cmd==='set_viewing_chat').at(-1)?.args.conversation_id===null);
+    assert.equal(await page.evaluate(()=>{markConversationFinished('a');return state.unread.has('a');}),true);
+    await page.click('#sidebar-collapse');
+    await page.waitForFunction(()=>!state.unread.has('a') && window.__calls.filter(c=>c.cmd==='set_viewing_chat').at(-1)?.args.conversation_id==='a');
+    await page.setViewportSize({width:1440,height:900});
     await page.click('#activity-toggle');
     const bottom=()=>page.evaluate(()=>{const box=document.querySelector('#messages');return box.scrollHeight-box.clientHeight-box.scrollTop;});
     const settled=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

@@ -48,6 +48,7 @@ const assert = require('node:assert/strict');
  const shots=resolve(__dirname,'../../.artifact/project-model');mkdirSync(shots,{recursive:true});
  const url=pathToFileURL(resolve(__dirname,'../ui/index.html')).href;
  await page.goto(url);await page.locator('#boot-splash').waitFor({state:'hidden'});
+ await page.evaluate(()=>openConversation('c',false));
  assert.equal(await page.locator('.tree-folder').count(),0);
  const section=page.locator('#projects-section'), recent=page.locator('#recents-section');
  await page.locator('#composer-input').hover();

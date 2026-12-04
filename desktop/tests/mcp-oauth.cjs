@@ -75,6 +75,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(()=>browserPage.tabs.some(tab=>tab.id==='oauth-fixture')),true,'The pending sign-in survives the hand-off');
     await page.evaluate(()=>__finish());
     await page.waitForFunction(()=>!browserPage.tabs.some(tab=>tab.id==='oauth-fixture')&&!mcpBusy);
+    await page.locator('#view-dashboard').waitFor({state:'visible'});
     await settings();
     assert.match(await page.locator('#mcp-feedback').innerText(),/search_screens, search_flows, search_sections/);
     assert.match(await page.locator('#mcp-list').innerText(),/Autorizzazione salvata/);

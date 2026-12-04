@@ -8,11 +8,12 @@ const readAloud = { request: 0, button: null, source: null, context: null };
 // Il backend sopprime le notifiche di fine turno solo se questa chat è aperta
 // e la finestra è a fuoco; in tray/minimizzata la notifica arriva comunque.
 function reportViewingChat(id) {
-  invoke('set_viewing_chat', { conversation_id: id ?? null }).catch(() => {});
+  invoke('set_viewing_chat', { conversation_id: id && chatViewVisible() ? id : null }).catch(() => {});
 }
 
 let skillsChooser = null;
 let mentionsChooser = null;
+let pendingConversationLink = null;
 
 const DEFAULT_CONFIG = {
   firebase_project_id: '',
@@ -450,7 +451,8 @@ function showTreeMenu(row, trigger, heading, entries, point) {
 }
 
 function openProjectMenu(row, project, name, trigger, point) {
-  showTreeMenu(row, trigger, `${project.name} · ${project.conversations.length} ${t(project.conversations.length === 1 ? 'sidebar.chat_one' : 'sidebar.chat_many')}`, [
+  const total = projectIndexChats(project).length;
+  showTreeMenu(row, trigger, `${project.name} · ${total} ${t(total === 1 ? 'sidebar.chat_one' : 'sidebar.chat_many')}`, [
     ['settings', 'project.edit', () => openProjectEditor(project.id)],
     ['rename', 'sidebar.rename', () => renameInline(name, project.name, value => renameProject(project.id, value))],
     ['delete', 'sidebar.delete_project', () => deleteProject(project.id)],
@@ -489,7 +491,7 @@ function scheduleProjectPreview(row, id) {
     title.append(icon('project'), document.createTextNode(project.name));
     const count = document.createElement('p');
     count.className = 'project-preview__count';
-    const total = project.conversations.length;
+    const total = projectIndexChats(project).length;
     count.append(icon('chat'), document.createTextNode(`${total} ${t(total === 1 ? 'sidebar.chat_one' : 'sidebar.chat_many')}`));
     const folders = document.createElement('div');
     folders.className = 'project-preview__folders';
@@ -534,12 +536,14 @@ function setupTreeOverlays() {
   window.addEventListener('resize', () => { closeTreeMenu(); hideProjectPreview(); });
 }
 
+function projectIndexChats(project) { return project.conversations.filter(c => !window.saAgents?.isAgentChat(c)); }
+
 function projectEl(project) {
   const el = document.createElement('details');el.open = true;
   el.className = 'tree-project';el.dataset.projectId = project.id;
   el.appendChild(projectHeadEl(project));
   const chats = document.createElement('div');chats.className = 'tree-project__chats';
-  const shown = project.conversations.filter(c => !window.saAgents?.isAgentChat(c)); // v3:ui-a
+  const shown = projectIndexChats(project);
   appendChatTree(chats, shown, 'projects', () => project);
   if (!shown.length) {
     const empty = document.createElement('button');empty.className = 'tree-empty-action';
@@ -818,7 +822,8 @@ function renameConversation(id, title) {
   }
 }
 
-function clearChat() {
+function clearChat(recordNavigation = true) {
+  window.dashboard?.close();
   window.saAgents?.closePage(); // v3:ui-a
   releaseRemoteTurn(state.activeConversationId);
   saveChatDraft();
@@ -835,7 +840,7 @@ function clearChat() {
   renderMessages();
   updateContextInfo();
   populateProjectMenu();
-  rememberNavigation(null);
+  if (recordNavigation) rememberNavigation(null);
   populateModelSelect();
   renderSidebar();
   voiceUi();
@@ -862,6 +867,7 @@ function restoreConversationHistory(id, conversation) {
 }
 
 async function openConversation(id, refresh = true, section = null) {
+  window.dashboard?.close();
   window.saAgents?.closePage(); // v3:ui-a
   saveChatDraft();
   if (id !== state.activeConversationId) releaseRemoteTurn(state.activeConversationId);
@@ -918,12 +924,12 @@ async function openConversation(id, refresh = true, section = null) {
   if (epoch === state.conversationLoadEpoch && !state.pendingConversations.has(id)) refreshRemoteTurn();
 }
 
-function rememberNavigation(id) {
+function rememberNavigation(id, view = 'chat') {
   const current = state.navigation[state.navigationIndex];
   const section = state.activeConversationSection;
-  if (!state.navigating && (!current || current.id !== id || current.section !== section)) {
+  if (!state.navigating && (!current || current.id !== id || current.section !== section || (current.view || 'chat') !== view)) {
     state.navigation = state.navigation.slice(0, state.navigationIndex + 1);
-    state.navigation.push({id, section});
+    state.navigation.push({id, section, view});
     state.navigationIndex = state.navigation.length - 1;
   }
   $('#nav-back').disabled = state.navigationIndex <= 0;
@@ -934,11 +940,11 @@ function navigateHistory(direction) {
   if (state.preparing) return;
   let i = state.navigationIndex + direction;
   while (i >= 0 && i < state.navigation.length) {
-    const {id, section} = state.navigation[i];
+    const {id, section, view} = state.navigation[i];
     if (id === null || findConversation(id)) {
       state.navigationIndex = i;
       state.navigating = true;
-      try { if (id === null) clearChat(); else openConversation(id, true, section); }
+      try { if (view === 'dashboard') window.dashboard.open(); else if (id === null) clearChat(); else openConversation(id, true, section); }
       finally { state.navigating = false; }
       return;
     }
@@ -1495,7 +1501,7 @@ async function requestChat(payload) {
     run.messages.push({role:'user',content:payload.content,attachments:payload.attachments || [],created_at:Date.now(),...pasteMetadata(payload)});
     run.initialMessageCount = run.messages.length;
   }
-  state.runs.set(id, run);if (isActive) {state.messages = run.messages;state.failedSend = null;}state.unread.delete(id);
+  state.runs.set(id, run);if (isActive) {state.messages = run.messages;state.failedSend = null;}markConversationRead(id);
   if (isActive) chatScroll.follow();
   closeChoiceMenus();startTimer();if (isActive) {renderMessages();updateContextInfo();}renderSidebar();
   try {
@@ -2295,11 +2301,14 @@ function closeUsagePanel(restoreFocus) {
 
 // ===== Viste / modal =====
 function showView(name) {
+  if (name === 'onboarding') window.dashboard?.reset();
+  else if (name !== 'dashboard') window.dashboard?.close();
   window.saAgents?.closePage(); // v3:ui-a
   $('#view-onboarding').hidden = name !== 'onboarding';
   $('#view-chat').hidden = name !== 'chat';
-  $('#sidebar').hidden = name !== 'chat';
-  $('#sidebar-collapse').disabled = name !== 'chat';
+  $('#sidebar').hidden = name === 'onboarding';
+  $('#sidebar-collapse').disabled = name === 'onboarding';
+  if (name === 'dashboard') window.dashboard.open();
   renderActivity();
 }
 
@@ -2393,6 +2402,7 @@ async function init() {
   setupProjectEditor();
   setupComposerExtras();
   setupSidebarSections();
+  await window.dashboard.setup();
   await setupActivity();
   await setupPlanTeam(); // v3:grill
   await setupGrillPanel(); // v3:grill
@@ -2409,7 +2419,7 @@ async function init() {
   await appWindow.listen('companion-started', async ({payload}) => {
     const id = payload?.conversation_id;if (!id || state.runs.get(id)?.pending) return;
     const run = {pending:true, external:true, since:Date.now(), messages:[], usage:null};
-    state.runs.set(id,run);state.unread.delete(id);
+    state.runs.set(id,run);markConversationRead(id);
     try {
       applyChatData(await invoke('get_data'));
       const saved = findConversation(id)?.conversation;
@@ -2453,7 +2463,9 @@ async function init() {
     } catch (error) { showError(localizeError(error)); }
   });
   await appWindow.listen('open-conversation', ({payload}) => {
-    if (typeof payload === 'string' && findConversation(payload)) {showView('chat');openConversation(payload);}
+    if (typeof payload !== 'string') return;
+    if (findConversation(payload) && state.config.firebase_auth_set) {showView('chat');openConversation(payload);}
+    else pendingConversationLink = payload;
   });
   await appWindow.listen('window-geometry-changed', () => {
     clearTimeout(windowSaveTimer);
@@ -2620,21 +2632,16 @@ async function enterChat() {
   } catch (e) {
     throw e;
   }
-  const all = allConversations();
-  if (all.length === 0) {
-    clearChat();
-    renderSidebar();
-  } else {
-    all.sort((a, b) => b.updated_at - a.updated_at);
-    openConversation(all[0].id);
-  }
-  showView('chat');
+  renderSidebar();
+  const linked = pendingConversationLink;
+  pendingConversationLink = null;
+  if (linked && findConversation(linked)) {showView('chat');await openConversation(linked);}
+  else showView('dashboard');
 }
 
 // ===== Sincronizzazione v3 =====
 let dataChangedTimer = null;
 async function applyRemoteChanges(changedId) {
-  if (state.preparing || [...state.runs.values()].some(run => run.pending && !run.external)) return;
   const owner = state.config.firebase_email;
   await dataSave;
   const data = await invoke('get_data');
@@ -2642,23 +2649,34 @@ async function applyRemoteChanges(changedId) {
   applyChatData(data);
   const activeId = state.activeConversationId;
   if (activeId && !findConversation(activeId)) clearChat();
-  else if (activeId && (!changedId || changedId === activeId) && !state.runs.get(activeId)?.pending) {
+  else if (activeId && !state.preparing && (!changedId || changedId === activeId) && !state.runs.get(activeId)?.pending) {
     const conversation = await invoke('get_conversation', {conversation_id: activeId});
     const target = findConversation(activeId);
-    if (target && state.activeConversationId === activeId) {
+    if (target && owner === state.config.firebase_email && state.activeConversationId === activeId && !state.runs.get(activeId)?.pending) {
       Object.assign(target.conversation, conversation);
       const baseline = state.persistedData && conversationInData(state.persistedData, activeId);
       if (baseline) Object.assign(baseline, structuredClone(conversation));
-      restoreConversationHistory(activeId, conversation);renderMessages();updateContextInfo();
+      const run = state.runs.get(activeId);
+      if (run?.awaitingHistory) {
+        run.messages = conversation.messages.slice();run.awaitingHistory = false;
+        run.baseRevision = conversation.revision;run.baseUpdatedAt = conversation.updated_at;
+      }
+      state.conversationLoadFailed = false;
+      restoreConversationHistory(activeId, conversation);renderMessages();updateContextInfo();markConversationRead(activeId);
     }
   }
   renderSidebar();updateComposerControls();
 }
 
 async function setupSync() {
+  const changedChats = new Set();
   await appWindow.listen('data-changed', ({payload}) => {
+    changedChats.add(payload?.conversation_id);
     clearTimeout(dataChangedTimer);
-    dataChangedTimer = setTimeout(() => applyRemoteChanges(payload?.conversation_id).catch(error => showError(localizeError(error))), 150);
+    dataChangedTimer = setTimeout(() => {
+      const id = changedChats.size === 1 ? changedChats.values().next().value : null;
+      changedChats.clear();applyRemoteChanges(id).catch(error => showError(localizeError(error)));
+    }, 150);
   });
   await appWindow.listen('sync-conflict', ({payload}) => {
     if (payload?.conversation_id === state.activeConversationId) composerStatus(t(payload.deleted ? 'history.conflict_deleted' : 'history.conflict_merged'));
@@ -2742,11 +2760,10 @@ function setupAppMenus() {
     const panel = $(`#${trigger.getAttribute('aria-controls')}`);
     panel.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
-    const chatVisible = !$('#view-chat').hidden;
     for (const item of panel.querySelectorAll('button')) {
       item.disabled = trigger.dataset.appMenu === 'help' ? false : trigger.dataset.appMenu === 'edit'
         ? !editTarget?.isConnected || !editTarget.getClientRects().length || editTarget.disabled || editTarget.readOnly
-        : !chatVisible || state.preparing;
+        : !$('#view-onboarding').hidden || state.preparing || (item.dataset.chatOnly === 'true' && $('#view-chat').hidden);
     }
     const items = panel.querySelectorAll('button:not(:disabled)');
     (last ? items[items.length - 1] : items[0])?.focus();
@@ -2756,6 +2773,7 @@ function setupAppMenus() {
     for (const [key, shortcut, action] of actions[trigger.dataset.appMenu]) {
       const button = document.createElement('button');
       button.className = 'app-menu__item';
+      if (key === 'menu.focus_composer') button.dataset.chatOnly = 'true';
       button.setAttribute('role', 'menuitem');
       button.setAttribute('aria-label', t(key));
       const label = document.createElement('span');
@@ -2794,7 +2812,7 @@ function setupAppMenus() {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') close();
     if ($('#project-dialog').open) return;
-    if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !$('#settings-overlay').hidden || $('#help-dialog').open || $('#view-chat').hidden) return;
+    if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !$('#settings-overlay').hidden || $('#help-dialog').open || !$('#view-onboarding').hidden) return;
     const command = { n: () => $('#btn-new-chat').click(), b: () => $('#sidebar-collapse').click(), ',': openSettings }[e.key.toLowerCase()];
     if (command) { e.preventDefault(); close(); command(); }
   });
@@ -2888,10 +2906,7 @@ function setupShell() {
     }
   });
   $('.sidebar').addEventListener('click', event => {
-    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all,#at-all,.at-nav')) setSidebar(true); // v3:ui-a
-  });
-  $('.sidebar').addEventListener('change', event => {
-    if (compact.matches && event.target.id === 'at-new-native') setSidebar(true);
+    if (compact.matches && event.target.closest('.tree-conv__title,.sidebar__btn,#btn-new-chat,.sa-agent,#sa-all,#at-all,#at-new,.at-nav')) setSidebar(true); // v3:ui-a
   });
   $('#nav-back').onclick = () => navigateHistory(-1);
   $('#nav-forward').onclick = () => navigateHistory(1);

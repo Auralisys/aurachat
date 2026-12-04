@@ -4,7 +4,7 @@
 //! siblings directly; anyone else through the agents in between). Messages never grant anything.
 use super::agents::{direct_id, ensure_chats};
 use super::org::Org;
-use super::runtime::{append_to_chat, emit_agents, refresh_cache};
+use super::runtime::{append_to_chat, refresh_cache};
 use super::{new_id, now, parse_json, running_state, Ctx, MAX_HOPS};
 use crate::chat_links::MAX_LINK_CALLS;
 use crate::llm::{ChatMessage, MessageAuthor};
@@ -20,7 +20,6 @@ pub(crate) const KINDS: [&str; 5] = ["message", "report", "request", "answer", "
 /// Kinds that start a new exchange: they may not reach an agent already in the chain.
 const OPENING: [&str; 3] = ["message", "request", "permission"];
 const MAX_BODY: usize = 8000;
-const MAX_TITLE: usize = 200;
 const COLUMNS: &str = "id,from_agent,to_agent,kind,body,task_id,hop,chain,created_at,read_at";
 
 /// Where a message comes from: delivered hops so far and the agents it went through.
@@ -172,7 +171,7 @@ pub(crate) fn delegate(cx: &Ctx, from: &str, to: &str, task: &str, current: &Pro
         if org.get(from).is_none() || org.get(to).is_none() { return Err("agent_not_found".into()); }
         if org.boss(to) != Some(from) { return Err("not_a_report".into()); }
         let id = new_id("t_");
-        let title: String = task.lines().next().unwrap_or(task).chars().take(MAX_TITLE).collect();
+        let title = super::tasks::clean_title(task);
         let t = now();
         sql(tx.execute("INSERT INTO agent_tasks(id,agent_id,from_agent,title,state,conversation_id,note,kind,created_at,updated_at) VALUES(?1,?2,?3,?4,'queued',?5,?6,'delegate',?7,?7)",
             rusqlite::params![id, to, from, title, direct_id(to), task, t]))?;
@@ -276,16 +275,25 @@ pub(crate) async fn hand_to_chat(app: &tauri::AppHandle, owner: &str, recipient:
     let (app, owner, chat) = (app.clone(), owner.to_string(), chat.to_string());
     let state = app.state::<crate::AppState>();
     let cx = Ctx::new(&state.store, &owner);
-    let can_start = running_state(&*cx.db()?, recipient).is_ok();
+    let db = cx.db()?;
+    let recipient_seat = super::runtime::Seat::Agent(recipient.into());
+    let check_recipient = || -> Result<(), String> {
+        if state.firestore.uid().as_deref() != Some(&owner) { return Err("login_required".into()); }
+        if db.read(|c| super::runtime::seat(c, &chat))?.as_ref() != Some(&recipient_seat) { return Err("task_chat_unavailable".into()); }
+        Ok(())
+    };
+    let can_start = running_state(&db, recipient).is_ok();
     for _ in 0..7200 {
         if can_start && state.running_chats.lock().unwrap().contains(&chat) {
+            check_recipient()?;
             match crate::queue_guidance(&app, &state, &owner, &chat, message.clone()) {
-                Ok(_) => { steer(&owner, &chat, provenance.clone()); return delivered(&app, &cx, recipient, &chat); }
+                Ok(_) => { steer(&owner, &chat, provenance.clone()); return Ok(()); }
                 Err(error) if error == "chat_not_running" => {}
                 Err(error) => return Err(error),
             }
         } else if let Ok(save) = state.history_save_lock.try_lock() {
             if !state.running_chats.lock().unwrap().contains(&chat) {
+                check_recipient()?;
                 let saved = append_to_chat(&state.store, &owner, &chat, vec![message.clone()])?;
                 let keep_count = saved.messages.len().saturating_sub(1);
                 refresh_cache(&state, &owner, Some(saved));
@@ -297,19 +305,12 @@ pub(crate) async fn hand_to_chat(app: &tauri::AppHandle, owner: &str, recipient:
                     let ahead = state.spawned_chats.lock().unwrap().insert(chat.clone(), 1).is_some();
                     if !ahead { start(app.clone(), owner.clone(), chat.clone(), message.clone(), keep_count); }
                 }
-                return delivered(&app, &cx, recipient, &chat);
+                return Ok(());
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Err("chat_busy".into())
-}
-
-fn delivered(app: &tauri::AppHandle, cx: &Ctx, recipient: &str, chat: &str) -> Result<(), String> {
-    if chat != direct_id(recipient) { return Ok(()); }
-    cx.db()?.write(|tx| sql(tx.execute("UPDATE agents SET unread=unread+1 WHERE id=?1", [recipient])).map(|_| ()))?;
-    emit_agents(app, &[recipient]);
-    Ok(())
 }
 
 pub(crate) fn deliver_later(app: &tauri::AppHandle, owner: &str, sent: Sent) {

@@ -124,7 +124,7 @@ async fn chain(app: &tauri::AppHandle, owner: &str, conversation: &str, agent: &
         current = boss.clone();
         if reach(&db, &boss)? != Reach::Ready { skipped.push(name(&boss)); continue; }
         let profile = db.read(|c| runtime::system_for(c, &boss))?.ok_or("agent_not_found")?;
-        let choice = runtime::model_for(app, owner, &boss)?;
+        let choice = runtime::model_for(app, owner, &boss)?.in_chat(conversation)?;
         let typing = Typing::start(app, &db, &boss, conversation)?;
         let answered = runtime::complete(&client, &choice, vec![json!({"role": "system", "content": system(&profile, &name(agent), &chat.title)}),
             json!({"role": "user", "content": prompt(&excerpt, &name(agent), summary, &approved)})]).await;

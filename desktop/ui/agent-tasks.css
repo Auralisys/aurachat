@@ -98,9 +98,11 @@
 .at-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .at-actions .sa-btn { min-height:36px; height:auto; white-space:normal; justify-content:center; padding-top:7px !important; padding-bottom:7px !important; }
 .at-review-error { margin:0 0 12px; font-size:13px; color:var(--c-error); }
-#at-reread { margin-bottom:12px; }
-#at-feedback-form label { display:block; font-size:13px; font-weight:500; margin-bottom:8px; }
-#at-feedback { width:100%; min-height:84px; max-height:22vh; padding:10px 12px; background:var(--c-input); border:1px solid var(--c-soft-border); border-radius:8px; resize:vertical; font-size:13px; line-height:1.6; margin-bottom:12px; }
+#at-create .field { margin-bottom:var(--space-4); }
+#at-create textarea { resize:vertical; min-height:72px; }
+.at-assignment { display:flex; align-items:flex-end; gap:var(--space-2); }
+.at-assignment .field { flex:1; min-width:0; }
+.at-detail-footer .danger { margin-left:auto; }
 .at-page ::placeholder,.at-drawer ::placeholder { color:var(--c-muted); opacity:1; }
 .at-drawer .sa-btn { font-size:13px; }
 @container activities (max-width:1050px) {

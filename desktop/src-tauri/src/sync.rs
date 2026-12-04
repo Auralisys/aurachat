@@ -194,19 +194,21 @@ pub(crate) struct ConversationRow {
     pub updated_at: i64, pub context_tokens: i64, pub usage: Option<String>, pub message_count: i64, pub epoch: i64,
     pub rewritten_from: Option<i64>, pub deleted_at: Option<i64>, pub writer_device: Option<String>,
     pub remote_update_time: Option<String>, pub remote_message_count: i64, pub remote_epoch: i64,
+    pub origin: Option<String>, pub task_id: Option<String>,
 }
 
 pub(crate) fn conversation_row(c: &Connection, id: &str) -> rusqlite::Result<Option<ConversationRow>> {
     c.query_row("SELECT id, project_id, agent_id, type, title, title_state, model, linked_from, created_at, updated_at, context_tokens,
-        usage, message_count, epoch, rewritten_from, deleted_at, writer_device, remote_update_time, remote_message_count, remote_epoch
+        usage, message_count, epoch, rewritten_from, deleted_at, writer_device, remote_update_time, remote_message_count, remote_epoch, origin, task_id
         FROM conversations WHERE id=?1", [id], |r| Ok(ConversationRow {
         id: r.get(0)?, project_id: r.get(1)?, agent_id: r.get(2)?, kind: r.get(3)?, title: r.get(4)?, title_state: r.get(5)?,
         model: r.get(6)?, linked_from: r.get(7)?, created_at: r.get(8)?, updated_at: r.get(9)?, context_tokens: r.get(10)?,
         usage: r.get(11)?, message_count: r.get(12)?, epoch: r.get(13)?, rewritten_from: r.get(14)?, deleted_at: r.get(15)?,
-        writer_device: r.get(16)?, remote_update_time: r.get(17)?, remote_message_count: r.get(18)?, remote_epoch: r.get(19)? })).optional()
+        writer_device: r.get(16)?, remote_update_time: r.get(17)?, remote_message_count: r.get(18)?, remote_epoch: r.get(19)?,
+        origin: r.get(20)?, task_id: r.get(21)? })).optional()
 }
 
-const CONVERSATION_FIELDS: [&str; 16] = ["project_id", "agent_id", "type", "linked_from", "title", "title_state", "model", "created_at",
+const CONVERSATION_FIELDS: [&str; 18] = ["project_id", "agent_id", "origin", "task_id", "type", "linked_from", "title", "title_state", "model", "created_at",
     "updated_at", "message_count", "context_tokens", "usage", "epoch", "rewritten_from", "writer_device", "deleted_at"];
 
 /// Metadata writes list `writing` too, so every complete write removes the rewrite lock.
@@ -215,7 +217,7 @@ fn conversation_mask() -> Vec<String> { CONVERSATION_FIELDS.iter().chain(&["writ
 /// The `conversations/{id}` document of a local row (synced_at is added by the server).
 pub(crate) fn conversation_document(row: &ConversationRow, device: &str) -> Value {
     json!({"project_id":row.project_id,"agent_id":row.agent_id,"type":row.kind,"linked_from":row.linked_from,"title":row.title,
-        "title_state":row.title_state,"model":row.model,"created_at":row.created_at,"updated_at":row.updated_at,
+        "origin":row.origin,"task_id":row.task_id,"title_state":row.title_state,"model":row.model,"created_at":row.created_at,"updated_at":row.updated_at,
         "message_count":row.message_count,"context_tokens":row.context_tokens,
         "usage":row.usage.as_deref().and_then(|u| serde_json::from_str::<Value>(u).ok()).unwrap_or(Value::Null),
         "epoch":row.epoch,"rewritten_from":row.rewritten_from,"writer_device":device,"deleted_at":row.deleted_at})
@@ -787,7 +789,7 @@ fn truncate_messages(tx: &Connection, id: &str, from: i64) -> Result<(), String>
     sql(tx.execute("DELETE FROM messages WHERE conversation_id=?1 AND seq>=?2", params![id, from])).map(|_| ())
 }
 
-/// Stores a remote chat as synced: metadata, messages `from..` and the remote markers, without outbox rows.
+/// Stores a remote chat as synced; only newly inferred legacy provenance needs an outgoing edit.
 pub(crate) fn apply_remote_conversation(tx: &Connection, id: &str, meta: &Value, update_time: &str, from: usize, messages: &[ChatMessage]) -> Result<(), String> {
     let text = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
     let int = |k: &str| meta.get(k).and_then(Value::as_i64);
@@ -796,19 +798,22 @@ pub(crate) fn apply_remote_conversation(tx: &Connection, id: &str, meta: &Value,
     let usage = meta.get("usage").filter(|u| u.is_object()).map(Value::to_string);
     let kind = text("type").filter(|k| crate::data::CONVERSATION_TYPES.contains(&k.as_str())).unwrap_or_else(crate::data::chat_type);
     sql(tx.execute("INSERT INTO conversations(id,project_id,agent_id,type,title,title_state,model,linked_from,created_at,updated_at,context_tokens,usage,
-        message_count,epoch,rewritten_from,deleted_at,writer_device,remote_update_time,remote_message_count,remote_epoch,revision)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?16,?17,?13,?14,1)
+        message_count,epoch,rewritten_from,deleted_at,writer_device,remote_update_time,remote_message_count,remote_epoch,revision,origin,task_id)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?16,?17,?13,?14,1,?18,?19)
         ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, agent_id=excluded.agent_id, type=excluded.type, title=excluded.title,
         title_state=excluded.title_state, model=excluded.model, linked_from=excluded.linked_from, created_at=excluded.created_at,
         updated_at=excluded.updated_at, context_tokens=excluded.context_tokens, usage=excluded.usage, message_count=excluded.message_count,
         epoch=excluded.epoch, rewritten_from=excluded.rewritten_from, deleted_at=NULL, writer_device=excluded.writer_device,
         remote_update_time=excluded.remote_update_time, remote_message_count=excluded.remote_message_count, remote_epoch=excluded.remote_epoch,
-        revision=conversations.revision+1",
+        origin=coalesce(excluded.origin,conversations.origin), task_id=coalesce(excluded.task_id,conversations.task_id), revision=conversations.revision+1",
         params![id, text("project_id"), text("agent_id"), kind, text("title").unwrap_or_default(), text("title_state"), text("model"),
             text("linked_from"), int("created_at").unwrap_or(0), int("updated_at").unwrap_or(0), int("context_tokens").unwrap_or(0), usage,
-            count, epoch, int("rewritten_from"), text("writer_device"), update_time]))?;
+            count, epoch, int("rewritten_from"), text("writer_device"), update_time, text("origin"), text("task_id")]))?;
     truncate_messages(tx, id, if from == 0 { 0 } else { from as i64 })?;
     for (offset, message) in messages.iter().enumerate() { put_message(tx, id, (from + offset) as i64, epoch, message, false)?; }
+    if from == 0 && !messages.is_empty() && meta["origin"].is_null() && meta["agent_id"].is_string() {
+        crate::localdb::infer_legacy_chat_origin(tx, id)?;
+    }
     Ok(())
 }
 
@@ -843,9 +848,9 @@ pub(crate) fn merge_appends(tx: &Connection, id: &str, meta: &Value, update_time
     truncate_messages(tx, id, count)?;
     let text = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
     sql(tx.execute("UPDATE conversations SET title=coalesce(?2,title), title_state=?3, model=?4, message_count=?5, remote_update_time=?6,
-        remote_message_count=?7, updated_at=max(updated_at, ?8), revision=revision+1 WHERE id=?1",
+        remote_message_count=?7, updated_at=max(updated_at, ?8), origin=coalesce(?9,origin), task_id=coalesce(?10,task_id), revision=revision+1 WHERE id=?1",
         params![id, text("title"), text("title_state"), text("model"), count, update_time, remote_count,
-            meta.get("updated_at").and_then(Value::as_i64).unwrap_or(0)]))?;
+            meta.get("updated_at").and_then(Value::as_i64).unwrap_or(0),text("origin"),text("task_id")]))?;
     enqueue(tx, &format!("conversation:{id}"))
 }
 
@@ -897,11 +902,11 @@ async fn resolve_conflict(p: &Pass<'_>, id: &str) -> Result<Resolution, String> 
     let messages = if deleted.is_some() { vec![] } else { read_history(p, &chat, &meta, time, 0, remote_count as usize).await? };
     db.write(|tx| {
         save_conflict(tx, &row, &p.device)?;
+        sql(tx.execute("DELETE FROM outbox WHERE key=?1", [format!("conversation:{id}")]))?;
         match deleted {
             Some(at) => { forget_conversation(tx, id, at)?; sql(tx.execute("UPDATE conversations SET remote_update_time=?2 WHERE id=?1", params![id, update_time]))?; }
             None => apply_remote_conversation(tx, id, &meta, time, 0, &messages)?,
         }
-        sql(tx.execute("DELETE FROM outbox WHERE key=?1", [format!("conversation:{id}")]))?;
         clear_state(tx, &lease_key(id))?;
         clear_state(tx, &defer_key(id))
     })?;
@@ -944,6 +949,48 @@ mod tests {
     }
 
     fn row(store: &Store, id: &str) -> ConversationRow { store.db("u").unwrap().read(|c| conversation_row(c, id)).unwrap().unwrap() }
+
+    #[test]
+    fn agent_project_origin_roundtrips_without_hiding_assigned_chats() {
+        let store = Store::memory("u");
+        let db = store.db("u").unwrap();
+        let meta = json!({"title":"Work","project_id":"p","agent_id":"a"});
+        let mut opening = message("user", "[Compito aperto da A dalla sua chat diretta, non scritto dall'utente]\n\nLavoro");
+        let user_copy = opening.clone();
+        opening.author = Some(crate::llm::MessageAuthor { agent_id: "a".into(), ..Default::default() });
+        db.write(|tx| {
+            sql(tx.execute("INSERT INTO projects(id,name) VALUES('p','Project')", []))?;
+            sql(tx.execute("INSERT INTO agent_tasks(id,agent_id,title,kind,created_at,updated_at) VALUES('t','a','Work','objective',1,1)", []))?;
+            sql(tx.execute("INSERT INTO agent_task_events(task_id,kind,actor,body,created_at) VALUES('t','project','a','legacy',1)", []))?;
+            apply_remote_conversation(tx, "legacy", &meta, "1", 0, &[opening])?;
+            apply_remote_conversation(tx, "assigned", &meta, "1", 0, &[user_copy])?;
+            apply_remote_conversation(tx, "new", &json!({"project_id":"p","agent_id":"a","origin":"agent","task_id":"t"}), "1", 0, &[])?;
+            // Partial metadata from older clients cannot turn a child back into a user chat.
+            apply_remote_conversation(tx, "new", &meta, "2", 0, &[])
+        }).unwrap();
+        let tree = store.load_tree("u").unwrap();
+        for id in ["legacy", "new"] {
+            let chat = tree.find_conversation(id).unwrap();
+            assert_eq!((chat.origin.as_deref(), chat.task_id.as_deref()), (Some("agent"), Some("t")));
+            let doc = conversation_document(&row(&store, id), "pc");
+            assert_eq!((&doc["origin"], &doc["task_id"]), (&json!("agent"), &json!("t")));
+        }
+        assert!(tree.find_conversation("assigned").unwrap().origin.is_none());
+        let detail = db.read(|c| Ok(crate::super_agents::tasks::detail(c,"t",&Default::default()))).unwrap().unwrap();
+        let links = detail["chat_links"].as_array().unwrap();
+        assert_eq!(links.len(),2);
+        assert!(links.iter().any(|link| link["conversation_id"]=="legacy" && link["title"]=="Work" && link["state"].is_null()));
+        let pending: Vec<String> = db.read(|c| c.prepare("SELECT key FROM outbox").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())).unwrap();
+        assert_eq!(pending, ["conversation:legacy"]);
+        let mut stale_ui = tree;
+        let child = stale_ui.find_conversation_mut("new").unwrap();
+        child.origin = None;
+        child.task_id = None;
+        child.title = "Renamed".into();
+        let refreshed = store.save_tree("u", &stale_ui).unwrap();
+        let renamed = refreshed.find_conversation("new").unwrap();
+        assert_eq!((renamed.title.as_str(), renamed.origin.as_deref(), renamed.task_id.as_deref()), ("Renamed", Some("agent"), Some("t")));
+    }
 
     #[test]
     fn remote_chats_download_only_what_changed_and_merge_appends() {
@@ -1000,7 +1047,8 @@ mod tests {
         assert_eq!(decoded.content, "hi");
         let row = ConversationRow { id: "c".into(), project_id: None, agent_id: Some("a".into()), kind: "training".into(), title: "T".into(),
             title_state: None, model: None, linked_from: None, created_at: 1, updated_at: 2, context_tokens: 0, usage: None, message_count: 3,
-            epoch: 1, rewritten_from: Some(1), deleted_at: None, writer_device: None, remote_update_time: None, remote_message_count: 0, remote_epoch: 0 };
+            epoch: 1, rewritten_from: Some(1), deleted_at: None, writer_device: None, remote_update_time: None, remote_message_count: 0, remote_epoch: 0,
+            origin: None, task_id: None };
         let doc = conversation_document(&row, "pc");
         for field in CONVERSATION_FIELDS { assert!(doc.get(field).is_some(), "{field}"); }
         assert_eq!(doc["type"], "training");

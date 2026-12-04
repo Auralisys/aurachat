@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'agent_avatar.dart';
+import 'agent_sessions.dart' show englishSessions;
 import 'markdown_table.dart';
 import 'message_images.dart';
 import 'ui.dart';
@@ -130,7 +131,11 @@ class TurnHistory extends StatelessWidget {
                   card: card,
                   onOpenChat: onOpenAgentChat,
                 )
-              : InlineCard(key: ValueKey('card-${event['id']}'), event: event),
+              : InlineCard(
+                  key: ValueKey('card-${event['id']}'),
+                  event: event,
+                  onOpenChat: onOpenAgentChat,
+                ),
         );
         continue;
       }
@@ -411,8 +416,9 @@ const _actionLabels = {
 /// fallback: bold `title`, then `text` or `summary`. The actions live on
 /// the PC, where the typed renderers are.
 class InlineCard extends StatelessWidget {
-  const InlineCard({super.key, required this.event});
+  const InlineCard({super.key, required this.event, this.onOpenChat});
   final Map event;
+  final ValueChanged<String>? onOpenChat;
 
   @override
   Widget build(BuildContext context) {
@@ -446,6 +452,14 @@ class InlineCard extends StatelessWidget {
             Text(
               text,
               style: const TextStyle(color: muted, fontSize: 14, height: 1.5),
+            ),
+          if (card['type'] == 'agent_project_chat' &&
+              field('conversation_id').isNotEmpty)
+            RDButton.text(
+              onPressed: onOpenChat == null
+                  ? null
+                  : () => onOpenChat!(field('conversation_id')),
+              child: Text(englishSessions(context) ? 'Open chat' : 'Apri chat'),
             ),
         ],
       ),
@@ -556,9 +570,9 @@ class AgentReplyCard extends StatelessWidget {
               child: Row(
                 children: [
                   const SizedBox(
-                    width: 14,
+                    width: 16,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                    child: Center(child: WorkingDots()),
                   ),
                   const SizedBox(width: 8),
                   Flexible(

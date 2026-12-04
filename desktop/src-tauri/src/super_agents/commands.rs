@@ -54,6 +54,8 @@ pub fn agent_get(state: State<'_, AppState>, id: String) -> Res<Value> {
 #[tauri::command(rename_all = "snake_case")]
 pub fn agent_tasks_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
     let owner = owner(&state)?;
+    // What a restart interrupted is «Da fare» already in the first list the screen reads.
+    super::board::recover_once(&state, &owner)?;
     let live = state.running_chats.lock().unwrap().clone();
     crate::account_db(&state, &owner)?.read(|c| Ok(super::tasks::list(c, &live)))?
 }
@@ -65,36 +67,67 @@ pub fn agent_task_get(state: State<'_, AppState>, id: String) -> Res<Value> {
     crate::account_db(&state, &owner)?.read(|c| Ok(super::tasks::detail(c, &id, &live)))?
 }
 
+fn task_detail(state: &AppState, owner: &str, id: &str) -> Res<Value> {
+    let live = state.running_chats.lock().unwrap().clone();
+    crate::account_db(state, owner)?.read(|c| Ok(super::tasks::detail(c, id, &live)))?
+}
+
+/// «Aggiungi attività»: title required; description, project and agent optional. With an agent it starts as soon as the agent is free.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn agent_task_review(app: AppHandle, state: State<'_, AppState>, id: String, revision: i64, decision: String, feedback: Option<String>) -> Res<Value> {
+pub fn agent_task_add(app: AppHandle, state: State<'_, AppState>, title: String, description: Option<String>, project_id: Option<String>, agent_id: Option<String>) -> Res<Value> {
+    let owner = owner(&state)?;
+    let db = crate::account_db(&state, &owner)?;
+    let task = db.write(|tx| super::tasks::add(tx, &Actor::User, &title, description.as_deref().unwrap_or(""), project_id.as_deref(), agent_id.as_deref()))?;
+    super::tasks::changed(&app);
+    super::board::kick(&app);
+    task_detail(&state, &owner, &task.id)
+}
+
+/// A task without an agent takes one from its detail; it starts as soon as the agent is free.
+#[tauri::command(rename_all = "snake_case")]
+pub fn agent_task_assign(app: AppHandle, state: State<'_, AppState>, id: String, agent_id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    let db = crate::account_db(&state, &owner)?;
+    db.write(|tx| super::tasks::assign(tx, &Actor::User, &id, &agent_id))?;
+    super::tasks::changed(&app);
+    super::board::kick(&app);
+    task_detail(&state, &owner, &id)
+}
+
+/// The only way to Completate: the user's click on «Completato» for a delivered objective that needs nothing else.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_task_complete(app: AppHandle, state: State<'_, AppState>, id: String, revision: i64) -> Res<Value> {
     let owner = owner(&state)?;
     let save = state.history_save_lock.lock().await;
     let db = crate::account_db(&state, &owner)?;
-    let before = db.read(|c| Ok(super::tasks::get(c, &id)))??;
-    let chat = before.conversation_id.clone().unwrap_or_else(|| direct_id(&before.agent_id));
-    if decision == "changes" {
-        if running(&state, &[chat.clone()]) { return Err("chat_in_progress".into()); }
-        super::running_state(&db, &before.agent_id)?;
-    }
-    let feedback = feedback.unwrap_or_default();
-    let task = db.write(|tx| super::tasks::review(tx, &Actor::User, &id, revision, &decision, &feedback))?;
+    let task = db.write(|tx| super::tasks::complete(tx, &Actor::User, &id, revision))?;
     drop(save);
     super::tasks::changed(&app);
-    if decision == "changes" {
-        let message = crate::llm::ChatMessage {
-            role:"user".into(), content:format!("Revisione dell'obiettivo «{}» ({}):\n\n{}", task.title, task.id, feedback.trim()),
-            author:None, profile_version:None, mentions:vec![], attachments:vec![], feedback:None, activity:vec![],
-            created_at:Some(super::now() as u64), pastes:vec![],
-        };
-        if let Err(error) = messages::hand_to_chat(&app, &owner, &task.agent_id, &chat, message, messages::Provenance::default()).await {
-            db.write(|tx| super::tasks::finish(tx, &super::tasks::get(tx, &id)?, "failed", &error))?;
-            super::tasks::changed(&app);
-            return Err(error);
-        }
-    }
     changed(&app, &[&task.agent_id]);
-    let live = state.running_chats.lock().unwrap().clone();
-    db.read(|c| Ok(super::tasks::detail(c, &id, &live)))?
+    task_detail(&state, &owner, &id)
+}
+
+/// «Elimina» of a completed objective, with its delegations, history and the project chats its agent opened for it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_task_delete(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    super::board::delete(&app, &owner, &id).await?;
+    Ok(json!({"deleted": true}))
+}
+
+/// «Riprendi» of work that a restart interrupted.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_task_resume(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    super::board::resume(&app, &owner, &id).await?;
+    task_detail(&state, &owner, &id)
+}
+
+/// «Apri chat» of a delivered objective: the next turn of that chat continues exactly this objective.
+#[tauri::command(rename_all = "snake_case")]
+pub fn agent_task_anchor(state: State<'_, AppState>, id: String) -> Res<Value> {
+    let owner = owner(&state)?;
+    crate::account_db(&state, &owner)?.read(|c| Ok(super::tasks::anchor(c, &Actor::User, &id)))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -149,6 +182,14 @@ pub async fn agent_delete(app: AppHandle, state: State<'_, AppState>, id: String
     ids.extend(result["reassigned"].as_array().into_iter().flatten().filter_map(Value::as_str));
     changed(&app, &ids);
     Ok(result)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn agent_mark_read(app: AppHandle, state: State<'_, AppState>, conversation_id: String, message_count: i64, last_at: Option<i64>) -> Res<bool> {
+    let uid = owner(&state)?;
+    let updated = crate::account_db(&state, &uid)?.write(|tx| agents::mark_read(tx, &conversation_id, message_count, last_at))?;
+    if updated { changed(&app, &[conversation_id.trim_end_matches("-direct")]); }
+    Ok(updated)
 }
 
 #[tauri::command(rename_all = "snake_case")]

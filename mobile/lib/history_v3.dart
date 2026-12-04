@@ -123,7 +123,8 @@ bool agentChat(Map<String, dynamic> chat) =>
     chat['type'] == 'team_management' ||
     chat['type'] == 'training' ||
     chat['agent_id'] is String &&
-        (chat['project_id'] == null ||
+        (chat['origin'] == 'agent' ||
+            chat['project_id'] == null ||
             chat['id'] == '${chat['agent_id']}-direct' ||
             (chat['type'] ?? 'chat') != 'chat');
 

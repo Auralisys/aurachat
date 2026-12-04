@@ -452,6 +452,18 @@
     });
   }
 
+  agentCards.register('agent_project_chat', (event, existing) => {
+    const node = shell(existing, 'agent_project_chat'), card = event.card;
+    const found = findConversation(card.conversation_id);
+    const title = found?.conversation.title || card.title || tx('sidebar.new_chat');
+    return paint(node, JSON.stringify([title, !!found, loc(), node._sa.busy, node._sa.error]), () => [
+      h('strong', {text:title}),
+      found ? button(node, 'project-chat-open', 'ghost', tx('tasks.open_chat'),
+        () => act(node, 'project-chat-open', () => ui.openConversationById(card.conversation_id)))
+        : h('span', {class:'sa-muted', text:tx('errors.conversation_not_found')}),
+      errorLine(node._sa.error),
+    ]);
+  });
   agentCards.register('dossier', dossier);
   agentCards.register('report', report);
   agentCards.register('agent_thread', thread);

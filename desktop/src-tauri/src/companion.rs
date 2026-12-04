@@ -1144,6 +1144,12 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
     let created=request["created_at"].as_u64().ok_or("invalid_request_time")?;
     if data::now_millis().saturating_sub(created)>300_000{return Err("request_expired".into());}
     match request["action"].as_str().unwrap_or("chat") {
+        "agent_mark_read"=>{
+            let count=request["message_count"].as_i64().filter(|n|*n>0).ok_or("invalid_message_count")?;
+            let updated=state.store.db(uid)?.write(|tx|crate::super_agents::mark_read(tx,id,count,request["last_at"].as_i64()))?;
+            if let Some(agent)=id.strip_suffix("-direct").filter(|_|updated) {crate::super_agents::runtime::emit_agents(app,&[agent]);}
+            return Ok(json!({"read":updated}));
+        },
         "project_git"=>{
             let operation=remote_git_operation(request)?;
             let project={
@@ -1152,7 +1158,7 @@ async fn execute(app:&tauri::AppHandle,uid:&str,auth:&FirestoreAuth,request:&Val
             };
             let paths=request["paths"].as_array().map(|paths|paths.iter().map(|p|p.as_str().map(String::from).ok_or("invalid_git_path")).collect::<Result<Vec<_>,_>>()).transpose()?;
             drop(account);
-            return crate::project_git_for_owner(app.state::<AppState>(),project,
+            return crate::project_git_for_owner(app,app.state::<AppState>(),project,
                 request["root"].as_str().unwrap_or("").into(),operation.into(),paths,
                 request["revision"].as_str().map(String::from),request["message"].as_str().map(String::from),
                 Some(id.into()),Some(uid.into())).await;

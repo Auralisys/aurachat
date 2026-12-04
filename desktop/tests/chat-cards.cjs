@@ -26,6 +26,7 @@ const {chromium}=require('playwright');const {readFileSync}=require('node:fs');c
  },{locales});
  await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
  const body=page.locator('#messages .msg--assistant .msg__text');
+ await page.evaluate(()=>openConversation('a'));
  await body.locator('[data-card-type="test_card"]').waitFor();
  const parts=await body.evaluate(el=>[...el.children].map(c=>c.dataset.cardType||c.textContent.trim()));
  assert.deepEqual(parts,['Prima','test_card','Seconda','from_a_newer_app','Terza'],'cards sit at their offset inside the text');

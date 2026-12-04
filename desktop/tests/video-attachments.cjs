@@ -42,6 +42,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
     await page.locator('#recents-section > summary').click();
     const open=async id=>{
       await page.locator(`#recent-chats [data-conversation-id="${id}"] .tree-conv__title`).click();
+      await page.mouse.move(900, 80);
       await page.waitForFunction(id=>state.activeConversationId===id&&!state.loadingConversation,id);
     };
     await open('a');
@@ -125,7 +126,7 @@ const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADh
     assert.equal(await page.locator('.video-preview video').evaluate(video=>video.paused),true);
     await page.keyboard.press('Escape');
     assert.equal(await viewer.evaluate(dialog=>dialog.open),false);
-    assert.equal(await viewer.locator('video').getAttribute('src'),null);
+    await page.waitForFunction(()=>!document.querySelector('dialog.video-viewer video')?.hasAttribute('src'));
     await page.evaluate(()=>closePanelTab(activePanelTab()));
     assert.equal(await page.locator('.video-preview video').count(),0);
     await page.evaluate(()=>closeBrowser());

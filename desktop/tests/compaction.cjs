@@ -51,7 +51,7 @@ const assert = require('node:assert/strict');
     const label = index => steps.nth(index).locator('.turn-step__label');
 
     // A saved turn says how much the compaction freed, and a failed one says it failed.
-    await page.getByRole('button', {name:'Chat one', exact:true}).first().click();
+    await page.evaluate(()=>openConversation('one',false));
     await settle();
     assert.equal(await steps.count(), 2);
     assert.equal((await label(0).textContent()).trim(), 'Conversazione compattata. Rimossi 28 messaggi, ~52k token');

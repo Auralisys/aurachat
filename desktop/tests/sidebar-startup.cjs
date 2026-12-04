@@ -34,8 +34,11 @@ const assert = require('node:assert/strict');
   const opened = page => page.locator('.tree-project').evaluateAll(list => list.filter(el => el.open).map(el => el.dataset.projectId));
 
   let page = await open('b1');
-  assert.deepEqual(await opened(page),['b'],'Only the project of the last used chat starts open');
-  assert.equal(await page.locator('.tree-conv.is-active').count(),1);
+  assert.equal(await page.locator('#view-dashboard').isVisible(),true,'Dashboard is the initial view');
+  assert.deepEqual(await opened(page),[],'Dashboard does not open the most recent project');
+  assert.equal(await page.locator('.tree-conv.is-active').count(),0);
+  await page.locator('.tree-project[data-project-id="b"] .tree-project__head').click();
+  await page.locator('#sidebar-tree [data-conversation-id="b1"]').click();
   await page.locator('.tree-project[data-project-id="a"] .tree-project__head').click();
   await page.locator('#recents-section > summary').click();
   await page.locator('#recent-chats .tree-conv', {hasText:'Chat libera'}).click();
@@ -59,5 +62,5 @@ const assert = require('node:assert/strict');
   assert.equal(await page.locator('#recents-section').evaluate(el=>el.open),false);
   await page.close();
 
-  await browser.close();console.log('PASS: only the last used project starts open; manual opening survives re-renders.');
+  await browser.close();console.log('PASS: dashboard starts without a selected chat; navigation preserves manual project opening.');
 })().catch(e=>{console.error(e);process.exit(1);});

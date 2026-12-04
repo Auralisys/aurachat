@@ -685,9 +685,11 @@ async function setupBrowser() {
       await invoke('browser_close', {tab_id:payload.tab_id});
       return;
     }
+    const fromDashboard = !$('#view-dashboard').hidden;
+    if ($('#view-chat').hidden) showView('chat');
     const previous = browserPage.active;
     const tab = newPanelTab(null, payload.tab_id, true);
-    tab.returnTo = previous;tab.authUrl = payload.url;
+    tab.returnTo = previous;tab.fromDashboard = fromDashboard;tab.authUrl = payload.url;
     tab.title = `${payload.server} · ${t('mcp.sign_in')}`;
     await openBrowser(payload.url);
     setBrowserStatus(t('mcp.browser_note'), tab);
@@ -699,6 +701,7 @@ async function setupBrowser() {
     const wasActive = activePanelTab() === tab;
     await closePanelTab(tab);
     if (wasActive && restore) selectPanelTab(restore);
+    if (wasActive && tab.fromDashboard && !$('#view-chat').hidden && state.activeConversationId === null) window.dashboard.open();
   });
   renderBrowser();
 }

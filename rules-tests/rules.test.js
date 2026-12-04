@@ -106,6 +106,9 @@ test('complete conversation writes need server synced_at and typed fields', asyn
   await assertFails(setDoc(ref, metadata({ message_count: '2' })));
   await assertFails(setDoc(ref, metadata({ epoch: -1 })));
   await assertFails(setDoc(ref, metadata({ writer_device: 'x'.repeat(129) })));
+  await assertSucceeds(setDoc(ref, metadata({ project_id: 'p', origin: 'agent', task_id: 't' })));
+  await assertFails(updateDoc(ref, { origin: 'invalid' }));
+  await assertFails(updateDoc(ref, { task_id: 7 }));
   await assertSucceeds(setDoc(ref, metadata({ type: 'team_management', agent_id: null })));
   await assertSucceeds(updateDoc(ref, { deleted_at: 5 }));
   await assertSucceeds(deleteDoc(ref));

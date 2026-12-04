@@ -43,6 +43,8 @@ const assert = require('node:assert/strict');
     window.__TAURI__ = { core: { invoke: (cmd, args) => window.mockInvoke(cmd, args) }, window: { getCurrentWindow: () => ({ close() {}, minimize() {}, async listen() { return () => {}; } }) } };
   });
   await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
+  await page.locator('#boot-splash').waitFor({ state: 'hidden' });
+  await page.keyboard.press('Control+n');
   await page.locator('#view-chat').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#model-name').textContent(), 'deepseek-flash');
   assert.equal(await page.locator('#model-name img.model-provider-logo').count(), 1);

@@ -44,7 +44,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    await page.getByRole('button', {name:'Chat one', exact:true}).first().click();
+    await page.evaluate(()=>openConversation('one',false));
 
     const share = page.locator('#browser-share'), label = page.locator('#browser-share-label');
     const calls = cmd => page.evaluate(cmd => __calls.filter(call => call.cmd === cmd), cmd);

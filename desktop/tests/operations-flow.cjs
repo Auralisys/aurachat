@@ -33,7 +33,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
     window.__emitApproval=item=>{window.__pending[item.id]={...item};window.__events['approval-activity']({payload:item});};
   },{locales});
   await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);await page.locator('#boot-splash').waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Gestione operativa',exact:true}).first().click();
+  await page.evaluate(()=>openConversation('c',false));
   await page.evaluate(()=>{window.__send=requestChat({conversation_id:'c',content:'Aggiorna il progetto con un agente.'});});
   await page.evaluate(()=>{
     __events['chat-progress']({payload:{conversation_id:'c',kind:'__reasoning',text:'Controllo la modifica e i permessi.'}});

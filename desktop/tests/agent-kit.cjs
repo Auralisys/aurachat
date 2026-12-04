@@ -27,7 +27,7 @@ assert.equal(kit.agentPresence({kind:'typing'}), 'on');
 assert.equal(kit.agentPresence({kind:'working'}), 'on');
 assert.equal(kit.agentPresence({kind:'waiting'}), 'wait');
 assert.equal(kit.agentPresence({kind:'queued'}), '');
-assert.deepEqual(kit.agentStatus(active({kind:'working', step:3, steps:7})), {tone:'accent', spin:true, text:'sta lavorando · passo 3 di 7'});
+assert.deepEqual(kit.agentStatus(active({kind:'working', step:3, steps:7})), {tone:'accent', dots:true, text:'sta lavorando · passo 3 di 7'});
 assert.deepEqual(kit.agentStatus(active({kind:'queued', queued:2})), {tone:'muted', glyph:'clock', text:'in coda · 2 attività'});
 assert.equal(kit.agentStatus(active({kind:'waiting', reason:'2 domande sulla palette'})).text, 'ti aspetta · 2 domande sulla palette');
 assert.equal(kit.agentStatus(active({kind:'blocked', reason:'credito DeepSeek esaurito'})).tone, 'danger');

@@ -53,6 +53,7 @@ const {pathToFileURL} = require('node:url');
     },lang);
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.evaluate(()=>openConversation('c',false));
     await page.evaluate(()=>{['.gitattributes','segno.png','esterno.txt','riprese.xml','dati.json','overview.md','scheda riprese.html'].forEach(publish);});
     const shots=resolve(__dirname,'../../.artifact/file-preview');mkdirSync(shots,{recursive:true});
     const shot=name=>page.screenshot({path:resolve(shots,`${name}.png`)});

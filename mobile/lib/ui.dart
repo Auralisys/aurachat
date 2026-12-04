@@ -1277,6 +1277,66 @@ class LibraryFolds {
   final projects = <String>{};
 }
 
+class WorkingDots extends StatefulWidget {
+  const WorkingDots({super.key});
+  @override
+  State<WorkingDots> createState() => _WorkingDotsState();
+}
+
+class _WorkingDotsState extends State<WorkingDots>
+    with SingleTickerProviderStateMixin {
+  late final phase = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      phase.reset();
+    } else if (!phase.isAnimating) {
+      phase.repeat();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: phase,
+    builder: (context, _) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < 3; i++)
+          Transform.translate(
+            offset: Offset(
+              0,
+              -2 *
+                  (1 - ((phase.value - i * .125) * 5 - 1).abs())
+                      .clamp(0, 1)
+                      .toDouble(),
+            ),
+            child: Container(
+              width: 3,
+              height: 3,
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: const BoxDecoration(
+                color: orchid,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  @override
+  void dispose() {
+    phase.dispose();
+    super.dispose();
+  }
+}
+
 class ChatLibrary extends StatefulWidget {
   const ChatLibrary({
     super.key,
@@ -1378,6 +1438,8 @@ class _ChatLibraryState extends State<ChatLibrary> {
     for (final agent in agents) {
       final id = agent['id'] as String;
       final name = (agent['name'] as String?)?.trim();
+      final activeChats = agent['active_chat_ids'];
+      final unread = agent['unread'];
       final direct = widget.chats
           .where((c) => c['id'] == '$id-direct')
           .firstOrNull;
@@ -1386,6 +1448,8 @@ class _ChatLibraryState extends State<ChatLibrary> {
             (c) =>
                 agentChat(c) &&
                 c['type'] != 'team_management' &&
+                (c['origin'] != 'agent' ||
+                    (activeChats is List && activeChats.contains(c['id']))) &&
                 c['agent_id'] == id &&
                 c['id'] != '$id-direct',
           )
@@ -1433,7 +1497,9 @@ class _ChatLibraryState extends State<ChatLibrary> {
                     style: const TextStyle(color: muted, fontSize: 13),
                   )
                 : null,
-            trailing: direct != null && widget.working.contains(direct['id'])
+            trailing: unread is int && unread > 0
+                ? Badge(label: Text('$unread'))
+                : direct != null && widget.working.contains(direct['id'])
                 ? const SizedBox(
                     width: 16,
                     height: 16,

@@ -11,6 +11,8 @@
 </p>
 
 <p align="center">
+  <a href="#dashboard-and-activity-board">Dashboard &amp; Board</a> ·
+  <a href="#design-prototypes">Design prototypes</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#getting-started">Get started</a> ·
   <a href="desktop/RELEASING.md">Release runbook</a> ·
@@ -28,6 +30,55 @@ computer, with explicit project permissions.
 tested platforms. macOS build configuration and desktop updating are included;
 the macOS update flow still needs verification on a real Mac. The iOS project is
 present, but building and testing it requires macOS and Xcode.
+
+## Dashboard and Activity Board
+
+The **Dashboard** is the desktop home screen after sign-in and setup. Open a
+card to see a task in progress, an active Super agent or a chat running on this
+computer. A direct link to a chat still takes you straight to the conversation.
+
+![Desktop Dashboard with individual task, agent and chat cards above the token and cost charts](<AuraChat's vault/Content/Design/Riferimenti/dashboard-0.1.13.png>)
+
+The two daily charts show tokens and estimated USD cost for the last **7, 30 or
+90 days**. Filter by project or agent, or expand the daily table for exact
+values. Usage is recorded on this desktop: days before recording began aren't
+backfilled, and requests without a known price aren't counted as free.
+
+![Activity Board with four columns, showing an interrupted task, work in progress, a delivery awaiting review and an accepted task](<AuraChat's vault/Content/Design/Riferimenti/board-0.1.13.png>)
+
+The **Activity Board** tracks one objective per card, not one card per chat.
+Here's how a task moves from request to delivery:
+
+1. **To do.** Add a title and, optionally, a description, project and agent.
+   An assigned agent picks it up when free; an unassigned task stays here.
+   Agents can also create a task when they plan or delegate real work.
+2. **In progress.** The selected model supplies a short title and a time
+   estimate for generated tasks. Actual time counts work, not waits or time
+   with the app closed. Project chats and delegated steps stay under the same
+   objective. Interrupted work returns to **To do** until you choose **Resume**.
+3. **To review.** Open the task to see whether the agent needs an answer or
+   has delivered a result. **Open chat** lets you correct that objective without
+   creating a duplicate. Only you can mark a delivery complete; cards aren't
+   moved by dragging.
+4. **Completed.** Delete an accepted task after confirmation, or let it expire
+   after seven days. This removes its task history and linked agent-created
+   work chats, not the original conversation or a chat returned to you.
+
+The sidebar lists agent-created project chats **under the agent while active**,
+not in Projects or Recents. After delivery, the chat is still reachable from
+the agent's message card and the task detail. Chats you assign with `@` stay
+in your project. The unread badge follows what you actually viewed in the
+foreground on desktop or the connected companion.
+
+### Design prototypes
+
+The two screenshots above show the **implemented UI with synthetic data**.
+For the original design, open the [eight-screen Super agents prototype](<AuraChat's vault/Content/Design/Riferimenti/super-agent-anteprima/super-agent-anteprima.html>)
+in a browser from a local checkout. It includes the agent directory, org chart,
+training and notifications. The [expanded sidebar](<AuraChat's vault/Content/Design/Riferimenti/desktop-shell-sidebar.png>)
+and [collapsed sidebar](<AuraChat's vault/Content/Design/Riferimenti/desktop-shell-sidebar-compressa.png>)
+show the original desktop shell. The [design guide](<AuraChat's vault/Content/Design/UIUX - Overview.md>)
+explains which patterns the current app keeps.
 
 ## Made for work that moves between devices
 

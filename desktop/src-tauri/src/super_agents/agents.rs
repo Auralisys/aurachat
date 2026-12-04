@@ -50,8 +50,17 @@ pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Va
         WHERE a.id=?1", [id], |r| r.get::<_, i64>(0))?);
     agent["profile_version"] = json!(super::runtime::active_version(c, id)?);
     agent["activity"] = super::runtime::current(c, id)?;
+    agent["active_chat_ids"] = json!(active_project_chats(c, id)?);
     agent["projects"] = json!(known_projects(c, id, KNOWN_PROJECTS)?);
     Ok(Some(agent))
+}
+
+pub(super) fn active_project_chats(c: &Connection, agent: &str) -> rusqlite::Result<Vec<String>> {
+    c.prepare("SELECT c.id FROM conversations c WHERE c.agent_id=?1 AND c.origin='agent'
+        AND c.project_id IS NOT NULL AND c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM agent_tasks t
+        WHERE t.conversation_id=c.id AND t.state IN ('queued','running') AND t.review!='superseded'
+          AND coalesce(json_extract(t.activity,'$.interrupted'),0)=0)
+        ORDER BY c.updated_at DESC,c.id")?.query_map([agent], |r| r.get(0))?.collect()
 }
 
 /// Stored tags column as a JSON array (anything else reads as no tags).
@@ -267,18 +276,29 @@ pub(crate) fn team_chat(cx: &Ctx) -> Result<String, String> {
     Ok(id)
 }
 
-/// `agent_open_chat`: the id of the direct or training chat (created if missing); opening the direct chat clears unread.
+/// Resolving a navigation target is not a read receipt.
 pub(crate) fn open_chat(cx: &Ctx, agent: &str, kind: &str) -> Result<String, String> {
     let id = match kind { "direct" => direct_id(agent), "training" => training_id(agent), _ => return Err("invalid_kind".into()) };
     ensure_chats(cx, agent)?;
-    if kind == "direct" {
-        cx.db()?.write(|tx| {
-            if sql(tx.execute("UPDATE agents SET unread=0 WHERE id=?1 AND unread>0", [agent]))? > 0 { enqueue_agent(tx, agent)?; }
-            sql(tx.execute("UPDATE agent_messages SET read_at=?2 WHERE to_agent IS NULL AND from_agent=?1 AND read_at IS NULL", rusqlite::params![agent, now()]))?;
-            Ok(())
-        })?;
-    }
     Ok(id)
+}
+
+/// A delayed phone/window receipt may acknowledge its displayed prefix, never later arrivals.
+pub(crate) fn mark_read(tx: &Connection, chat: &str, count: i64, last_at: Option<i64>) -> Result<bool, String> {
+    let Some(agent) = chat.strip_suffix("-direct") else { return Ok(false) };
+    if count <= 0 { return Ok(false); }
+    let params = rusqlite::params![agent, chat, count - 1, last_at];
+    let updated = sql(tx.execute("WITH remaining(n) AS (
+        SELECT count(*) FROM messages WHERE conversation_id=?2 AND seq>?3 AND
+        (json_extract(body,'$.role')='assistant' OR json_type(body,'$.author')='object'))
+        UPDATE agents SET unread=(SELECT n FROM remaining)
+        WHERE id=?1 AND direct_chat_id=?2 AND deleted_at IS NULL AND unread>(SELECT n FROM remaining)
+        AND EXISTS(SELECT 1 FROM messages WHERE conversation_id=?2 AND seq=?3 AND json_extract(body,'$.created_at') IS ?4)", params))?;
+    if updated == 0 { return Ok(false); }
+    sql(tx.execute("UPDATE agent_messages SET read_at=?2 WHERE from_agent=?1 AND to_agent IS NULL AND read_at IS NULL AND created_at<=?3",
+        rusqlite::params![agent, now(), last_at]))?;
+    enqueue_agent(tx, agent)?;
+    Ok(true)
 }
 
 /// Applies a patch; returns the agent and whether chat titles or models changed.

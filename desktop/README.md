@@ -787,10 +787,10 @@ anche a sezione chiusa. Nuova chat apre una bozza:
 il salvataggio avviene dal primo messaggio. Test dedicato:
 `node tests/project-menus.cjs` (Playwright disponibile nel runtime di sviluppo).
 
-**Avvio con un solo progetto aperto.** Alla prima apertura dell'albero (per
-account) resta aperto solo il progetto della chat usata per ultima (la più
-recente, che è anche quella riaperta all'avvio); se quella chat è libera, tutti i
-progetti partono chiusi. Dopo l'avvio `renderSidebar()` conserva ciò che
+**Avvio sulla Dashboard.** Dopo autenticazione e ripristino dati si apre la
+Dashboard, senza selezionare una chat; i progetti e Recenti partono chiusi.
+Un collegamento a una conversazione ricevuto durante l'avvio ha la precedenza.
+Dopo l'avvio `renderSidebar()` conserva ciò che
 l'utente apre o chiude e un progetto nuovo si apre. Aprire una chat dalla
 cronologia o con Indietro/Avanti, o iniziare una nuova chat in un progetto, lo
 riapre se era chiuso. Test: `node tests/sidebar-startup.cjs`.
@@ -1342,7 +1342,8 @@ e Recenti non hanno icona a sinistra; le chat di progetto restano rientrate.
 Screenshot, sessioni REA e output generati sono conservati nella cartella
 `../.artifact/`, ignorata da Git. I test creano direttamente le proprie sottocartelle
 in quella posizione; il vecchio percorso `../artifacts/` è ignorato per
-compatibilità con script precedenti. Nessuna cattura viene versionata.
+compatibilità con script precedenti. Le sole catture di fixture selezionate per
+la documentazione sono copiate nei [riferimenti grafici del vault](<../AuraChat's vault/Content/Design/Riferimenti/>).
 
 ## Impostazioni e provider (17 ottobre 2026)
 
@@ -2005,6 +2006,42 @@ il composer lo segnala e non propone nulla. Il chip è salvato in `pastes` con
 `kind: "file"`; versioni senza questo campo lo mostrano come blocco incollato.
 Verifica: `desktop/tests/mentions.cjs`.
 
+## Dashboard desktop
+
+![Dashboard desktop: attività, agenti e chat attivi sopra i grafici giornalieri](<../AuraChat's vault/Content/Design/Riferimenti/dashboard-0.1.13.png>)
+
+La voce Dashboard (icona e label sotto il logo, prima di Attività) torna alla
+vista iniziale. Le tre liste aprono le attività in corso (`stage: active`),
+i Super agents attivi che lavorano/scrivono/attendono e le chat con un turno
+in esecuzione su questo desktop; i conteggi non sono il numero di chat salvate.
+Ogni elemento ha una scheda cliccabile; quella del Super agent mostra anche il suo avatar.
+Ogni lista mostra inizialmente tre elementi, espandibili. Aprire chat, attività
+e pagine agenti lascia la Dashboard; Indietro/Avanti comprende la Dashboard.
+
+I due grafici a barre mostrano token e costo stimato USD per giorno locale,
+con periodi di 7/30/90 giorni e filtri combinabili per progetto e Super agent.
+Includono le chat normali. Le barre hanno dettagli al focus/hover e navigazione
+con frecce, Home/End; la tabella «Dati giornalieri» espone i valori esatti.
+Aggiornamento e nuovi eventi non ricreano contenuto invariato; il focus e la
+tabella aperta restano disponibili anche quando cambiano i valori.
+
+Il registro `daily_usage` nel database locale dell'account conserva 90 giorni
+incluso oggi. Ogni risposta del provider viene contabilizzata una sola volta
+per data, modello/endpoint, progetto e agente, con i prezzi disponibili al
+momento della richiesta. Include titoli, compattazioni, analisi delle immagini,
+revisioni automatiche e messaggi di commit generati dal modello;
+i totali cumulativi salvati nelle conversazioni non vengono mai retrodatati
+né importati. I giorni precedenti l'attivazione sono «Non registrato», non zero.
+Un modello senza prezzo (o un totale senza categorie ingresso/uscita) mantiene
+il costo sconosciuto: non diventa gratuito. In presenza di richieste note e
+ignote, il costo mostrato è una stima parziale con token non prezzati espliciti.
+Il registro è locale, non un estratto conto né una sincronizzazione tra device.
+Errori di lettura conservano l'ultimo snapshot; errori di scrittura del
+registro vengono segnalati e non sono mascherati come raccolta riuscita.
+
+Verifiche con soli dati sintetici: `node tests/dashboard.cjs`,
+`node tests/sidebar-startup.cjs`, test nativi `usage::tests`.
+
 ## Utilizzo e costo stimato
 
 **Pannello.** Nell'intestazione della chat il pulsante Utilizzo riassume token
@@ -2051,7 +2088,8 @@ DeepSeek oppure `prompt_tokens_details.cached_tokens`), ragionamento
 (`completion_tokens_details.reasoning_tokens`) e numero di richieste. Sono
 inclusi giri di strumenti, sub-agenti, lettura immagini tramite `deepseek-flash`,
 revisione automatica e turni fermati (il provider li fattura comunque); restano
-esclusi i titoli automatici. Dopo ogni richiesta registrata `Completion::record`
+esclusi i titoli automatici da questo pannello (inclusi invece nel registro
+giornaliero della Dashboard). Dopo ogni richiesta registrata `Completion::record`
 segnala `__usage`; `lib.rs` prezza il contatore cumulativo del turno e lo emette
 come `chat-progress` con `kind: "__usage"` e l'oggetto `Usage` in JSON nel campo
 `text` (lo usa solo il pulsante Utilizzo; attività, Git e companion lo ignorano).
@@ -2269,23 +2307,31 @@ testo Unicode e preme **Salva**; non usare la tastiera mentre è in esecuzione.
 
 ## Attività dei Super agents
 
+![Board delle attività con le quattro colonne e le etichette delle attese](<../AuraChat's vault/Content/Design/Riferimenti/board-0.1.13.png>)
+
 La sezione **Attività**, sopra **Super agents**, raccoglie gli obiettivi reali:
 gli agenti li registrano quando preparano un piano, delegano o avviano un lavoro
-in un progetto. Ogni obiettivo ha una card; le deleghe e i passi della checklist
-rimangono nel dettaglio, senza moltiplicare le card della board.
+in un progetto. Ogni obiettivo ha una card: le deleghe, le chat di lavoro e i
+passi rimangono nel dettaglio, senza moltiplicare le card. Il modello scelto
+propone un titolo breve e una durata stimata; il tempo effettivo comprende
+solo i periodi di lavoro, non le attese.
 
-L'header riusa i controlli delle altre sezioni: **Tutte** azzera i filtri e apre
-la board; **+** permette di scegliere un Super agent e apre la sua chat diretta,
-dove scrivere la nuova richiesta. Non invia messaggi e non crea card vuote.
-Il selettore mostra gli avatar reali e distingue gli agenti in pausa o fermati;
-senza agenti propone di crearne uno. I controlli compaiono all'hover o al focus
-da tastiera e restano disponibili sui dispositivi senza hover.
+**Aggiungi attività** crea una scheda in **Da fare**. È richiesto il titolo;
+descrizione, progetto e Super agent sono facoltativi. Senza assegnatario la
+scheda attende; se ha un agente, il lavoro può iniziare appena è libero.
 
 Il flusso è **Da fare → In corso → Da verificare → Completate**. La consegna
-dell'agente arriva in **Da verificare**: solo l'utente può confermare il
-completamento o rimandare il lavoro con un feedback. Errori, interruzioni e
-annullamenti non diventano completamenti. Le domande e i permessi si gestiscono
-nella chat di lavoro, raggiungibile dal dettaglio.
+dell'agente arriva in **Da verificare**: solo il clic dell'utente su **Completato**
+conferma il lavoro. Non si cambia lo stato trascinando una scheda. Per una
+correzione si usa **Apri chat**, senza un secondo pulsante o modulo di feedback.
+Anche un messaggio scritto direttamente nella chat riapre l’ultima attività
+in verifica se non ce n’è già una in corso. Se la richiesta riguarda un lavoro
+diverso, l’agente apre una nuova scheda e la consegna precedente resta invariata.
+Un lavoro interrotto torna in **Da fare** e riparte solo con **Riprendi**.
+Le attività completate si possono eliminare dal dettaglio previa conferma;
+dopo sette giorni vengono eliminate con la stessa regola. Spariscono anche le
+deleghe, la cronologia del task e le sue chat di lavoro nascoste, non la chat
+di origine né le conversazioni personali.
 
 La card mostra chi sta effettivamente lavorando, la sua attività corrente e i
 passi esplicitamente registrati per quell'obiettivo. Non deduce avanzamenti
@@ -2294,13 +2340,20 @@ quelli del profilo; l'anello di lavoro si ferma durante le attese e alla consegn
 Senza checklist non viene mostrata una percentuale stimata.
 
 Ricerca, filtri per progetto/agente e vista elenco usano gli stessi dati.
-Il dettaglio si sovrappone da destra senza spostare la board; gli aggiornamenti
-mantengono bozza, focus, tab e scroll. Se la revisione è cambiata durante la
-scrittura, la bozza resta disponibile e occorre rileggere la versione aggiornata
-prima di inviare. La persistenza usa il database SQLite locale dell'account:
+Il dettaglio si sovrappone da destra senza spostare la Board e mostra i
+collegamenti alle singole chat di lavoro. **Apri chat** sulla consegna permette
+di riprendere proprio quell'obiettivo, anche se la chat è condivisa da più attività.
+La persistenza della Board usa il database SQLite locale dell'account:
 non è introdotta una nuova sincronizzazione cloud dei task né una board Flutter.
 
 ### Pulizia delle chat di progetto
+
+Le chat che il Super agent crea in un progetto non compaiono in **Progetti**
+o **Recenti**. Mentre il lavoro è attivo compaiono sotto l'agente; anche dopo
+la consegna restano apribili dalla card nella sua chat diretta. Le chat create
+dall'utente e affidate con `@` restano invece nell'indice del progetto.
+Il badge si aggiorna quando arriva un messaggio e quando la chat diretta
+viene letta in primo piano, sul desktop o sul companion connesso.
 
 I Super agents possono usare `list_project_chats` per trovare ID, titoli e
 attività collegate, poi `delete_project_chats` per proporre una selezione esatta

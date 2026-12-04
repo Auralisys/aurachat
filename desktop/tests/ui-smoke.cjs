@@ -29,6 +29,10 @@ const assert = require('node:assert/strict');
  await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
  await page.locator('#sidebar').waitFor({state:'visible'});
  await page.locator('#boot-splash').waitFor({state:'hidden'});
+ await page.locator('#view-dashboard').waitFor({state:'visible'});
+ await page.keyboard.press('Control+n');
+ await page.locator('#view-chat').waitFor({state:'visible'});
+ await page.evaluate(()=>openConversation('c',false));
  const importedGlyphs = await page.evaluate(() => Object.keys(importedIcons).map(name => {
   const svg = icon(name);
   document.body.append(svg);

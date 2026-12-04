@@ -26,6 +26,7 @@ const assert = require('node:assert/strict');
     await page.clock.install();
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.keyboard.press('Control+n');
 
     const snack = page.locator('#snackbar'), text = page.locator('#snackbar-text');
     const show = (message, source) => page.evaluate(([message, source]) => showSnackbar(message, source), [message, source]);

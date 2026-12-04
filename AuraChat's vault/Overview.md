@@ -85,7 +85,17 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
-## Ultimo aggiornamento — 30 ottobre 2026
+## Desktop 0.1.13 — 4 dicembre 2026
+
+All'avvio la **Dashboard** mostra il lavoro attivo e i consumi di questo
+computer. La **Board** segue un obiettivo dalla presa in carico alla verifica
+umana, senza creare una scheda per ogni chat aperta dall'agente. Per i flussi,
+i dati conservati e le regole di cancellazione: [[Desktop gateway - Tauri]].
+Per visibilità delle chat e badge sul telefono: [[Companion mobile - Flutter]].
+Le [schermate della 0.1.13 e il prototipo originale](<Content/Design/UIUX - Overview.md#dashboard-board-e-prototipo-super-agents>)
+sono raccolti nella guida di design.
+
+## Aggiornamento precedente — 30 ottobre 2026
 
 Push al telefono opt-in per chat: arrivano solo per chat aperte o usate dal
 telefono negli ultimi 30 minuti; scrivere dal PC le ferma. Relay Firestore più

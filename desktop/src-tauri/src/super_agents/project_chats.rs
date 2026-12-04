@@ -103,6 +103,7 @@ pub(super) async fn dispatch(runtime: &crate::agent_runs::Runtime, name: &str, a
     let tree = state.store.refreshed(&runtime.owner, &local)?;
     state.reference_access.lock().unwrap().retain_chats(&runtime.owner, &tree);
     *state.data.lock().unwrap() = tree;
+    for chat in &selection.chats { super::runtime::emit_chat(&runtime.app, &runtime.owner, &chat.id); }
     let _ = runtime.app.emit("companion-updated", json!({}));
     super::tasks::changed(&runtime.app);
     super::runtime::emit_agents(&runtime.app, &selection.chats.iter().filter_map(|chat| chat.agent_id.as_deref()).collect::<Vec<_>>());

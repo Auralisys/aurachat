@@ -46,7 +46,7 @@ const assert = require('node:assert/strict');
  await page.setViewportSize({width:1080,height:880});
  await page.evaluate(()=>{window.__restoreBlocked=false;window.__releaseRestore();});
  await page.locator('#boot-splash').waitFor({state:'hidden'});
- await page.locator('#view-chat').waitFor({state:'visible'});
+ await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();
  assert.equal(await page.locator('#btn-minimize, #btn-close, .titlebar__controls').count(),0,'Window buttons belong to the OS, not the webview');
  // A stream of resize/move notifications produces one save after it settles.
  await page.evaluate(()=>window.__windowEvents['window-geometry-changed']());

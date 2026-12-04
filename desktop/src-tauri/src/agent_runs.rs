@@ -36,6 +36,7 @@ impl AgentRuns {
 }
 #[derive(Clone)]
 pub struct Runtime {pub app:tauri::AppHandle,pub owner:String,pub conversation:String,pub execution:crate::permissions::Execution,
+    pub(crate) previous_delivery: Option<Arc<crate::super_agents::tasks::Task>>,
     /// False on the first turn of a chat created by the model, so chats cannot chain forever.
     pub spawn_chats:bool}
 impl Runtime {

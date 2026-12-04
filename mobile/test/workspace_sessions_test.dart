@@ -81,6 +81,39 @@ void workspaceSessionTests({
       tester.widget<ConversationList>(find.byType(ConversationList)).controller
           as ChatScrollController;
 
+  testWidgets(
+    'only a foreground confirmed direct chat sends its displayed read cursor',
+    (tester) async {
+      final history = sessionFixture()
+          .take(2)
+          .indexed
+          .map((m) => {...m.$2, 'sequence': m.$1})
+          .toList();
+      final fixture = SessionWorkspace(history);
+      fixture.api.unread = 2;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await fixture.mount(tester);
+      final receipt = fixture.api.controls.single;
+      expect(receipt.action, 'agent_mark_read');
+      expect(receipt.conversation, 'lia-direct');
+      expect(receipt.arguments, {
+        'message_count': 2,
+        'last_at': history.last['created_at'],
+      });
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      fixture.api.updateHistory([
+        ...history,
+        {...history.last, 'sequence': 2},
+      ]);
+      await tester.pump();
+      expect(fixture.api.controls.length, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(fixture.api.controls.last.arguments['message_count'], 3);
+      await fixture.dispose(tester);
+    },
+  );
+
   testWidgets('Workspace shows usage before any session has been folded', (
     tester,
   ) async {

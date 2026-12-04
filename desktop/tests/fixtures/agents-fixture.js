@@ -57,17 +57,44 @@
       if (!task) throw 'task_not_found';
       return clone(task);
     },
-    agent_task_review:({id, revision, decision, feedback}) => {
+    agent_task_add:({title,description,project_id,agent_id}) => {
+      if (!title.trim()) throw 'task_title_required';
+      const task={id:`manual-${objectives.length}`,manual:true,unassigned:!agent_id,agent_id:agent_id || '',title,note:description,project_id,
+        conversation_id:agent_id ? `chat-${agent_id}` : null,stage:'todo',state:'queued',revision:1,activity:{kind:'queued'},
+        plan:[],children:[],events:[],updated_at:now,created_at:now};
+      objectives.push(task);window.__emit?.('agent-tasks-changed',{});return clone(task);
+    },
+    agent_task_assign:({id,agent_id}) => {
+      const task=objectives.find(t=>t.id===id);
+      if (!task?.unassigned || !find(agent_id)) throw 'agent_not_found';
+      Object.assign(task,{unassigned:false,agent_id,conversation_id:`chat-${agent_id}`});task.revision++;
+      window.__emit?.('agent-tasks-changed',{});return clone(task);
+    },
+    agent_task_resume:({id}) => {
+      const task=objectives.find(t=>t.id===id);
+      if (!task?.interrupted) throw 'task_not_interrupted';
+      Object.assign(task,{interrupted:false,state:'running',stage:'active',activity:{kind:'working'}});task.revision++;
+      window.__emit?.('agent-tasks-changed',{});return clone(task);
+    },
+    agent_task_anchor:({id}) => {
+      const task=objectives.find(t=>t.id===id);
+      if (!task) throw 'task_not_found';
+      return {anchored:task.stage==='review',conversation_id:task.conversation_id};
+    },
+    agent_task_delete:({id}) => {
+      const index=objectives.findIndex(t=>t.id===id && t.stage==='done');
+      if (index<0) throw 'task_not_completed';
+      objectives.splice(index,1);window.__emit?.('agent-tasks-changed',{});return {deleted:true};
+    },
+    agent_task_complete:({id, revision}) => {
       const task = objectives.find(task => task.id === id);
       if (!task) throw 'task_not_found';
       if (revision !== task.revision) throw 'task_revision_conflict';
-      if (decision === 'accept' && task.state !== 'done') throw 'task_not_delivered';
-      if (decision === 'changes' && !feedback?.trim()) throw 'task_feedback_required';
+      if (task.state !== 'done' || task.stage!=='review' || task.needs_input) throw 'task_not_delivered';
       task.revision++;
-      Object.assign(task, decision === 'accept' ? {stage:'done', review:'accepted', reviewed_at:now} :
-        {stage:'todo', state:'queued', review:'changes_requested', plan:[], result:'', activity:{kind:'queued'}});
+      Object.assign(task,{stage:'done', review:'accepted', reviewed_at:now});
       task.events ||= [];
-      task.events.push({id:task.events.length + 1, task_id:id, kind:decision === 'accept' ? 'accepted' : 'changes_requested', actor:'user', body:feedback || '', created_at:now});
+      task.events.push({id:task.events.length + 1, task_id:id, kind:'accepted', actor:'user', body:'', created_at:now});
       window.__emit?.('agent-tasks-changed', {});
       return clone(task);
     },
@@ -94,6 +121,11 @@
     agent_delete:({id}) => {const a = find(id), moved = agents.filter(x => x.reports_to === id);
       moved.forEach(x => {x.reports_to = a.reports_to;});agents.splice(agents.indexOf(a), 1);changed([id, ...moved.map(x => x.id)]);return {reassigned:moved.map(x => x.id)};},
     agent_open_chat:({id, kind}) => kind === 'training' ? find(id).training_chat_id : find(id).direct_chat_id,
+    agent_mark_read:({conversation_id}) => {
+      const a = agents.find(agent => agent.direct_chat_id === conversation_id);
+      if (!a?.unread) return false;
+      a.unread = 0;changed([a.id]);return true;
+    },
     team_chat_open:() => 'team-chat',
     agents_org:() => ({nodes:agents.map(a => ({id:a.id, reports_to:a.reports_to, depth:depth(a.id),
       open_tasks:(tasks[a.id] || []).filter(t => t.from_agent === a.reports_to && ['running','queued'].includes(t.state)).length,

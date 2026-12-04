@@ -55,7 +55,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    await page.getByRole('button', {name:'Chat compact', exact:true}).first().click();
+    await page.evaluate(()=>openConversation('compact',false));
     const card = page.locator('#activity-card');
     await card.locator('.activity-row--plan').first().waitFor();
     for (const width of [1440, 320]) {

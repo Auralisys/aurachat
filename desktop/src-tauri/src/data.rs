@@ -58,6 +58,11 @@ pub struct Conversation {
     /// Super agent owning this chat; agent chats are ordinary chats and sync like the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// `agent` for a project chat opened by a Super agent, not a user chat assigned via @.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     /// `chat`, `training` or `team_management`.
     #[serde(rename = "type", default = "chat_type")]
     pub kind: String,
@@ -82,7 +87,7 @@ impl Conversation {
     pub fn new(id: &str, title: &str) -> Self {
         let now = now_millis();
         Self { id: id.into(), title: title.into(), title_state: None, model: None, linked_from: None, agent_id: None,
-            kind: chat_type(), messages: vec![], created_at: now, updated_at: now, context_tokens: 0,
+            origin: None, task_id: None, kind: chat_type(), messages: vec![], created_at: now, updated_at: now, context_tokens: 0,
             messages_loaded: true, revision: None, usage: Default::default() }
     }
 
@@ -155,6 +160,8 @@ impl ChatData {
             if let Some(state) = &c.title_state { summary["title_state"] = json!(state); }
             if let Some(parent) = &c.linked_from { summary["linked_from"] = json!(parent); }
             if let Some(agent) = &c.agent_id { summary["agent_id"] = json!(agent); }
+            if let Some(origin) = &c.origin { summary["origin"] = json!(origin); }
+            if let Some(task) = &c.task_id { summary["task_id"] = json!(task); }
             if conversations.insert(c.id.clone(), summary).is_some() { return Err("duplicate_conversation_id".into()); }
         }
         Ok(json!({"schema_version":3,"projects":projects,"project_order":self.projects.iter().map(|p| &p.id).collect::<Vec<_>>(),
@@ -355,7 +362,7 @@ mod tests {
     fn chat_link_survives_the_metadata_index() {
         let mut full:ChatData=serde_json::from_value(serde_json::json!({"projects":[{"id":"p","name":"P","source_folders":[],"conversations":[
             {"id":"parent","title":"Parent","created_at":1,"updated_at":1,"context_tokens":0},
-            {"id":"child","title":"Child","created_at":2,"updated_at":2,"context_tokens":0,"linked_from":"parent"}]}],"conversations":[]})).unwrap();
+            {"id":"child","title":"Child","created_at":2,"updated_at":2,"context_tokens":0,"linked_from":"parent","origin":"agent","task_id":"task"}]}],"conversations":[]})).unwrap();
         let stored=full.index().unwrap();
         assert_eq!(stored["conversations"]["child"]["linked_from"],"parent");
         assert!(stored["conversations"]["parent"].get("linked_from").is_none());
@@ -365,5 +372,7 @@ mod tests {
         full.find_conversation_mut("child").unwrap().title="Renamed".into();
         let rebased=ChatData::rebase(&restored,&full,&restored).unwrap();
         assert_eq!(rebased.find_conversation("child").unwrap().linked_from.as_deref(),Some("parent"));
+        let child = rebased.find_conversation("child").unwrap();
+        assert_eq!((child.origin.as_deref(), child.task_id.as_deref()), (Some("agent"), Some("task")));
     }
 }

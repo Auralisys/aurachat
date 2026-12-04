@@ -105,7 +105,7 @@ pub(crate) fn prompt(excerpt: &str, request: &str, earlier: &[(String, String)])
 
 /// Where the mention happens.
 #[derive(Clone, Copy)]
-pub(crate) struct Mention<'a> { pub app: &'a tauri::AppHandle, pub owner: &'a str, pub title: &'a str }
+pub(crate) struct Mention<'a> { pub app: &'a tauri::AppHandle, pub owner: &'a str, pub title: &'a str, pub conversation: &'a str }
 
 /// The agent is shown typing while it answers; idle (or blocked by its budget) again on drop, also
 /// when the turn is stopped. An agent busy with its own turn keeps that activity.
@@ -160,7 +160,7 @@ async fn answer_one<F: Fn(&str, &str) + Sync>(at: Mention<'_>, db: &LocalDb, cli
         _ => {}
     }
     let profile = db.read(|c| runtime::system_for(c, agent))?.ok_or("agent_not_found")?;
-    let choice = runtime::model_for(at.app, at.owner, agent)?;
+    let choice = runtime::model_for(at.app, at.owner, agent)?.in_chat(at.conversation)?;
     let typing = Typing::start(at.app, db, agent, &direct_id(agent))?;
     let answered = runtime::complete(client, &choice, vec![json!({"role": "system", "content": system(profile, at.title)}),
         json!({"role": "user", "content": prompt(context, request, earlier)})]).await;

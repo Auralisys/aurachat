@@ -349,6 +349,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   List<Map<String, dynamic>> pendingAttachments = const [];
   final libraryKey = GlobalKey<LibraryRevealState>();
   bool libraryExposed = false;
+  String? readReceipt;
   final recorder = AudioRecorder();
   Stream<double>? micLevels;
   bool micActive = false, micTranscribing = false;
@@ -686,6 +687,48 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     );
   }
 
+  void acknowledgeVisibleAgent() {
+    if (!mounted ||
+        !canWatchFromPhone ||
+        libraryVisible ||
+        libraryExposed ||
+        sessionOpen != null ||
+        (busy &&
+            requestConversation == conversationId &&
+            pendingEditIndex != null) ||
+        !editHistoryReady ||
+        messages.isEmpty ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !isDirectAgentChat(currentChat)) {
+      return;
+    }
+    final unread = agents[currentChat?['agent_id']]?['unread'];
+    if (unread is! int || unread <= 0) {
+      readReceipt = null;
+      return;
+    }
+    final chat = conversationId!, target = deviceId!;
+    final at = messages.last['created_at'];
+    final key = '$target/$chat/${messages.length}/$at/$unread';
+    if (readReceipt == key) return;
+    readReceipt = key;
+    unawaited(
+      api
+          .control(target, chat, 'agent_mark_read', {
+            'message_count': messages.length,
+            'last_at': at,
+          })
+          .then<void>(
+            (_) {},
+            onError: (Object e) {
+              if (!mounted || readReceipt != key) return;
+              debugPrint('Agent read receipt: $e');
+              readReceipt = null;
+            },
+          ),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -734,6 +777,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       push.bind(widget.user.uid);
       signalWatch();
       syncTurnActivity(force: true);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => acknowledgeVisibleAgent(),
+      );
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
   }
 
@@ -1265,9 +1312,17 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     composerFocus.requestFocus();
   }
 
-  /// Opens a Super agent's direct chat from its `agent_reply` card.
+  /// Opens a direct or project chat from a Super agent card.
   void openAgentChat(String id) {
     final known = chats.where((c) => c['id'] == id).firstOrNull;
+    if (known == null && !id.endsWith('-direct')) {
+      setState(
+        () => error = englishSessions(context)
+            ? 'This chat is no longer available.'
+            : 'Questa chat non è più disponibile.',
+      );
+      return;
+    }
     selectChat(known ?? {'id': id, 'project_id': null});
   }
 
@@ -2556,6 +2611,11 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     final activeChat = chats
         .where((c) => c['id'] == conversationId)
         .firstOrNull;
+    if (isDirectAgentChat(activeChat)) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => acknowledgeVisibleAgent(),
+      );
+    }
     final activeRequest = busy && requestConversation == conversationId;
     final visibleMessages = activeRequest && pendingEditIndex != null
         ? messages.take(pendingEditIndex!.clamp(0, messages.length))
@@ -2578,6 +2638,25 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       messages,
     );
     final shownSession = openedView ?? sessions.lastOrNull;
+    final projectChats = isDirectAgentChat(activeChat) && openedView == null
+        ? chats
+              .where(
+                (c) =>
+                    c['origin'] == 'agent' &&
+                    c['agent_id'] == activeChat?['agent_id'],
+              )
+              .toList()
+        : const <Map<String, dynamic>>[];
+    final linked = projectChats.isEmpty
+        ? const <Object?>{}
+        : {
+            for (final m in messages)
+              for (final e
+                  in (m['activity'] as List? ?? const []).whereType<Map>())
+                if (e['card'] is Map &&
+                    e['card']['type'] == 'agent_project_chat')
+                  e['card']['conversation_id'],
+          };
     final sessionCardsShown = openedView == null && sessions.isNotEmpty
         ? sessions.sublist(0, sessions.length - 1)
         : const <AgentSession>[];
@@ -2813,6 +2892,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               : libraryVisible
                               ? library()
                               : messages.isEmpty &&
+                                    projectChats.isEmpty &&
                                     !activeRequest &&
                                     activeLiveTurn == null &&
                                     (currentQueue?.drafts.isEmpty ?? true) &&
@@ -2902,6 +2982,22 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                                               ? () => editPrompt(index, message)
                                               : null,
                                         ),
+                                    for (final chat in projectChats.where(
+                                      (c) => !linked.contains(c['id']),
+                                    ))
+                                      InlineCard(
+                                        key: ValueKey(
+                                          'project-chat-${chat['id']}',
+                                        ),
+                                        event: {
+                                          'card': {
+                                            'type': 'agent_project_chat',
+                                            'conversation_id': chat['id'],
+                                            'title': chat['title'],
+                                          },
+                                        },
+                                        onOpenChat: openAgentChat,
+                                      ),
                                     if (openedView == null &&
                                         activeRequest &&
                                         pendingText != null &&

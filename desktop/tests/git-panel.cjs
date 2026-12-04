@@ -64,7 +64,7 @@ const assert=require('node:assert/strict');
     },{locales});
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    await page.getByRole('button',{name:'Git test',exact:true}).first().click();
+    await page.evaluate(()=>openConversation('c',false));
     const card=page.locator('[data-activity-focus="group:git"]');
     await page.waitForFunction(()=>document.querySelector('.git-stats')?.textContent.includes('+12'));
     assert.match(await card.innerText(),/Modifiche.*\+12.*−3/s);

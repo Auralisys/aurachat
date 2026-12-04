@@ -74,6 +74,7 @@ const assert=require('node:assert/strict');
  const locales=JSON.parse(readFileSync(resolve(root,'locales/it.json'),'utf8'));
  await page.addInitScript(initScript,{locales,warm:false,total:TOTAL});
  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('#boot-splash').waitFor({state:'hidden'});
+ await page.keyboard.press('Control+n');
  const shots=resolve(__dirname,'../../.artifact/chat-alignment');mkdirSync(shots,{recursive:true});
  // Con il modello assente non parte alcun caricamento: il microfono resta cliccabile e apre le impostazioni.
  assert.equal(await page.evaluate(()=>window.__calls.some(c=>c.cmd==='prepare_speech_model')),false);
@@ -408,6 +409,7 @@ const assert=require('node:assert/strict');
  micPage.on('pageerror',e=>errors.push(e.message));
  await micPage.addInitScript(initScript,{locales,warm:true,total:TOTAL});
  await micPage.goto(`http://127.0.0.1:${server.address().port}/`);await micPage.locator('#boot-splash').waitFor({state:'hidden'});
+ await micPage.keyboard.press('Control+n');
  await micPage.waitForFunction(()=>window.__finishPrepare);
  assert.equal(await micPage.evaluate(()=>voice.loading),true);
  assert.equal(await micPage.locator('#composer-mic').isDisabled(),true);

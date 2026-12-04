@@ -30,7 +30,7 @@ const {readFileSync}=require('node:fs');const {resolve}=require('node:path');con
       }
       window.__data=next;return structuredClone(next);
     };
-    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){window.__events[name]=fn;return()=>{};}})},core:{invoke:async(cmd,args)=>{
+    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){const prior=window.__events[name];window.__events[name]=e=>Promise.all([prior?.(e),fn(e)]);return()=>{};}})},core:{invoke:async(cmd,args)=>{
       if(cmd==='get_locale')return JSON.stringify(locales);
       if(['get_config','get_local_config'].includes(cmd))return config;
       if(['get_data','refresh_data'].includes(cmd))return structuredClone(window.__data);

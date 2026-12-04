@@ -22,6 +22,7 @@ const agents = <String, Map<String, dynamic>>{
     'avatar_text': 'LI',
     'avatar_color': '#3F7BE0',
     'position': 2,
+    'active_chat_ids': ['active'],
   },
   'rod': {
     'id': 'rod',
@@ -173,6 +174,20 @@ void main() {
             chats: const [
               {'id': 'lia-direct', 'title': 'Lia', 'agent_id': 'lia'},
               {'id': 'lia-pr', 'title': 'PR 42', 'agent_id': 'lia'},
+              {
+                'id': 'active',
+                'title': 'In progetto',
+                'agent_id': 'lia',
+                'origin': 'agent',
+                'project_id': 'p',
+              },
+              {
+                'id': 'closed',
+                'title': 'Figlia chiusa',
+                'agent_id': 'lia',
+                'origin': 'agent',
+                'project_id': 'p',
+              },
               {'id': 'rod-direct', 'title': 'Rodrigo', 'agent_id': 'rod'},
               {'id': 'team', 'title': 'Team', 'type': 'team_management'},
               {'id': 'plain', 'title': 'Chat libera'},
@@ -195,6 +210,8 @@ void main() {
     expect(find.text('Revisioni'), findsOneWidget);
     expect(find.text('Chat non ancora disponibile'), findsOneWidget);
     expect(find.text('PR 42'), findsOneWidget, reason: 'once, under Lia');
+    expect(find.text('In progetto'), findsOneWidget);
+    expect(find.text('Figlia chiusa'), findsNothing);
     expect(find.text('Team'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('agent-lia')));
@@ -212,10 +229,14 @@ void main() {
   testWidgets('cards show their title/text fallback in the turn', (
     tester,
   ) async {
+    tester.platformDispatcher.localeTestValue = const Locale('it');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    String? opened;
     await show(
       tester,
-      const TurnHistory(
-        message: {
+      TurnHistory(
+        onOpenAgentChat: (id) => opened = id,
+        message: const {
           'role': 'assistant',
           'content': 'Prima. Dopo.',
           'activity': [
@@ -240,6 +261,16 @@ void main() {
               'offset': 7,
               'card': {'title': 'Senza id'},
             },
+            {
+              'kind': 'card',
+              'id': 'p3',
+              'offset': 7,
+              'card': {
+                'type': 'agent_project_chat',
+                'title': 'Figlia chiusa',
+                'conversation_id': 'closed',
+              },
+            },
           ],
         },
       ),
@@ -248,6 +279,8 @@ void main() {
     expect(find.text('Tre file, nessun rischio.'), findsOneWidget);
     expect(find.text('Fatto.'), findsOneWidget);
     expect(find.text('Senza id'), findsNothing);
+    await tester.tap(find.text('Apri chat'));
+    expect(opened, 'closed');
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('card-c1'))).dy,
       lessThan(tester.getTopLeft(find.byKey(const ValueKey('card-c2'))).dy),

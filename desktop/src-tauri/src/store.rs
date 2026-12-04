@@ -228,7 +228,7 @@ pub fn read_tree(c: &Connection) -> rusqlite::Result<ChatData> {
     }
     let mut standalone = Vec::new();
     let mut statement = c.prepare("SELECT id, project_id, agent_id, type, title, title_state, model, linked_from, created_at, updated_at,
-        context_tokens, usage, revision FROM conversations WHERE deleted_at IS NULL ORDER BY position, created_at DESC, id")?;
+        context_tokens, usage, revision, origin, task_id FROM conversations WHERE deleted_at IS NULL ORDER BY position, created_at DESC, id")?;
     let rows = statement.query_map([], |r| {
         let usage: Option<String> = r.get(11)?;
         let mut conversation = Conversation::new(&r.get::<_, String>(0)?, &r.get::<_, String>(4)?);
@@ -238,6 +238,7 @@ pub fn read_tree(c: &Connection) -> rusqlite::Result<ChatData> {
         conversation.context_tokens = r.get::<_, i64>(10)? as u64;
         conversation.usage = usage.and_then(|u| serde_json::from_str(&u).ok()).unwrap_or_default();
         conversation.revision = Some(r.get::<_, i64>(12)?.to_string());
+        conversation.origin = r.get(13)?; conversation.task_id = r.get(14)?;
         conversation.messages_loaded = false;
         Ok((r.get::<_, Option<String>>(1)?, conversation))
     })?;
@@ -281,21 +282,21 @@ pub fn apply_index(tx: &Connection, desired: &ChatData) -> Result<(), String> {
     for (project, c) in placed {
         let position = { let next = positions.entry(project).or_default(); *next += 1; *next - 1 };
         let old_project = current.project_of(&c.id).map(|p| p.id.as_str());
-        let metadata = |c: &Conversation| (c.title.clone(), c.title_state.clone(), c.model.clone(), c.linked_from.clone(), c.agent_id.clone(), c.kind.clone(), c.created_at, c.updated_at, c.context_tokens);
+        let metadata = |c: &Conversation| (c.title.clone(), c.title_state.clone(), c.model.clone(), c.linked_from.clone(), c.agent_id.clone(), c.kind.clone(), c.created_at, c.updated_at, c.context_tokens, c.origin.clone(), c.task_id.clone());
         match current.find_conversation(&c.id) {
             Some(old) if metadata(old) == metadata(c) && old_project == project => {
                 sql(tx.execute("UPDATE conversations SET position=?2 WHERE id=?1", params![c.id, position]))?;
                 continue;
             }
             Some(_) => { sql(tx.execute("UPDATE conversations SET project_id=?2, agent_id=?3, type=?4, title=?5, title_state=?6, model=?7, linked_from=?8,
-                created_at=?9, updated_at=?10, context_tokens=?11, position=?12 WHERE id=?1",
-                params![c.id, project, c.agent_id, c.kind, c.title, c.title_state, c.model, c.linked_from, c.created_at as i64, c.updated_at as i64, c.context_tokens as i64, position]))?; }
+                created_at=?9, updated_at=?10, context_tokens=?11, position=?12, origin=coalesce(?13,origin), task_id=coalesce(?14,task_id) WHERE id=?1",
+                params![c.id, project, c.agent_id, c.kind, c.title, c.title_state, c.model, c.linked_from, c.created_at as i64, c.updated_at as i64, c.context_tokens as i64, position, c.origin, c.task_id]))?; }
             None => {
                 let tombstoned: bool = sql(tx.query_row("SELECT count(*) FROM conversations WHERE id=?1", [&c.id], |r| r.get::<_, i64>(0)))? > 0;
                 if tombstoned { return Err("conversation_not_found".into()); }
-                sql(tx.execute("INSERT INTO conversations(id,project_id,agent_id,type,title,title_state,model,linked_from,created_at,updated_at,context_tokens,position,writer_device)
-                    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-                    params![c.id, project, c.agent_id, c.kind, c.title, c.title_state, c.model, c.linked_from, c.created_at as i64, c.updated_at as i64, c.context_tokens as i64, position, crate::companion::identity().0]))?;
+                sql(tx.execute("INSERT INTO conversations(id,project_id,agent_id,type,title,title_state,model,linked_from,created_at,updated_at,context_tokens,position,writer_device,origin,task_id)
+                    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                    params![c.id, project, c.agent_id, c.kind, c.title, c.title_state, c.model, c.linked_from, c.created_at as i64, c.updated_at as i64, c.context_tokens as i64, position, crate::companion::identity().0, c.origin, c.task_id]))?;
             }
         }
         enqueue(tx, &format!("conversation:{}", c.id))?;
@@ -329,6 +330,26 @@ pub fn write_messages(tx: &Connection, id: &str, messages: &[ChatMessage]) -> Re
         (a, b) => a.or(b),
     };
     if changed.is_empty() && rewrite.is_none() { return Ok(false); }
+    if let Some(agent) = id.strip_suffix("-direct") {
+        let incoming = |m: &ChatMessage| m.role == "assistant" || m.author.is_some();
+        let mut cut = existing.len().min(messages.len());
+        for &i in changed.iter().take_while(|&&i| i < existing.len()) {
+            let old: ChatMessage = serde_json::from_str(&existing[i]).map_err(|e| e.to_string())?;
+            let new = &messages[i];
+            // Metadata edits (feedback, closing a session) are not new messages.
+            if old.created_at != new.created_at || old.role != new.role || old.content != new.content {
+                cut = i;
+                break;
+            }
+        }
+        let old = existing[cut..].iter().map(|b| serde_json::from_str::<ChatMessage>(b).map(|m| i64::from(incoming(&m))))
+            .sum::<Result<i64, _>>().map_err(|e| e.to_string())?;
+        let new = messages[cut..].iter().filter(|m| incoming(m)).count() as i64;
+        if (old != 0 || new != 0) && sql(tx.execute("UPDATE agents SET unread=max(0,unread-?3)+?4
+            WHERE id=?1 AND direct_chat_id=?2 AND deleted_at IS NULL", params![agent, id, old, new]))? > 0 {
+            enqueue(tx, &format!("agent:{agent}"))?;
+        }
+    }
     let (mut epoch, remote_epoch, rewritten_from): (i64, i64, Option<i64>) = sql(tx.query_row(
         "SELECT epoch, remote_epoch, rewritten_from FROM conversations WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
     let mut from = rewritten_from;

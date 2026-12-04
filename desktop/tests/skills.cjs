@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.keyboard.press('Control+n');
     const input = page.locator('#composer-input'), chooser = page.locator('#skill-chooser');
     const options = page.locator('#skill-options [role=option]'), status = page.locator('#skill-status');
     const skill = (name, description = '', root = 0, base = '.agents') => ({name,description,root,path:`${base}/skills/${name}/SKILL.md`});

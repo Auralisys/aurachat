@@ -9,11 +9,13 @@ use tauri::Manager;
 mod validate;
 mod org;
 mod agents;
+pub(crate) use agents::mark_read;
 mod profile;
 mod memory;
 mod mandates;
 mod messages;
 mod project_chats;
+mod board;
 pub(crate) mod tasks;
 pub(crate) mod mentions;
 pub(crate) mod assign;
@@ -76,6 +78,8 @@ CREATE TABLE IF NOT EXISTS agent_tasks(
   review TEXT NOT NULL DEFAULT 'pending', revision INTEGER NOT NULL DEFAULT 1,
   plan TEXT NOT NULL DEFAULT '[]', activity TEXT NOT NULL DEFAULT '{"kind":"idle"}',
   result TEXT NOT NULL DEFAULT '', reviewed_at INTEGER,
+  estimate_minutes INTEGER, active_ms INTEGER NOT NULL DEFAULT 0, active_since INTEGER,
+  title_state TEXT NOT NULL DEFAULT 'ready',
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS agent_tasks_agent ON agent_tasks(agent_id, state, created_at);
 CREATE TABLE IF NOT EXISTS agent_task_events(
@@ -252,13 +256,14 @@ pub fn syncs(kind: &str) -> bool { kind == "agent" }
 /// Identity document of an agent as phones see it (never profile, memory or journal content), and
 /// whether the agent was deleted.
 pub(crate) fn identity_doc(db: &crate::localdb::LocalDb, id: &str) -> Result<Option<(serde_json::Value, bool)>, String> {
-    db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at, activity, avatar_url
+    db.read(|c| c.query_row("SELECT name, role, avatar_text, avatar_color, reports_to, state, position, last_used_at, created_at, updated_at, deleted_at, activity, avatar_url, unread
         FROM agents WHERE id=?1", [id], |r| {
         let activity = parse_json(&r.get::<_, String>(11)?);
         Ok((serde_json::json!({"name":r.get::<_, String>(0)?,"role":r.get::<_, String>(1)?,
         "avatar_text":r.get::<_, String>(2)?,"avatar_color":r.get::<_, String>(3)?,"avatar_url":r.get::<_, String>(12)?,"reports_to":r.get::<_, Option<String>>(4)?,
         "state":r.get::<_, String>(5)?,"position":r.get::<_, i64>(6)?,"last_used_at":r.get::<_, i64>(7)?,"created_at":r.get::<_, i64>(8)?,
-        "updated_at":r.get::<_, i64>(9)?,"activity":runtime::activity_summary(&activity)}), r.get::<_, Option<i64>>(10)?.is_some()))
+        "updated_at":r.get::<_, i64>(9)?,"activity":runtime::activity_summary(&activity),"unread":r.get::<_, i64>(13)?,
+        "active_chat_ids":agents::active_project_chats(c, id)?}), r.get::<_, Option<i64>>(10)?.is_some()))
     }).optional())
 }
 

@@ -11,6 +11,27 @@ Copilot**, su tema scuro e palette **Auralisys**. Poche informazioni, ma fatte
 bene: niente pannelli densi, una sola azione principale per schermo, molto
 respiro.
 
+## Dashboard, Board e prototipo Super agents
+
+La Dashboard risponde a «chi sta lavorando adesso?»; la Board a «cosa mi resta
+da verificare?». Entrambe usano una card per elemento. L'avatar identifica lo
+stesso agente in entrambe le viste e nella sidebar: foto o sigla del profilo,
+colore e anello di attività. I tre puntini accanto allo stato testuale non
+sostituiscono l'anello. Il chevron di navigazione resta a destra della label
+con spazio dal bordo.
+
+![Dashboard 0.1.13: tre riepiloghi e due grafici giornalieri](Riferimenti/dashboard-0.1.13.png)
+
+![Board 0.1.13: attesa di una risposta distinta dalla consegna pronta](Riferimenti/board-0.1.13.png)
+
+Queste due immagini mostrano il frontend desktop con dati di prova, non un
+account reale. Il [prototipo interattivo originale](Riferimenti/super-agent-anteprima/super-agent-anteprima.html)
+si apre localmente nel browser: le otto tavole illustrano sidebar e chat
+diretta, elenco agenti, organigramma, stati, addestramento, piano e domande,
+pannello a schede e notifiche. Non rappresentano tutte funzioni della Dashboard.
+Per il confronto con la shell di partenza: [sidebar estesa](Riferimenti/desktop-shell-sidebar.png)
+e [compressa](Riferimenti/desktop-shell-sidebar-compressa.png).
+
 ## Principi
 
 - **Poche informazioni, ben fatte.** Mostrare solo ciò che serve alla decisione

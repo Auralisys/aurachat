@@ -24,10 +24,15 @@ function chatStatus(id) {
   return {kind,label,description};
 }
 
+function chatViewVisible() {
+  const view = $('#view-chat');
+  return !view.hidden && !view.closest('[inert]');
+}
+
 function isViewingConversation(id) {
   return !!id && id === state.activeConversationId && !state.loadingConversation && !state.conversationLoadFailed
     && !state.runs.get(id)?.awaitingHistory
-    && !document.hidden && document.hasFocus() && !$('#view-chat').hidden && !$('.app').inert;
+    && !document.hidden && document.hasFocus() && chatViewVisible();
 }
 
 function markConversationRead(id = state.activeConversationId) {
@@ -41,12 +46,19 @@ function markConversationFinished(id) {
 }
 
 function acknowledgeVisibleChat() {
+  window.saAgents?.acknowledgeRead();
   if (markConversationRead()) renderSidebar();
 }
 
 function setupChatReadStatus() {
   window.addEventListener('focus', acknowledgeVisibleChat);
   document.addEventListener('visibilitychange', acknowledgeVisibleChat);
+  const displayed = new MutationObserver(() => {
+    reportViewingChat(state.activeConversationId);
+    if (chatViewVisible()) acknowledgeVisibleChat();
+  });
+  displayed.observe($('#view-chat'),{attributes:true,attributeFilter:['hidden']});
+  for (const container of [$('.app'),$('.main')]) displayed.observe(container,{attributes:true,attributeFilter:['inert']});
 }
 
 function appendChatTree(container, chats, section, projectOf, limit = chats.length) {

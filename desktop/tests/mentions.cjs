@@ -36,6 +36,7 @@ const assert = require('node:assert/strict');
     }, {locales});
     await page.goto(pathToFileURL(resolve(__dirname, '../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
+    await page.keyboard.press('Control+n');
     const input = page.locator('#composer-input'), chooser = page.locator('#mention-chooser');
     const options = page.locator('#mention-options [role=option]'), status = page.locator('#mention-status');
     const file = (relative, root = 'C:\\work\\proj') => ({path:`${root}\\${relative.replaceAll('/', '\\')}`, name:relative.split('/').at(-1), relative});

@@ -468,6 +468,22 @@ Verifica del 3 dicembre 2026: `flutter analyze --no-pub` pulito,
 superati anche sull'emulatore Android, con nove screenshot di fixture.
 Non verificati: `close_session` contro un PC reale, iOS e telefoni fisici.
 
+## Chat di lavoro e badge tra dispositivi — 4 dicembre 2026
+
+Progetti e Recenti non mostrano le chat di progetto create e ancora gestite
+da un agente. Restano visibili le chat personali affidate con `@` e quelle
+restituite all'utente. Le figlie attive sono accessibili sotto l'agente;
+la card `agent_project_chat` nella diretta riapre la conversazione anche dopo
+la consegna (`mobile/lib/app.dart:2657`, `mobile/lib/turn_history.dart:456`).
+
+Il badge della diretta non si azzera solo perché è arrivata una notifica.
+Il companion in primo piano invia `agent_mark_read` per i messaggi mostrati
+al gateway selezionato (`mobile/lib/app.dart:717`). Il desktop confronta
+lunghezza e ultimo timestamp prima di aggiornare la ricevuta
+(`desktop/src-tauri/src/super_agents/agents.rs:287`): un messaggio arrivato
+nel frattempo rimane non letto. Dashboard, Board e registro dei consumi
+restano desktop; la 0.1.13 non è una nuova distribuzione Flutter.
+
 ## Tabelle nei messaggi — 3 dicembre 2026
 
 - Le tabelle markdown delle risposte e della cronologia dei turni diventano una

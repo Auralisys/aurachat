@@ -9,7 +9,7 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
     window.__data={projects:[],conversations:[chat('a','Ricerca A',3),chat('b','Chat B',2)]};window.__pending={};window.__calls=[];window.__events={};
     const conversation=(data,id)=>[...data.conversations,...data.projects.flatMap(project=>project.conversations)].find(c=>c.id===id);
     const config={firebase_auth_set:true,api_key_set:true,models:['demo'],active_model:'demo'};
-    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){window.__events[name]=fn;return()=>{};}})},core:{invoke:async(cmd,args)=>{
+    window.__TAURI__={window:{getCurrentWindow:()=>({async listen(name,fn){const prior=window.__events[name];window.__events[name]=e=>Promise.all([prior?.(e),fn(e)]);return()=>{};}})},core:{invoke:async(cmd,args)=>{
       window.__calls.push({cmd,args});
       if(cmd==='get_locale')return JSON.stringify(locales);
       if(['get_config','get_local_config'].includes(cmd))return config;

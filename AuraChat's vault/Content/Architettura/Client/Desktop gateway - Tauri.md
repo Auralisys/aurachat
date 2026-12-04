@@ -2411,6 +2411,19 @@ l'ultimo aggiustamento CSS le due suite mirate passano; passano anche tutte le
 15 suite UI di regressione eseguite (`agents-*.cjs`, `chat-reading.cjs`,
 `chat-tools.cjs`, `ui-smoke.cjs`, `permissions.cjs`, `usage-panel.cjs`).
 
+### Dashboard e consumi del desktop — 4 dicembre 2026
+
+Dopo accesso e configurazione la Dashboard apre tre elenchi: attività in
+corso, agenti attivi e chat in esecuzione su questo PC. Un collegamento a una
+chat ha precedenza. Token e costo stimato hanno due grafici giornalieri e
+una tabella, filtrabili per progetto, agente e periodo (7/30/90 giorni).
+`desktop/src-tauri/src/usage.rs:9` definisce `daily_usage`: un aggregato
+per giorno locale, endpoint, modello, progetto e agente, nel DB dell'account.
+Si contano le risposte del provider, incluse le operazioni accessorie, senza
+ricostruire il passato dai totali delle chat. Il registro conserva 90 giorni:
+«non registrato», costo sconosciuto e zero sono tre casi distinti. Non è un
+estratto conto del provider né un totale condiviso tra PC.
+
 ### Attività: obiettivi, deleghe e revisione umana
 
 `super_agents/tasks.rs` estende gli `agent_tasks` esistenti, senza un secondo
@@ -2430,26 +2443,48 @@ dettaglio contiene la famiglia e la cronologia.
 Lo stato di esecuzione resta distinto dalla revisione: `done` significa
 consegnato, non accettato. Solo `review=accepted` porta in **Completate**.
 Checklist incomplete o deleghe ancora aperte impediscono la consegna;
-fallimenti e annullamenti rimangono riconoscibili. Un feedback umano rimette
-in coda lo stesso obiettivo; i tentativi figli precedenti sono marcati
-`superseded`, mantenendo i loro esiti invece di trasformarli in successi.
+fallimenti e annullamenti rimangono riconoscibili. **Apri chat** sulla consegna
+seleziona l'obiettivo da correggere, anche se la diretta ne contiene più di
+uno. Senza selezione, un nuovo turno umano riprende l'ultima consegna non
+accettata se non c'è già lavoro attivo. `task_update` con `new_task:true`
+distingue una nuova richiesta: non sostituisce il risultato precedente.
 
-I comandi Tauri `agent_tasks_list`, `agent_task_get` e `agent_task_review`
-servono il read model e la revisione. Quest'ultima richiede attore utente,
-ID e revisione esatti; il feedback viene recapitato alla chat responsabile.
+**Aggiungi attività** accetta titolo, descrizione, progetto e agente (solo il
+titolo è obbligatorio). Senza agente resta in **Da fare**. Gli obiettivi
+generati ricevono titolo fino a 60 caratteri e stima dal modello selezionato;
+quelli manuali mantengono il titolo dell'utente e vengono stimati alla presa
+in carico. Il tempo effettivo non include attese, intervalli a PC spento
+o due volte lo stesso intervallo se due figlie lavorano in parallelo.
+
+`agent_tasks_list` e `agent_task_get` leggono Board e dettaglio. Le azioni
+utente sono `agent_task_add`, `agent_task_assign`, `agent_task_anchor`,
+`agent_task_resume`, `agent_task_complete` e `agent_task_delete`. Solo
+**Completato** accetta la revisione mostrata. Gli interrotti attendono
+**Riprendi**. Dopo sette giorni dall'accettazione si applica la stessa
+cancellazione del pulsante **Elimina**: famiglia ed eventi del task e chat
+di lavoro nascoste collegate, mai chat di origine, personali o rilasciate.
+Vedi `desktop/src-tauri/src/super_agents/tasks.rs:206`, `:522`, `:662` e `:728`.
 `agent-tasks-changed`, `agents-changed` e `companion-updated` aggiornano la UI.
 Richieste asincrone e bozze sono isolate per account.
 
-`agent-tasks.js` / `agent-tasks.css` implementano sidebar, Kanban, elenco,
-ricerca e filtri. L'header riusa `section-actions`, **Tutte** e un `picker`
-con pulsante **+**: selezionare un agente apre la chat diretta per scrivere la
-richiesta, senza inviarla automaticamente. Non crea card dimostrative.
+`agent-tasks.js` / `agent-tasks.css` implementano sidebar, Board, elenco,
+ricerca e filtri. Le quattro colonne non accettano trascinamento. Un'attività
+che richiede una risposta può comparire in **Da verificare** ma non può essere
+accettata come se fosse già consegnata.
 `agentAvatar` conserva gradienti, sigle e foto reali; anello e indicatore di
 attesa dipendono dall'attività dell'incarico, non dall'attività globale.
 Il drawer modale si sovrappone da destra, preservando scroll, bozza, focus e tab.
 I conflitti di revisione richiedono una rilettura esplicita prima di inviare.
 
 ### Pulizia proposta dagli agenti
+
+È un flusso distinto dalla rimozione di un'attività completata. Le chat
+aperte con `open_project_chat` vengono salvate con `origin='agent'`, `task_id`
+e la propria esecuzione nella stessa transazione
+(`desktop/src-tauri/src/super_agents/tools.rs:346`). Spariscono da Progetti e
+Recenti; mentre sono attive compaiono sotto l'agente e dopo la consegna restano
+apribili dalla card in chat e dal dettaglio dell'attività. Le chat dell'utente
+affidate con `@` restano al loro posto.
 
 `super_agents/project_chats.rs` aggiunge `list_project_chats` (pagine di 50,
 con indicazione dei task e dello stato occupato) e `delete_project_chats`.

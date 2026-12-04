@@ -311,12 +311,9 @@ function grillSharedStatus(status) {
     const ticks = grillPanelEl('span', `ticks${status.ticks === 'done' ? ' is-done' : ''}`);
     ticks.append(agentGlyph(status.ticks === 'sent' ? 'check' : 'checks', 'ui-icon gi'));
     line.append(ticks);
-  } else if (status.spin) line.append(grillPanelEl('span', 'spin'));
-  else if (status.glyph) line.append(agentGlyph(status.glyph, 'gi'));
+  } else if (status.glyph) line.append(agentGlyph(status.glyph, 'gi'));
   text.textContent = status.text;
-  if (status.typing) {
-    const dots = grillPanelEl('span', 'agent-dots');dots.append(grillPanelEl('i'), grillPanelEl('i'), grillPanelEl('i'));text.append(dots);
-  }
+  if (status.dots) text.append(agentDots());
   line.append(text);
   return line;
 }
@@ -327,22 +324,19 @@ function grillTeamStatus(agent) {
   const status = agentStatus(agent), last = agent.last_message;
   const line = grillPanelEl('span', 'cm__st');
   const text = grillPanelEl('span', 'txt');
-  if (last?.from === 'user' && (!status || ['accent', 'muted'].includes(status.tone)) && !status?.typing) {
+  if (last?.from === 'user' && (!status || ['accent', 'muted'].includes(status.tone)) && agent.activity?.kind !== 'typing') {
     const ticks = grillPanelEl('span', `ticks${last.ticks === 'done' ? ' is-done' : ''}`);ticks.append(grillIcon('checks'));
     text.textContent = planText('panel.team.you_said', {text:last.text});
     line.append(ticks, text);
     return line;
   }
   if (!status) {text.textContent = last?.text || '';line.append(text);return line;}
-  line.classList.toggle('st-typing', !!status.typing || status.tone === 'accent');
+  line.classList.toggle('st-typing', status.tone === 'accent');
   line.classList.toggle('st-wait', status.tone === 'warning');
   line.classList.toggle('st-err', status.tone === 'danger');
-  if (status.spin) line.append(grillPanelEl('span', 'spin'));
-  else if (status.glyph) line.append(agentGlyph(status.glyph, 'gi'));
+  if (status.glyph) line.append(agentGlyph(status.glyph, 'gi'));
   text.textContent = status.text;
-  if (status.typing) {
-    const dots = grillPanelEl('span', 'agent-dots');dots.append(grillPanelEl('i'), grillPanelEl('i'), grillPanelEl('i'));text.append(dots);
-  }
+  if (status.dots) text.append(agentDots());
   line.append(text);
   return line;
 }
@@ -499,13 +493,13 @@ function grillCtxNow(agent, detail, working) {
   const status = agentStatus(agent), last = agent.last_message;
   const strong = grillPanelEl('strong');
   let note = '';
-  if (last?.from === 'user' && (!status || ['accent', 'muted'].includes(status.tone)) && !status?.typing) {
+  if (last?.from === 'user' && (!status || ['accent', 'muted'].includes(status.tone)) && agent.activity?.kind !== 'typing') {
     strong.append(grillIcon('checks', 'gi s-open'), planText('panel.team.you_said', {text:last.text}));
     note = planText(last.ticks === 'taken' || last.ticks === 'done' ? 'panel.ctx.note_read' : 'panel.ctx.note_sent', {time:grillPanelTime(last.at)});
   } else if (status) {
-    if (status.spin) strong.append(grillPanelEl('span', 'spin'));
-    else strong.append((status.glyph ? agentGlyph : grillIcon)(status.glyph || 'msg', `gi ${status.tone === 'warning' ? 's-warn' : status.tone === 'accent' ? 's-open' : status.tone === 'danger' ? 's-err' : 's-todo'}`));
+    if (!status.dots) strong.append((status.glyph ? agentGlyph : grillIcon)(status.glyph || 'msg', `gi ${status.tone === 'warning' ? 's-warn' : status.tone === 'accent' ? 's-open' : status.tone === 'danger' ? 's-err' : 's-todo'}`));
     strong.append(status.text);
+    if (status.dots) strong.append(agentDots());
     const kind = agent.state !== 'active' ? 'paused' : agent.activity?.kind;
     if (kind === 'waiting') note = t('panel.ctx.note_waiting');
     else if (kind === 'paused') note = t('panel.ctx.note_paused');

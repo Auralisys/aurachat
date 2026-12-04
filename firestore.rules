@@ -87,6 +87,8 @@ service cloud.firestore {
       return d.keys().size() <= 48
         && nullableText(d, c, 'project_id', 256)
         && nullableText(d, c, 'agent_id', 256)
+        && (!c.hasAny(['origin']) || d.get('origin', null) in [null, 'agent'])
+        && nullableText(d, c, 'task_id', 256)
         && text(d, c, 'type', 64)
         && nullableText(d, c, 'linked_from', 256)
         && nullableText(d, c, 'title', 8192)

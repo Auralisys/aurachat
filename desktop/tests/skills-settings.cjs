@@ -38,7 +38,7 @@ const assert = require('node:assert/strict');
     },{strings});
     await page.goto(pathToFileURL(resolve(__dirname,'../ui/index.html')).href);
     await page.locator('#boot-splash').waitFor({state:'hidden'});
-    assert.equal(await page.locator('#view-chat').isVisible(),true,JSON.stringify(errors));
+    assert.equal(await page.locator('#btn-settings').isVisible(),true,JSON.stringify(errors));
     await page.click('#btn-settings');await page.click('[data-settings-tab=skills]');
     const rows=page.locator('#skills-installed .skill-setting-row');
     await rows.first().waitFor();assert.equal(await rows.count(),1);

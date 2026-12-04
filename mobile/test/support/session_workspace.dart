@@ -66,6 +66,7 @@ class SessionCompanion extends Fake implements Companion {
   Completer<Json>? closeReply;
   Map<String, Json> projectFixtures = {}, extraChats = {};
   String? avatarUrl;
+  int unread = 0;
 
   Json get chat => {
     'id': id,
@@ -112,6 +113,7 @@ class SessionCompanion extends Fake implements Companion {
         'avatar_text': 'L',
         'avatar_color': '#9b7aff',
         'avatar_url': avatarUrl,
+        'unread': unread,
       },
     }),
   );
@@ -145,6 +147,7 @@ class SessionCompanion extends Fake implements Companion {
       action: action,
       arguments: arguments,
     ));
+    if (action == 'agent_mark_read') return {'read': true};
     if (action != 'close_session') throw StateError('Unexpected $action');
     return closeReply?.future ?? Future.value({});
   }
