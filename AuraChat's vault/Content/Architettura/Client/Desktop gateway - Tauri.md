@@ -2664,7 +2664,9 @@ chiusura a mano piega subito.
 tra due pezzi di testo dello stesso turno, se sono almeno due, diventano una
 sola card `.turn-shells` con i bordi delle card dietro (fino a due),
 «N comandi», l'ultimo comando e «N con errore». Aperta, elenca i terminali,
-ciascuno chiuso e apribile da solo. I comandi in corso restano fuori con
+ciascuno chiuso e apribile da solo. La lista `.turn-shells__list` è una griglia
+a una colonna `minmax(0,1fr)`: senza, un comando lungo la allargava oltre la
+colonna della chat invece di troncarsi con «…». I comandi in corso restano fuori con
 l'output live; un comando fallito non resta più aperto da solo.
 
 **Dati vecchi dopo la chiusura delle chat.** Con tutte le chat chiuse, la chat

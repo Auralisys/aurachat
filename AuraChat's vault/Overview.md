@@ -100,7 +100,8 @@ Impostazioni → MCP con «Installa in Chrome» e si aggiorna da sola. Il titolo
 Dashboard non mostra più il riquadro di focus all'avvio. La sessione della
 chat diretta di un Super agent si chiude da sola quando supera circa 40K token,
 così il modello non allucina sulle chat lunghissime; i comandi finiti di un
-turno si impilano in una sola card; dopo «Chiudi sessione» non ricompaiono
+turno si impilano in una sola card, che aperta resta larga quanto il testo
+della chat; dopo «Chiudi sessione» non ricompaiono
 più il vecchio obiettivo, il suo piano e le chat già concluse in «Chat che
 segue». Dettagli in [[Desktop gateway - Tauri]].
 

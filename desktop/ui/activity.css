@@ -219,7 +219,7 @@
 .turn-shells__failed:empty { display:none; }
 .turn-shells > summary > .ui-icon:last-child { width:14px; height:14px; color:var(--c-text-muted); transition:transform 160ms ease-out; }
 .turn-shells[open] > summary > .ui-icon:last-child { transform:rotate(180deg); }
-.turn-shells__list { display:grid; gap:6px; margin-top:6px; }
+.turn-shells__list { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin-top:6px; }
 .turn-shells__list > .turn-shell { margin:0; }
 @media (prefers-reduced-motion:reduce) { .turn-shells::before,.turn-shells::after,.turn-shells > summary,.turn-shells > summary > .ui-icon:last-child { transition:none; } }
 .activity-agents-summary { display:flex; flex-direction:column; gap:6px; width:calc(100% + 16px); margin:2px -8px 0; padding:8px; border-radius:8px; color:var(--c-text-muted); font-size:13px; text-align:left; transition:background-color 140ms ease-out; }

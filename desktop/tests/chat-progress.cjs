@@ -157,6 +157,12 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
  await stack.locator('summary').first().click();
  assert.equal(await stack.locator('.turn-shell').nth(1).isVisible(),true);
  assert.equal(await page.locator('#messages .turn-shell[open]').count(),0);
+ // A long command stays inside the chat column, like the text.
+ assert.equal(await stack.evaluate(node=>{
+   node.querySelector('.turn-shell__command').textContent='python -c "from pypdf import PdfReader; r=PdfReader(\'C:/Users/lofio/Desktop/Corso ale/Dispense/01 - Considerazioni introduttive.pdf\')"'.repeat(3);
+   const right=node.getBoundingClientRect().right;
+   return [...node.querySelectorAll('.turn-shell')].every(card=>card.getBoundingClientRect().right<=right+0.5);
+ }),true);
  await page.screenshot({path:resolve(shots,'shell-stack-open.png')});
  await page.evaluate(()=>renderMessages());
  assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shells[open] .turn-shell[data-status="failed"]:not([open])').count(),1);
