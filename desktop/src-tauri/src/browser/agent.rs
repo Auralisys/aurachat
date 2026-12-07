@@ -112,7 +112,7 @@ fn usable(page: &PageState, owner: &str) -> bool {
     page.owner == owner && page.shared && !page.sensitive
 }
 
-fn address(text: Option<&str>) -> Result<Url, String> {
+pub(crate) fn address(text: Option<&str>) -> Result<Url, String> {
     let text = text.ok_or("browser_invalid_url")?.trim();
     if text.is_empty() || text.len() > MAX_INPUT {
         return Err("browser_invalid_url".into());
@@ -121,7 +121,7 @@ fn address(text: Option<&str>) -> Result<Url, String> {
     if allowed(&url) { Ok(url) } else { Err("browser_blocked_url".into()) }
 }
 
-fn script(command: &Value) -> String {
+pub(crate) fn script(command: &Value) -> String {
     format!("({SCRIPT}\n)({command})")
 }
 

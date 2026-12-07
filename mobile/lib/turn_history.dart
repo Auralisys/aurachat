@@ -410,6 +410,10 @@ const _actionLabels = {
   'open_browser_tab': 'Apri pagina',
   'read_browser_tab': 'Leggi pagina',
   'interact_browser_tab': 'Usa la pagina',
+  'list_chrome_tabs': 'Elenca schede di Chrome',
+  'open_chrome_tab': 'Apri pagina in Chrome',
+  'read_chrome_tab': 'Leggi pagina in Chrome',
+  'interact_chrome_tab': 'Usa la pagina in Chrome',
 };
 
 /// A Super agents card (dossier, report, proposal…) as its readable

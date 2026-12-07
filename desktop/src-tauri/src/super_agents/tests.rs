@@ -980,18 +980,28 @@ fn checks_run_once_or_periodically_and_stop() {
     let timer = |id: &str| db.read(|c| super::timers::due(c, i64::MAX)).unwrap().into_iter().find(|t| t.id == id);
     let run = |id: &str, busy: bool| take(&db, &timer(id).unwrap(), busy).unwrap();
 
-    let relayed = json!({"conversation_id": chat, "message_index": 0, "from_agent": a});
+    let relayed = json!({"conversation_id": chat, "message_index": 0, "from_agent": "other"});
     for request in [None, Some(&relayed)] {
         assert_eq!(schedule(&db, &a, &chat, &json!({"instruction": "x", "in_minutes": 5}), request).unwrap_err(), "user_request_required");
     }
+    let chained = json!({"conversation_id": chat, "message_index": 0, "from_agent": a});
+    let next = schedule(&db, &a, &chat, &json!({"instruction": "Prossimo video", "in_minutes": 9}), Some(&chained)).unwrap();
+    cancel(&db, &a, &chat, &json!({"check_id": next["check_id"]})).unwrap();
     assert_eq!(check(json!({"instruction": "x"})).unwrap_err(), "in_minutes_required");
     assert_eq!(check(json!({"instruction": " ", "in_minutes": 5})).unwrap_err(), "instruction_required");
     assert_eq!(check(json!({"instruction": "x", "every_minutes": 0})).unwrap_err(), "invalid_every_minutes");
     assert_eq!(check(json!({"instruction": "x", "in_minutes": 5, "times": 2})).unwrap_err(), "times_needs_every_minutes");
     assert_eq!(check(json!({"instruction": "x", "at": "25:00"})).unwrap_err(), "invalid_at");
     assert_eq!(check(json!({"instruction": "x", "at": "13:30", "in_minutes": 5})).unwrap_err(), "at_or_in_minutes");
+    assert_eq!(check(json!({"instruction": "x", "at": "13:30", "in_seconds": 30})).unwrap_err(), "at_or_in_minutes");
+    assert_eq!(check(json!({"instruction": "x", "in_seconds": 0})).unwrap_err(), "invalid_in_seconds");
+    assert_eq!(check(json!({"instruction": "x", "in_minutes": 1440, "in_seconds": 1})).unwrap_err(), "invalid_in_seconds");
+    let before = super::now();
+    let soon = check(json!({"instruction": "Fine del video?", "in_minutes": 1, "in_seconds": 30})).unwrap();
+    assert!((90_000..92_000).contains(&(soon["first_at"].as_i64().unwrap() - before)), "a minute and a half");
+    cancel(&db, &a, &chat, &json!({"check_id": soon["check_id"]})).unwrap();
     let timed = check(json!({"instruction": "Update generale", "at": "13:30"})).unwrap();
-    assert!(timed["first_local"].as_str().unwrap().ends_with(" 13:30"));
+    assert!(timed["first_local"].as_str().unwrap().ends_with(" 13:30:00"));
     cancel(&db, &a, &chat, &json!({"check_id": timed["check_id"]})).unwrap();
 
     let once = id(json!({"instruction": "Com'è la build?", "in_minutes": 30}));
@@ -1174,6 +1184,11 @@ fn a_project_chat_is_handed_to_one_mentioned_agent() {
     assert_eq!(tools::find_project(&tree, " q ").unwrap(), "q");
     assert_eq!(tools::find_project(&tree, "centro cinofilo").unwrap_err(), "project_ambiguous");
     assert_eq!(tools::find_project(&tree, "Altro").unwrap_err(), "project_not_found");
+    let mut tree = tree;
+    assert!(tools::add_project(&mut tree, "n", "centro cinofilo", "C:/x", "d").is_err(), "a duplicate name would make the project ambiguous");
+    tools::add_project(&mut tree, "n", "Corso video", "C:/x", "d").unwrap();
+    assert_eq!(tools::find_project(&tree, "corso video").unwrap(), "n");
+    assert_eq!((&tree.projects[2].source_folders, &tree.projects[2].folders_by_device["d"]), (&vec!["C:/x".to_string()], &vec!["C:/x".to_string()]));
 }
 
 #[test]

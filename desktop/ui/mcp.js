@@ -41,6 +41,7 @@ async function refreshMcpSettings() {
     passwords.checked = !!preferences?.save_passwords;
     passwords.disabled = !preferences?.passwords_supported || mcpBusy;
     $('#browser-passwords-note').textContent = t(preferences?.passwords_supported ? 'mcp.passwords_note' : 'errors.browser_passwords_unsupported');
+    refreshChromeStatus();
   } catch (error) {
     if (version === mcpSettingsVersion && email === state.config.firebase_email) mcpFeedback(localizeError(error), true);
   }
@@ -84,6 +85,35 @@ async function disconnectMcp(name) {
     if (email === state.config.firebase_email) mcpFeedback(localizeError(error), true);
   }
   finally {mcpBusy = false;await refreshMcpSettings();}
+}
+
+let chromePoll = null;
+async function refreshChromeStatus() {
+  clearTimeout(chromePoll);
+  try {
+    const status = await invoke('chrome_status');
+    const browsers = Array.isArray(status?.browsers) ? status.browsers : [];
+    $('#chrome-status').textContent = browsers.length ? t('mcp.chrome_connected').replace('{browsers}', browsers.join(', ')) : t('mcp.chrome_disconnected');
+    $('#chrome-setup').hidden = browsers.length > 0;
+    const folder = status?.manifest ? status.manifest.replace(/[\\/]manifest\.json$/, '') : '';
+    $('#chrome-copy-path').disabled = !folder;
+    $('#chrome-copy-path').onclick = () => navigator.clipboard.writeText(folder).then(() => mcpFeedback(t('mcp.chrome_copied')), error => mcpFeedback(localizeError(error), true));
+    $('#chrome-install').onclick = async () => {
+      $('#chrome-install').disabled = true;
+      try {
+        // Copied while the click still counts as a user gesture; Edge and Brave open chrome:// addresses too.
+        await navigator.clipboard.writeText('chrome://extensions').catch(() => {});
+        const result = await invoke('chrome_install');
+        mcpFeedback(t(result?.browser ? 'mcp.chrome_install_opened' : 'mcp.chrome_install_no_browser'));
+      } catch (error) {mcpFeedback(localizeError(error), true);}
+      finally {$('#chrome-install').disabled = false;}
+    };
+  } catch (error) {
+    $('#chrome-status').textContent = localizeError(error);
+  }
+  // Live status while the tab is open, so it turns to Connected as soon as the extension loads.
+  clearTimeout(chromePoll);
+  if (!$('#settings-mcp').hidden && !$('#settings-overlay').hidden) chromePoll = setTimeout(refreshChromeStatus, 2000);
 }
 
 function setupMcpSettings() {

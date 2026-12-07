@@ -67,6 +67,8 @@ impl ProjectFiles {
     fn validate_root(&self, root: &Path) -> Result<(), String> {
         if let Some(execution) = &self.execution {
             use tauri::Manager;
+            // A Super agent in Full mode may use any absolute path anyway, so its roots need no folder consent.
+            if execution.super_agent.is_some() && execution.mode()? == crate::permissions::Mode::Full { return Ok(()); }
             let state = execution.app.state::<crate::AppState>();
             let linked = state.data.lock().unwrap().projects.iter().find(|p|p.id == execution.project).is_some_and(|p|p.source_folders.iter().any(|p|Path::new(p).canonicalize().ok().as_deref() == Some(root)));
             let granted = state.folder_access.lock().unwrap().paths(&execution.owner,&execution.project).iter().any(|p|Path::new(p).canonicalize().ok().as_deref() == Some(root));

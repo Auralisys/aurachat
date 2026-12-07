@@ -1,6 +1,7 @@
 //! Model tools of Super agents (contracts §4.3): `manage_agents`, `train_agent`, `message_agent`,
 //! `ask_agent`, `delegate`, `follow_chat`, `request_review` (in a project chat the agent follows) and
-//! `open_project_chat` (in its direct chat), `schedule_check` / `cancel_check` (see `checks`), plus the
+//! `open_project_chat` (in its direct chat), `create_project` (a folder on this computer bound to a new
+//! project), `schedule_check` / `cancel_check` (see `checks`), plus the
 //! PM tools of `pm` for the agents that follow the
 //! external sessions registry. They call the same services as the UI commands. A model never decides
 //! by itself: without a covering mandate its writes become proposals (cards) the user applies.
@@ -19,10 +20,10 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
-pub const NAMES: [&str; 13] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
-    "task_update", "schedule_check", "cancel_check"];
+pub const NAMES: [&str; 14] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
+    "create_project", "task_update", "schedule_check", "cancel_check"];
 
 pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
 
@@ -126,6 +127,12 @@ fn agent_definitions() -> Vec<Value> {
                 "title": {"type": "string", "description": "Short title of the chat."},
                 "task": {"type": "string", "description": "The task, self-contained: the chat does not see this conversation."}},
                 "required": ["project", "title", "task"], "additionalProperties": false})),
+        function("create_project", "Create a folder on this computer (or use an existing one) and a new AuraChat project bound to it, with access to that folder. \
+            Use it when work needs a place that is not one of the user's projects yet, e.g. a folder on the Desktop where to save files; \
+            then work there with open_project_chat. Returns the project id.",
+            json!({"type": "object", "properties": {"name": {"type": "string", "description": "Project name, unique among the user's projects."},
+                "folder": {"type": "string", "description": "Absolute path of the folder, created if missing (e.g. C:\\Users\\name\\Desktop\\Course)."}},
+                "required": ["name", "folder"], "additionalProperties": false})),
         function("task_update", "Correct the Activities objective of this chat without asking the user: its title (max 60 characters, concise, same language as the request), \
             estimate_minutes (realistic duration of the work) and project (id or name). Keep a title that already describes the objective; do not rewrite it every turn. \
             Follow-ups of the same activity continue the current or delivered objective on their own. Set new_task=true only for genuinely different work, \
@@ -280,11 +287,57 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
             let me = me.ok_or("tool_unavailable")?;
             Ok((task_update(runtime, &db, &me, args, request)?, vec![]))
         }
+        "create_project" => Ok((create_project(runtime, args).await?, vec![])),
         "list_project_chats" | "delete_project_chats" => Ok((super::project_chats::dispatch(runtime, name, args).await?, vec![])),
         "schedule_check" => Ok((super::checks::schedule(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args, request)?, vec![])),
         "cancel_check" => Ok((super::checks::cancel(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args)?, vec![])),
         _ => Err("tool_unavailable".into()),
     }
+}
+
+/// Adds a project bound to `folder` on `device`; names stay unique so `find_project` resolves them.
+pub(crate) fn add_project(tree: &mut ChatData, id: &str, name: &str, folder: &str, device: &str) -> Result<(), String> {
+    if !matches!(find_project(tree, name), Err(e) if e == "project_not_found") {
+        return Err(format!("A project named «{name}» already exists: use it with open_project_chat, or choose another name."));
+    }
+    tree.projects.push(crate::data::Project { id: id.into(), name: name.into(), source_folders: vec![folder.into()],
+        folders_by_device: [(device.to_string(), vec![folder.to_string()])].into(), repo_origins: vec![], conversations: vec![] });
+    Ok(())
+}
+
+/// `create_project`: the folder (created if missing) becomes a new project with this device's folder
+/// consent, like a folder the user picks. It passes the agent's permission mode first (no prompt in full access).
+async fn create_project(runtime: &Runtime, args: &Value) -> Result<Value, String> {
+    let name = args["name"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let folder = std::path::PathBuf::from(args["folder"].as_str().unwrap_or_default().trim());
+    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) || !folder.is_absolute() {
+        return Err("Provide a short project name and an absolute folder path.".into());
+    }
+    let state = runtime.app.state::<crate::AppState>();
+    let (device, _) = crate::companion::identity();
+    let id = super::new_id("");
+    add_project(&mut state.data.lock().unwrap().clone(), &id, &name, "", &device)?;
+    let action = json!({"kind": "create_project", "program": "create_project", "arguments": [&name, &folder], "path": &folder});
+    let execution = runtime.execution.clone();
+    tauri::async_runtime::spawn_blocking(move || execution.approve(action, false)).await.map_err(|e| e.to_string())??;
+    std::fs::create_dir_all(&folder).map_err(|e| format!("folder: {e}"))?;
+    let path = crate::folder_access::canonical_folder(&folder)?;
+    {
+        let _account = state.account_lock.lock().await;
+        let _save = state.history_save_lock.lock().await;
+        if state.firestore.uid().as_deref() != Some(runtime.owner.as_str()) { return Err("login_required".into()); }
+        {
+            let mut grants = state.folder_access.lock().unwrap();
+            grants.grant(&runtime.owner, &id, path.clone());
+            grants.save(&state.config_dir)?;
+        }
+        let local = state.data.lock().unwrap().clone();
+        state.store.edit_tree(&runtime.owner, |tree| add_project(tree, &id, &name, &path, &device))?;
+        *state.data.lock().unwrap() = state.store.refreshed(&runtime.owner, &local)?;
+    }
+    let _ = runtime.app.emit("data-changed", json!({"owner": runtime.owner}));
+    Ok(json!({"project_id": id, "name": name, "folder": path, "status": "created",
+        "note": "The project and its folder are ready: work there with open_project_chat (or your file tools on that path)."}))
 }
 
 /// Project id from an id or an exact (case-insensitive) name.

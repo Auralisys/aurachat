@@ -1,0 +1,10 @@
+{
+  "description": { "message": "Permette agli agenti di AuraChat di leggere e usare i tab che servono, in background." },
+  "connected": { "message": "Collegata ad AuraChat" },
+  "connected_hint": { "message": "Gli agenti vedono i tuoi tab e usano quelli che servono. Clicca Annulla sulla barra di debug per fermarli." },
+  "disconnected": { "message": "AuraChat non è aperta" },
+  "disconnected_hint": { "message": "Apri AuraChat su questo computer: l'estensione si collega da sola." },
+  "paused": { "message": "Fermata" },
+  "paused_hint": { "message": "Hai fermato AuraChat dalla barra di debug. Gli agenti non possono usare i tuoi tab finché non riprendi." },
+  "resume": { "message": "Riprendi" }
+}

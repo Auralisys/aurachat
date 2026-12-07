@@ -1,0 +1,10 @@
+{
+  "description": { "message": "Lets your AuraChat agents read and use the tabs they need, in the background." },
+  "connected": { "message": "Connected to AuraChat" },
+  "connected_hint": { "message": "Agents can see your tabs and use the ones they need. Click Cancel on the debugging bar to stop them." },
+  "disconnected": { "message": "AuraChat is not running" },
+  "disconnected_hint": { "message": "Open AuraChat on this computer: the extension connects by itself." },
+  "paused": { "message": "Stopped" },
+  "paused_hint": { "message": "You stopped AuraChat from the debugging bar. Agents cannot use your tabs until you resume." },
+  "resume": { "message": "Resume" }
+}

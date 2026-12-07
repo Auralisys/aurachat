@@ -39,6 +39,8 @@ unicode-segmentation = "1"
 chrono = "0.4"
 # Incremental watching of Codex/Claude/Copilot session folders for the registry.
 notify = "8"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

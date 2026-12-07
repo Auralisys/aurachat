@@ -135,7 +135,7 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
             let chat = timer.payload["conversation_id"].as_str().unwrap_or_default();
             let busy = state.running_chats.lock().unwrap().contains(chat) || state.spawned_chats.lock().unwrap().contains_key(chat);
             let Some((chat, text)) = super::checks::take(db, timer, busy)? else { return Ok(()) };
-            // Written as the agent, so the turn it starts cannot follow chats or schedule more checks.
+            // Written as the agent, so the turn it starts cannot follow chats; it may chain its own next check.
             let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: timer.agent_id.clone(), via: vec![], on_behalf_of_user: false }),
                 profile_version: None, role: "user".into(), content: text, attachments: vec![], feedback: None, activity: vec![],
                 created_at: Some(crate::data::now_millis()), pastes: vec![] };

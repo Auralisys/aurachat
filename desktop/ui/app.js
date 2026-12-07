@@ -2031,26 +2031,31 @@ const permissionModes = new Map();
 const CHAT_PERMISSION_KEY = '__chats__';
 async function refreshPermissions() {
   const epoch = ++permissionEpoch;
-  const project = activeConversation()?.project || state.data.projects.find(p => p.id === state.pendingProjectId);
+  const active = activeConversation();
+  const project = active?.project || state.data.projects.find(p => p.id === state.pendingProjectId);
+  // A Super agent's own mode applies in all its chats, whatever the project's mode.
+  const agentId = active?.conversation?.type !== 'training' && active?.conversation?.agent_id;
   const control = $('#permission-control'), trigger = $('#permission-select'), menu = $('#permission-menu');
-  const scopeId = project?.id || CHAT_PERMISSION_KEY, suffix = project ? '' : '_chat';
+  const scopeId = agentId ? `agent:${agentId}` : project?.id || CHAT_PERMISSION_KEY, suffix = project || agentId ? '' : '_chat';
+  const getMode = () => agentId ? invoke('agent_permission_mode', { id:agentId }) : invoke('project_permission_mode', { project_id:scopeId });
+  const setMode = mode => agentId ? invoke('set_agent_permission_mode', { id:agentId, mode }) : invoke('project_permission_mode', { project_id:scopeId, mode });
   control.hidden = false;
   trigger.disabled = true;
   const cacheKey = `${state.config.firebase_email}:${scopeId}`;
   $('#permission-name').textContent = permissionModes.has(cacheKey) ? t(`permissions.${permissionModes.get(cacheKey)}`) : t('ui.loading');
   try {
-    const mode = await invoke('project_permission_mode', { project_id:scopeId });
+    const mode = await getMode();
     if (epoch !== permissionEpoch) return;
     if (!['ask', 'auto', 'full'].includes(mode)) throw new Error(t('permissions.unavailable'));
     permissionModes.set(cacheKey,mode);$('#permission-name').textContent = t(`permissions.${mode}`);
     control.dataset.mode = mode;
     trigger.querySelector('svg').replaceWith(icon(mode === 'full' ? 'shield-alert' : 'shield'));
     menu.replaceChildren();
-    for (const value of project ? ['ask', 'auto', 'full'] : ['ask', 'auto']) {
+    for (const value of project || agentId ? ['ask', 'auto', 'full'] : ['ask', 'auto']) {
       const option = choiceOption(t(`permissions.${value}`), value === mode, async () => {
-        if (value === 'full' && mode !== 'full' && !await confirmFullAccess(project)) return;
+        if (!agentId && value === 'full' && mode !== 'full' && !await confirmFullAccess(project)) return;
         trigger.disabled = true;
-        try { await invoke('project_permission_mode', { project_id:scopeId, mode:value }); }
+        try { await setMode(value); }
         catch(e) { if (epoch === permissionEpoch) composerStatus(localizeError(e)); }
         finally { if (epoch === permissionEpoch) { await refreshPermissions(); trigger.focus(); } }
       });

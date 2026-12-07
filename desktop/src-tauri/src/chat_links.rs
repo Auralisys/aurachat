@@ -141,9 +141,11 @@ pub(crate) fn new_id() -> String {
     format!("chat-{}-{}", data::now_millis(), SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Adds `child` next to `parent`: same project, or the free chats.
-fn place(tree: &mut ChatData, parent: &str, child: Conversation) -> Result<(), String> {
+/// Adds `child` next to `parent`: same project, or the free chats. A Super agent's project chat hands
+/// the chat it opens to the same agent, with its access; a free chat of an agent would be hidden from Chats.
+fn place(tree: &mut ChatData, parent: &str, mut child: Conversation) -> Result<(), String> {
     if let Some(project) = tree.projects.iter_mut().find(|p| p.conversations.iter().any(|c| c.id == parent)) {
+        child.agent_id = project.conversations.iter().find(|c| c.id == parent).and_then(|c| c.agent_id.clone().filter(|_| c.kind == "chat"));
         project.conversations.push(child);
     } else if tree.conversations.iter().any(|c| c.id == parent) {
         tree.conversations.push(child);
@@ -286,10 +288,12 @@ mod tests {
         let request = parse(&json!({"title":"Next","message":"go","linked":true})).unwrap();
         for in_project in [true, false] {
             let mut tree = tree_with("a", in_project);
+            tree.find_conversation_mut("a").unwrap().agent_id = Some("ag".into());
             let parent = tree.find_conversation("a").unwrap().clone();
             place(&mut tree, "a", conversation("b", &parent, &request)).unwrap();
             let child = tree.find_conversation("b").unwrap();
             assert_eq!((child.linked_from.as_deref(), child.model.as_deref(), child.title_state.as_deref()), (Some("a"), Some("m"), Some("manual")));
+            assert_eq!(child.agent_id.is_some(), in_project, "a Super agent keeps the project chats it opens");
             assert_eq!(tree.projects.iter().map(|p| p.conversations.len()).sum::<usize>() > 0, in_project);
             assert_eq!(tree.conversations.len() == 2, !in_project);
         }

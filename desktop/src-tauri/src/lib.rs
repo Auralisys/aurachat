@@ -28,6 +28,7 @@ mod questions;
 mod companion;
 mod updates;
 mod browser;
+mod chrome;
 mod computer;
 mod balance;
 mod localdb;
@@ -814,15 +815,27 @@ async fn chat_inner(
     }
 
     let turn_id=format!("turn-{}",data::now_millis());
-    let project = {
+    let intent:String=history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default();
+    let execution_in=|project:String| permissions::Execution {app:app.clone(),owner:uid.clone(),project,conversation:conversation_id.clone(),turn_id:turn_id.clone(),
+        intent:intent.clone(),agent_id:None,cancellation:Some(stop.clone()),super_agent:super_agent.clone()};
+    let mut project = {
         let tree = state.data.lock().unwrap();
         tree.projects.iter().find(|p| p.conversations.iter().any(|c| c.id == conversation_id)).map(|project| {
             let grants = state.folder_access.lock().unwrap().paths(&uid, &project.id);
             let (allowed, unavailable): (Vec<_>,Vec<_>) = project.source_folders.iter().cloned().partition(|p| grants.contains(p));
             project_files::ProjectFiles { name: project.name.clone(), roots: allowed.into_iter().map(PathBuf::from).collect(), unavailable,
-                execution: Some(permissions::Execution {app:app.clone(),owner:uid.clone(),project:project.id.clone(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone()),super_agent:super_agent.clone()}) }
+                execution: Some(execution_in(project.id.clone())) }
         })
     };
+    // A Super agent with full access works anywhere on the computer: without authorized folders it starts from the user's home.
+    let agent_full = super_agent.as_ref().is_some_and(|agent| state.permissions.lock().unwrap().get_scope(&uid, &permissions::Permissions::agent_scope(agent)) == permissions::Mode::Full);
+    if let Some(home) = std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).filter(|_| agent_full).map(PathBuf::from) {
+        match project.as_mut() {
+            Some(files) => if files.roots.is_empty() { files.roots.push(home); },
+            None => project = Some(project_files::ProjectFiles { name: "the user's computer (Super agent chat without a project)".into(), roots: vec![home],
+                unavailable: vec![], execution: Some(execution_in(permissions::CHAT_KEY.into())) }),
+        }
+    }
     let turn_activity = std::sync::Mutex::new(Vec::<serde_json::Value>::new());
     let streamed = std::sync::Mutex::new(String::new());
     let final_content = std::sync::Mutex::new(String::new());
@@ -872,11 +885,7 @@ async fn chat_inner(
         }
         let _ = app.emit("chat-progress", serde_json::json!({"conversation_id":conversation_id,"kind":action,"text":text}));
     };
-    let execution=project.as_ref().and_then(|files|files.execution.clone()).unwrap_or_else(||permissions::Execution {
-        app:app.clone(),owner:uid.clone(),project:permissions::CHAT_KEY.into(),conversation:conversation_id.clone(),turn_id:turn_id.clone(),
-        intent:history.last().map(|m|m.content.chars().take(16000).collect()).unwrap_or_default(),agent_id:None,cancellation:Some(stop.clone()),
-        super_agent:super_agent.clone()
-    });
+    let execution=project.as_ref().and_then(|files|files.execution.clone()).unwrap_or_else(||execution_in(permissions::CHAT_KEY.into()));
     let previous_delivery = agent_turn.as_ref().and_then(|turn| turn.previous_delivery.clone());
     let chat_title = state.data.lock().unwrap().find_conversation(&conversation_id).map(|c| c.title.clone()).unwrap_or_default();
     let completion = async {
@@ -1785,6 +1794,7 @@ pub fn run() {
             companion::start(app.handle());
             // v3:agents — Super agent timers (report cadences) and waits of their turns.
             super_agents::start(app.handle().clone());
+            chrome::start(app.handle());
             // v3:registry
             registry::start_watcher(app.handle());
             Ok(())
@@ -1864,7 +1874,7 @@ pub fn run() {
             prune_folder_access,
             choose_chat_files,
             read_chat_video,
-            open_external_url, reveal_local_path
+            open_external_url, reveal_local_path, chrome::chrome_status, chrome::chrome_install
             ,browser::browser_open, browser::browser_bounds, browser::browser_action, browser::browser_share, browser::browser_close, browser::browser_capture, browser::browser_suggest, browser::picker::browser_picker
             ,browser::browser_zoom, browser::browser_find, browser::browser_print, browser::browser_downloads, browser::browser_clear_data
             ,list_shells, stop_shell

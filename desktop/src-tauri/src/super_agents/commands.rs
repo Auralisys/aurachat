@@ -43,10 +43,8 @@ pub fn agent_get(state: State<'_, AppState>, id: String) -> Res<Value> {
     let owner = owner(&state)?;
     let db = crate::account_db(&state, &owner)?;
     let mut detail = db.read(|c| Ok(agents::detail(c, &id)))??;
-    // What applies in the agent's own chat (no project): its ceiling and the chats' mode.
-    let permissions = state.permissions.lock().unwrap();
-    detail["permission_mode"] = json!(permissions.get_scope(&owner, &Permissions::agent_scope(&id)).min(permissions.get(&owner, crate::permissions::CHAT_KEY)));
-    drop(permissions);
+    // What applies in every chat of the agent, its own and project ones.
+    detail["permission_mode"] = json!(state.permissions.lock().unwrap().get_scope(&owner, &Permissions::agent_scope(&id)));
     detail["phone_watch"] = crate::companion::agent_watch(&id);
     Ok(detail)
 }

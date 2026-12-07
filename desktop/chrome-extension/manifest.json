@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "AuraChat",
+  "version": "1.0.0",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5s3FiRs0Y8CLFKQ3fagVoQ+vbcbGvWwNQfbCNs4+8CpiEqtDjgKLcQ510WhsGbwUDG32cwSyhz7n8B13r2KhY4G39pFlU5niY6muviBte1FGaWoHP2WDkgfco6sFOIWy7/jOdskqntF+YBogQakPwCnXyd9kkNNUAr5x37r02uM1xAWfgyz9uZVlMCv2EFkebVjhCFHHyjmaWXRMrP1FrHpipDbb7k8T6twKeNqwsOktewFsyDQMW4EbCh3wX4ZYS1iQvaOY8/LDlzPCTQRBO7POaQKhjbE3+Nd1OnFRc7A97HHIxLrsvVCXCaol9XnoY0cdYdsCg1D5if69C+aENwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "debugger", "alarms", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "AuraChat", "default_popup": "popup.html", "default_icon": { "128": "icon.png" } },
+  "icons": { "128": "icon.png" }
+}

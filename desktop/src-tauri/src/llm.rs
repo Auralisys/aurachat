@@ -1137,11 +1137,15 @@ pub async fn chat_completion_steered(
         history.insert(0, serde_json::json!({"role":"system","content":"Use ask_user for interactive questions and decisions. For multiple questions whose text/options are already known, send ONE call with questions:[{question,choices,multi_select},...] so the UI moves between them locally and returns all answers together. Never split a known questionnaire into one tool call per question. Only genuinely dependent questions requiring earlier answers need a new call; optional step:{current,total} marks those. UI supplies custom answers, Skip, Discuss and close. Do not add them as choices. Ambiguous custom answers require clarification; skipped or unasked questions are not approved. Discuss pauses the planned action. Respect the exact answers. A compact user message summarizing the questionnaire is added automatically; do not repeat it unnecessarily."}));
         history.insert(0, serde_json::json!({"role":"system","content":crate::plan::GUIDANCE}));
         history.insert(0, serde_json::json!({"role":"system","content":crate::browser::agent::GUIDANCE}));
+        history.insert(0, serde_json::json!({"role":"system","content":crate::chrome::GUIDANCE}));
         if cfg!(windows) {history.insert(0, serde_json::json!({"role":"system","content":crate::computer::GUIDANCE}));}
     }
     let file_context = project.as_ref().map(|files|{
         let mut context=files.context();
-        if let Some(note)=files.execution.as_ref().and_then(|e|crate::pm::concurrent_note(&e.app,&e.owner,&e.project,&files.roots)) {context.push_str("\n\n");context.push_str(&note);}
+        // The home a Super agent starts from is not project work: other tools running under it are not concurrent.
+        let home=std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).map(std::path::PathBuf::from);
+        let roots:Vec<_>=files.roots.iter().filter(|root|Some(*root)!=home.as_ref()).cloned().collect();
+        if let Some(note)=files.execution.as_ref().and_then(|e|crate::pm::concurrent_note(&e.app,&e.owner,&e.project,&roots)) {context.push_str("\n\n");context.push_str(&note);}
         context
     }).unwrap_or_else(||"This chat has no project. Local file, command and project-skill tools are unavailable, including for subagents. To work with local folders, ask the user to create or edit a project in the sidebar, select the folder and explicitly allow reading, then start a new chat from that project. Mention that a folder path in a message does not grant access. Never suggest toggling tools or delegating to obtain missing file access.".into());
     history.insert(0, serde_json::json!({"role":"system","content":file_context}));
@@ -1402,7 +1406,7 @@ impl Completion<'_> {
                 if delegate && self.runtime.as_ref().is_some_and(crate::chat_links::has_links) {tools.extend(crate::chat_links::linked_definitions());}
                 if plan.is_some() {tools.push(crate::plan::definition());}
                 tools.extend(super_tools.iter().cloned()); // v3:agents
-                if delegate && self.runtime.is_some() {tools.extend(crate::browser::agent::definitions());}
+                if delegate && self.runtime.is_some() {tools.extend(crate::browser::agent::definitions());tools.extend(crate::chrome::definitions());}
                 if delegate && self.runtime.is_some() && cfg!(windows) {tools.extend(crate::computer::definitions());}
                 if delegate { tools.push(serde_json::json!({"type":"function","function":{
                     "name":"create_subagent","description":"Create a real subagent and return its result. Send independent calls together in the same response to run them in parallel (up to four at once). Fresh calls in later rounds create new agents. Subagents cannot spawn further agents.",
@@ -1637,6 +1641,11 @@ impl Completion<'_> {
                     } else if delegate && crate::browser::agent::handles(name) {
                         match &self.runtime {
                             Some(runtime) => crate::browser::agent::execute(runtime, name, &parsed).await,
+                            None => serde_json::json!({"error":"Tool unavailable for this task"}),
+                        }
+                    } else if delegate && crate::chrome::handles(name) {
+                        match &self.runtime {
+                            Some(runtime) => crate::chrome::execute(runtime, name, &parsed).await,
                             None => serde_json::json!({"error":"Tool unavailable for this task"}),
                         }
                     } else if delegate && crate::computer::handles(name) {

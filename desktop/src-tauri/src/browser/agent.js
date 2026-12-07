@@ -98,7 +98,7 @@
 
   const target = (value) => {
     const number = Number(value);
-    if (!Number.isInteger(number) || number < 1) fail('element must be a number from the latest read_browser_tab result.');
+    if (!Number.isInteger(number) || number < 1) fail('element must be a number from the latest read of this tab.');
     const refs = window.__aurachatRefs;
     const el = Array.isArray(refs) ? refs[number - 1] : null;
     if (!el || !el.isConnected) fail(`Element ${number} is gone: read the page again.`);
