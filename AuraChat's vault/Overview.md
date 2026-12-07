@@ -85,6 +85,22 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
+## Desktop — 7 dicembre 2026
+
+Su `main` e installata su questo PC come build 0.3.0; non è ancora in una
+release pubblicata, quindi gli altri PC non la ricevono. I Super agents hanno
+accesso completo di base: lavorano su tutto il PC partendo dalla home, creano
+cartelle e progetti (`create_project`) e le chat che aprono non chiedono
+permessi. I controlli accettano anche i secondi (un minuto e mezzo) e possono
+programmare il controllo successivo, per attese che cambiano di volta in
+volta. Nuova estensione AuraChat per Chrome, Edge e Brave: l'agente elenca,
+apre, legge e comanda in background le schede del browser dell'utente, anche
+sui siti dove è già autenticato, senza chiedere conferme; si installa da
+Impostazioni → MCP con «Installa in Chrome» e si aggiorna da sola. Il titolo
+Dashboard non mostra più il riquadro di focus all'avvio (solo su `main`, non
+ancora nella build installata). Dettagli in
+[[Desktop gateway - Tauri]].
+
 ## Desktop 0.3.0 — 4 dicembre 2026
 
 Prima release pubblicata con l'updater dopo la 0.1.6: raccoglie le versioni

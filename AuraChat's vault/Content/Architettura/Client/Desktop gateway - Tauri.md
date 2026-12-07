@@ -2270,8 +2270,9 @@ esistente con `kind = "check"`). Ogni Super agent ha due tool:
 - `cancel_check {check_id?}` ferma il controllo indicato; senza id ferma
   tutti i controlli dell'agente in quella chat.
 
-Solo una richiesta dell'utente può creare controlli: un controllo, o un
-messaggio di un altro agente, non ne crea altri. Ogni agente ne ha al massimo
+Solo una richiesta dell'utente può creare controlli: un messaggio di un altro
+agente non ne crea. Dal 7 dicembre un controllo unico può programmare il
+successivo (sezione «Super agents con accesso completo»). Ogni agente ne ha al massimo
 5 attivi. Allo scatto (`timers::fire`) l'agente esegue davvero un turno con
 l'istruzione e risponde nella sua chat. Se l'agente è occupato, in pausa o
 fuori budget, un controllo unico riprova ogni minuto per al massimo 24 ore;
@@ -2563,3 +2564,80 @@ solo ai telefoni.
 Test Rust `sync::tests::agents_and_clients_reach_the_other_computer` e
 `rows_written_before_the_upgrade_are_sent_once` sul Firestore finto; suite lib
 378 passati, 0 falliti. Non provato con due PC reali.
+
+## 7 dicembre 2026 — Super agents con accesso completo, controlli in secondi e Chrome
+
+**Accesso completo.** Un Super agent non riusciva a creare una cartella sul
+Desktop e un progetto legato a essa, e le chat che apriva chiedevano permessi.
+
+- `permissions::Execution::mode`: per un Super agent vale solo il suo modo
+  `agent:{id}`, Full finché l'utente non lo limita, in ogni chat in cui lavora e
+  qualunque sia il modo del progetto. Prima valeva il più restrittivo tra agente
+  e progetto. La scheda dell'agente (`agent_get`) mostra lo stesso valore.
+- In Full, senza cartelle autorizzate, i tool sui file partono dalla home
+  dell'utente (`USERPROFILE` o `HOME`), anche nella chat diretta senza progetto,
+  e `project_files::validate_root` non chiede il consenso per le cartelle. La
+  home non conta come lavoro concorrente in `pm::concurrent_note`.
+- Nuovo tool `create_project {name, folder}` (`super_agents/tools.rs`): crea la
+  cartella se manca (percorso assoluto), la lega a un nuovo progetto con il
+  consenso cartella di questo PC e restituisce l'id; poi l'agente ci lavora con
+  `open_project_chat`. Il nome è unico e lungo al massimo 80 caratteri. Passa
+  prima dal modo dell'agente: in Full non chiede nulla.
+- `chat_links::place`: la chat che una chat di progetto di un Super agent apre
+  resta dello stesso agente (`agent_id`), con il suo accesso.
+
+**Controlli in secondi e a catena** (`super_agents/checks.rs`).
+`schedule_check` accetta `in_seconds` (1–86400), sommato a `in_minutes`: 1 e 30
+fanno un minuto e mezzo; il totale resta entro 24 ore. Lo scheduler gira ogni
+30 secondi, quindi lo scatto arriva entro circa 30 secondi dall'ora prevista.
+Un controllo unico può ora programmare il successivo (`from_agent` uguale
+all'agente stesso): il caso «video da 37 minuti, poi uno da 9» diventa una
+catena di controlli unici invece di un periodico fisso. I messaggi di altri
+agenti continuano a non poterne creare. L'ora del primo scatto riporta anche i
+secondi.
+
+**Chrome dell'utente** (`chrome.rs`, `desktop/chrome-extension`). Il computer
+use si bloccava sulle pagine di Chrome; ora l'agente usa direttamente le schede.
+
+- Estensione MV3 con id fisso `enndhaigbgoimlppaglachogggccefeh` (dalla chiave
+  nel manifest), anche per Edge e Brave. Si collega a `ws://127.0.0.1:47621`;
+  il bridge accetta solo quell'Origin, quindi le pagine web non possono
+  collegarsi. Un collegamento per profilo del browser.
+- Tool `list_chrome_tabs`, `open_chrome_tab`, `read_chrome_tab`,
+  `interact_chrome_tab` (click, type, scroll, press, back, forward, reload,
+  activate, close), nelle chat con runtime accanto ai tool del browser interno.
+  Lavorano in background con `chrome.debugger` solo sulle schede indicate, anche
+  più di una: l'utente continua a usare il PC e l'agente usa i siti dove
+  l'utente ha già fatto l'accesso. Gli elementi sono numerati dall'ultima
+  lettura. `computer::GUIDANCE` dice di non pilotare il browser con il computer
+  use.
+- Nessuna domanda: installare l'estensione è il consenso. Restano i controlli
+  di turno annullato e di account (`active`). Per fermare l'agente: «Annulla»
+  sulla barra di debug di Chrome, che mette in pausa fino a «Riprendi» nel
+  popup, oppure rimuovere l'estensione. Browser interno e computer use sulle
+  altre app non cambiano: in Ask e Auto chiedono, in Full no.
+- Installazione da Impostazioni → MCP, «Installa in Chrome» (`chrome_install`):
+  all'avvio AuraChat scrive i file in `chrome-extension` nella cartella dati
+  locale dell'app; il pulsante apre una nuova finestra di Chrome (o Edge,
+  Brave), copia `chrome://extensions` negli appunti e mostra la cartella.
+  L'utente incolla l'indirizzo, attiva Modalità sviluppatore e trascina la
+  cartella. Chrome ignora gli indirizzi `chrome://` passati da riga di comando
+  e dalla versione 137 anche `--load-extension`; l'installazione in un clic
+  richiede il Chrome Web Store. Lo stato si aggiorna ogni 2 secondi fino a
+  «Collegato».
+- Aggiornamento: al collegamento l'estensione manda la sua versione; se è
+  diversa da quella del manifest incorporato, AuraChat manda `update` e
+  l'estensione si ricarica una sola volta dalla cartella
+  (`chrome.runtime.reload`, guardia in `storage.local`). **Quando cambia
+  l'estensione va alzata la `version` del manifest.**
+
+All'avvio il titolo della Dashboard riceve il focus per i lettori di schermo
+e mostrava l'anello di focus finché non si cliccava altrove: i titoli `h1` e
+`h2` con `tabindex="-1"` ora non hanno contorno (`styles.css`).
+
+Verifiche: suite nativa 382 passati, 18 ignorati, inclusi i test `chrome::`
+(Origin, collegamento, messaggio di aggiornamento) e quelli dei controlli con
+secondi. Prove dal vivo su Chromium di Playwright: tool sulle schede,
+ricaricamento dell'estensione alla nuova versione, nuova finestra; anello di
+focus riprodotto e corretto in Chromium headless. Non provati Chrome, Edge e
+Brave ufficiali, il trascinamento della cartella e il Mac.

@@ -97,6 +97,8 @@ button:disabled { opacity:.45; cursor:default; }
 button { border:0; background:transparent; }
 button:hover { background:var(--c-hover); }
 :focus-visible { outline:2px solid var(--c-glow); outline-offset:3px; }
+/* Headings get focus only so screen readers announce the new view; Tab never reaches them. */
+:is(h1,h2)[tabindex="-1"]:focus { outline:none; }
 ::selection { background:var(--c-accent); color:var(--c-text); }
 input,textarea { caret-color:var(--c-glow); }
 .backdrop { display:none; }

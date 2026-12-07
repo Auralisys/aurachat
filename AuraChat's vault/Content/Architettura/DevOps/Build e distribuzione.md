@@ -298,6 +298,16 @@ terminato con codice `0`. Dopo l’aggiornamento:
 
 Solo installazione locale: nessuna release pubblicata sull’updater.
 
+### Estensione Chrome nell'app — 7 dicembre 2026
+
+L'app incorpora l'estensione di `desktop/chrome-extension` e la riscrive a ogni
+avvio nella sua cartella dati; un'estensione già caricata si ricarica da sola
+quando la `version` del manifest cambia. Quindi a ogni modifica dell'estensione
+va alzata la `version` in `desktop/chrome-extension/manifest.json`, altrimenti
+i browser degli utenti restano sui file vecchi. Build firmata 0.3.0 con
+l'estensione installata su questo PC con `install-prod.ps1 -SkipBuild`; la
+release v0.3.0 pubblicata non è stata sostituita.
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows
