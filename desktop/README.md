@@ -1844,7 +1844,10 @@ i pixel della cattura nativa. I test in `llm.rs` coprono il messaggio per il mod
 strumenti nativi, `browser/agent.rs`: `list_browser_tabs`, `open_browser_tab`,
 `read_browser_tab` (testo, elementi numerati e, a richiesta, una schermata) e
 `interact_browser_tab` (clic, digitazione, scorrimento, tasti, indietro, avanti,
-ricarica; niente chiusura delle schede). Ogni scheda con una pagina ha il pulsante
+ricarica; niente chiusura delle schede). Senza un elemento, clic, passaggio (`move`)
+e scorrimento agiscono alle `x`,`y` della schermata come input attendibile del
+protocollo DevTools, solo dentro la scheda e senza muovere il cursore del PC; un
+puntatore disegnato nella pagina mostra dove agisce. Ogni scheda con una pagina ha il pulsante
 **Condiviso/Condividi** (verde se condivisa; tooltip nativo «L'agente può leggere e
 usare questa scheda. Clicca per smettere di condividere.»; sotto i 520 px di barra resta la
 sola icona): il comando `browser_share` imposta `PageState.shared` e il modello
@@ -1857,11 +1860,13 @@ lettura e interazione sulle schede condivise no: il flag Condiviso è il consens
 I campi password o segreti sono mascherati in lettura e non si scrivono mai; il
 contenuto delle pagine è dato non attendibile e il modello è istruito a non
 seguirne le istruzioni. Limiti: solo Windows (WebView2), niente iframe o shadow
-DOM, i pop-up JavaScript aprono una scheda privata, la schermata di una scheda
-nascosta restituisce una nota invece dell'immagine. Test:
+DOM, i pop-up JavaScript aprono una scheda privata. Una scheda nascosta viene
+mostrata fuori dalla finestra solo per il tempo di una schermata o di un input per
+coordinate. Test:
 `desktop/tests/browser-share.cjs` (pulsante, tooltip, ripristino in caso di
 errore, schede del modello, larghezza minima), `desktop/tests/browser-agent-script.cjs`
-(lo script di pagina su una pagina fissa) e `browser::agent::tests`.
+(lo script di pagina su una pagina fissa), `browser::agent::tests` e, dal vivo,
+`browser::agent::native_test` (`--ignored`: clic attendibile su una scheda nascosta).
 
 **Ricerca e suggerimenti.** Testo con spazi, o una sola parola senza punto né
 percorso, nella barra degli indirizzi diventa una ricerca Google

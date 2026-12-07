@@ -121,6 +121,18 @@ const pane = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;
     assert.ok((await log()).includes('key:Escape'));
     assert.match((await run({action: 'press', key: 'F5'})).error, /Unsupported key/);
 
+    assert.deepEqual(first.viewport, {width: 1280, height: 800}, 'The viewport gives the size of screenshot coordinates');
+    await page.evaluate(() => scrollTo(0, 0));
+    const box = await page.locator('#inner').boundingBox();
+    const [x, y] = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+    assert.deepEqual(await run({action: 'point', x, y, press: true}), {x, y});
+    assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).id === 'inner' && window.__aurachatCursor.host.style.opacity === '1'
+      && !Object.keys(window).includes('__aurachatCursor'), [x, y]), 'The drawn pointer is shown but never takes the input');
+    assert.deepEqual(await run({action: 'point', x: 5000, y: -3}), {x: 1279, y: 0}, 'Points are clamped to the viewport');
+    assert.match((await run({action: 'point', x: 'a', y: 1})).error, /x and y are required/);
+    await run({action: 'read', screenshot: true});
+    assert.equal(await page.evaluate(() => window.__aurachatCursor.host.style.opacity), '0', 'Screenshots show the page without the drawn pointer');
+
     const stale = await at('button "Custom"');
     await page.evaluate(() => document.getElementById('custom').remove());
     assert.match((await run({action: 'click', element: stale})).error, /gone: read the page again/);
@@ -135,7 +147,7 @@ const pane = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;
     assert.ok((await page.evaluate(() => document.getElementById('pane').scrollTop)) > 0);
 
     assert.deepEqual(errors, []);
-    console.log('PASS: the browser tool script reads, clicks, types, scrolls and refuses secrets on a fixture page.');
+    console.log('PASS: the browser tool script reads, clicks, types, scrolls, draws the pointer and refuses secrets on a fixture page.');
   } finally {
     await browser.close();
   }

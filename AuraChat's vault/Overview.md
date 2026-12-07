@@ -103,7 +103,10 @@ così il modello non allucina sulle chat lunghissime; i comandi finiti di un
 turno si impilano in una sola card, che aperta resta larga quanto il testo
 della chat; dopo «Chiudi sessione» non ricompaiono
 più il vecchio obiettivo, il suo piano e le chat già concluse in «Chat che
-segue». Dettagli in [[Desktop gateway - Tauri]].
+segue». Nel browser interno il modello clicca, passa sopra e scorre anche per
+coordinate, con input veri solo dentro la scheda e senza computer use, e fa
+screenshot anche con la scheda in background; un puntatore disegnato nella
+pagina mostra all'utente dove agisce. Dettagli in [[Desktop gateway - Tauri]].
 
 ## Desktop 0.3.0 — 4 dicembre 2026
 

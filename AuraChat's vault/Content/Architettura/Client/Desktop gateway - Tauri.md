@@ -2695,3 +2695,49 @@ passati (ripresa dopo la chiusura, chat seguite, chiusura automatica);
 `agents-sidebar`, `agents-chat`, `chat-progress`, `grill-panel` e il test
 Flutter `agent_sessions_test` passati; query provate su una copia del
 database reale.
+
+### Puntatore virtuale nel browser interno — 7 dicembre 2026
+
+Il modello non trovava o non riusciva a cliccare i controlli fatti con un `div`
+(per esempio i radio dei quiz di Pegaso): il `click()` sintetico di `agent.js`
+ha `isTrusted` falso e molti siti lo ignorano. Ora agisce come un mouse vero,
+ma solo dentro la scheda e senza computer use.
+
+- `interact_browser_tab` accetta `x` e `y` (pixel della pagina, gli stessi
+  dello screenshot) per `click`, `scroll` e la nuova azione `move` (hover).
+  L'input passa dal protocollo DevTools di WebView2 (`Input.dispatchMouseEvent`
+  con `CallDevToolsProtocolMethod`, `cdp` in `browser.rs`): gli eventi sono
+  attendibili e arrivano solo a quella pagina; cursore e tastiera del PC non si
+  muovono. `point` in `agent.js` limita le coordinate alla pagina. Con
+  `element` clic e scroll restano quelli di prima.
+- `read_browser_tab` con `screenshot` funziona anche con la scheda in
+  background e non apre più il pannello. Restituisce `viewport` (misure CSS) e
+  l'immagine è ridotta a quella misura, così i suoi pixel sono le `x`/`y` da
+  passare (oltre 1600 px resta ridotta e va scalata). La `GUIDANCE` dice di
+  usare screenshot e coordinate quando un controllo manca dall'elenco o ignora
+  il clic.
+- Background: con un WebView2 nascosto `mouseMoved`, la rotella e ogni cattura
+  (CDP e CapturePreview) non rispondono, mentre una pagina mostrata fuori dalla
+  finestra funziona. `wake` mostra la scheda a x = −larghezza −100, invisibile,
+  per il tempo dell'azione; `rest` la nasconde di nuovo se intanto l'utente non
+  l'ha portata in vista. Il mutex asincrono `Browser.placing` serializza questi
+  passaggi con `browser_bounds`, così un risveglio non sposta la scheda che
+  l'utente sta guardando.
+- Puntatore disegnato: `<aurachat-cursor>` con shadow root chiuso e
+  `pointer-events:none`, freccia che scivola sul punto in 0,3 s e anello viola
+  al clic; rispetta la riduzione del movimento, sparisce prima di uno
+  screenshot e dopo 30 s di inattività. Compare anche sui clic per numero di
+  elemento. Prima dell'input il backend aspetta 320 ms, perché l'utente veda
+  dove il modello clicca. Etichetta di avanzamento «Movimento del puntatore».
+
+Limiti: niente bridge Chrome, digitazione per coordinate, tasti come input
+reale, tasto destro o doppio clic. Un clic vero su un link `target=_blank` apre
+una scheda dell'utente non condivisa. Se l'utente cambia scheda proprio durante
+l'azione, la scheda risvegliata torna nascosta e il comando può scadere dopo
+15 s. Verifiche: test dal vivo `browser::agent::native_test`
+(`pointer_fixture.rs`, `--ignored`) su una scheda nascosta, con un radio `div`
+che si seleziona solo con un clic attendibile, coordinate limitate, scroll,
+scheda rimasta nascosta e screenshot 600×400 con il radio verde; test
+`browser::` 17 passati; `browser-agent-script.cjs`, `chat-progress` e
+`ui-smoke` passati. Non provati il sito Pegaso reale e la finestra ridotta a
+icona.

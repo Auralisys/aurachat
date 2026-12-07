@@ -1081,6 +1081,7 @@
   "progress.read_chrome_tab": "Lettura pagina in Chrome",
   "progress.interact_chrome_tab": "Uso della pagina in Chrome",
   "progress.browser_click": "Clic nella pagina",
+  "progress.browser_move": "Movimento del puntatore",
   "progress.browser_type": "Scrittura nella pagina",
   "progress.browser_scroll": "Scorrimento della pagina",
   "progress.browser_press": "Tasto premuto nella pagina",

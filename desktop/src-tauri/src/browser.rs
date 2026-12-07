@@ -26,6 +26,8 @@ const MAX_FOUND: u32 = 9999;
 #[derive(Default)]
 pub struct Browser {
     pages: Mutex<HashMap<String, PageState>>,
+    /// Held while a page is placed or shown, so the model waking a background tab never races the user's tab switch.
+    placing: tauri::async_runtime::Mutex<()>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -415,6 +417,8 @@ pub async fn browser_open(app: AppHandle, webview: Webview, tab_id: String, url:
 pub async fn browser_bounds(app: AppHandle, webview: Webview, tab_id: String, bounds: Bounds, visible: bool, holes: Option<Vec<[f64; 5]>>) -> Result<(), String> {
     only_main(&webview)?;
     let Some(page) = app.get_webview(&tab_label(&tab_id)?) else { return Ok(()) };
+    let browser = app.state::<Browser>();
+    let _placing = browser.placing.lock().await;
     let shown = if visible {
         self::page(&app, &tab_id)?;
         place(&page, &bounds)?;
@@ -430,7 +434,6 @@ pub async fn browser_bounds(app: AppHandle, webview: Webview, tab_id: String, bo
         page.hide()
     };
     shown.map_err(|error| error.to_string())?;
-    let browser = app.state::<Browser>();
     let mut pages = browser.pages.lock().unwrap();
     if visible {
         pages.values_mut().for_each(|other| other.visible = false);
@@ -740,8 +743,20 @@ async fn capture_png(_: &Webview) -> Result<Vec<u8>, String> {
 /// return values. Pages have no Tauri IPC, so the script can only reach the page itself.
 #[cfg(windows)]
 async fn run_script(page: &Webview, script: String) -> Result<serde_json::Value, String> {
+    core_json(page, None, script).await
+}
+
+/// One DevTools Protocol command on the page. `Input.*` events reach it as trusted input, like a
+/// person's, without touching the system cursor or keyboard.
+#[cfg(windows)]
+async fn cdp(page: &Webview, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    core_json(page, Some(method.to_string()), params.to_string()).await
+}
+
+#[cfg(windows)]
+async fn core_json(page: &Webview, method: Option<String>, text: String) -> Result<serde_json::Value, String> {
     use std::sync::Arc;
-    use webview2_com::ExecuteScriptCompletedHandler;
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
     use windows::core::HSTRING;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
@@ -757,11 +772,15 @@ async fn run_script(page: &Webview, script: String) -> Result<serde_json::Value,
             unsafe {
                 let core = platform.controller().CoreWebView2().map_err(|error| error.to_string())?;
                 let done = send.clone();
-                let handler = ExecuteScriptCompletedHandler::create(Box::new(move |status, json| {
+                let complete = Box::new(move |status: windows::core::Result<()>, json| {
                     done(status.map(|_| json).map_err(|error| error.to_string()));
                     Ok(())
-                }));
-                core.ExecuteScript(&HSTRING::from(script), &handler).map_err(|error| error.to_string())
+                });
+                match method {
+                    Some(method) => core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(text), &CallDevToolsProtocolMethodCompletedHandler::create(complete)),
+                    None => core.ExecuteScript(&HSTRING::from(text), &ExecuteScriptCompletedHandler::create(complete)),
+                }
+                .map_err(|error| error.to_string())
             }
         })();
         if let Err(error) = started {
@@ -782,6 +801,11 @@ async fn run_script(page: &Webview, script: String) -> Result<serde_json::Value,
 
 #[cfg(not(windows))]
 async fn run_script(_: &Webview, _: String) -> Result<serde_json::Value, String> {
+    Err("browser_unsupported".into())
+}
+
+#[cfg(not(windows))]
+async fn cdp(_: &Webview, _: &str, _: serde_json::Value) -> Result<serde_json::Value, String> {
     Err("browser_unsupported".into())
 }
 

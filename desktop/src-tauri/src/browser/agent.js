@@ -33,6 +33,43 @@
     return { y: Math.round(el.scrollTop), height: el.scrollHeight, viewport: el.clientHeight };
   };
 
+  // A drawn pointer only shows the user where the model acts: it never receives events.
+  const cursor = (x, y, press) => {
+    let state = window.__aurachatCursor;
+    if (!state || !state.host.isConnected) {
+      const host = document.createElement('aurachat-cursor');
+      host.setAttribute('aria-hidden', 'true');
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>:host{all:initial;position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .2s}'
+        + 'svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}i{position:absolute;left:-13px;top:-13px;width:26px;height:26px;box-sizing:border-box;border-radius:50%;border:2px solid #8b5cf6;opacity:0}'
+        + 'i.on{animation:ring .45s ease-out .28s}@keyframes ring{from{opacity:1;transform:scale(.3)}to{opacity:0;transform:scale(1.4)}}@media (prefers-reduced-motion:reduce){:host{transition:none}i.on{animation:none}}</style>'
+        + '<i></i><svg width="18" height="24" viewBox="0 0 18 24"><path d="M1 1v19l5-5 4 8 3-1.5-4-8h7z" fill="#fff" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+      document.documentElement.appendChild(host);
+      state = { host, ring: root.querySelector('i'), timer: 0 };
+      Object.defineProperty(window, '__aurachatCursor', { value: state, configurable: true, writable: true });
+    }
+    state.host.style.opacity = '1';
+    state.host.style.transform = `translate(${x - 1}px, ${y - 1}px)`;
+    if (press) {
+      state.ring.classList.remove('on');
+      void state.ring.offsetWidth;
+      state.ring.classList.add('on');
+    }
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => { state.host.style.opacity = '0'; }, 30000);
+  };
+  const hideCursor = () => {
+    if (window.__aurachatCursor) window.__aurachatCursor.host.style.opacity = '0';
+  };
+
+  // Clamps a model point to the viewport and draws the pointer there; the host then sends the real input.
+  const point = (x, y, press) => {
+    if (typeof x !== 'number' || typeof y !== 'number') fail('x and y are required: viewport pixels from a read_browser_tab screenshot.');
+    const at = { x: Math.round(Math.min(Math.max(x, 0), Math.max(innerWidth - 1, 0))), y: Math.round(Math.min(Math.max(y, 0), Math.max(innerHeight - 1, 0))) };
+    cursor(at.x, at.y, press);
+    return at;
+  };
+
   const label = (el) => {
     const aria = el.getAttribute('aria-label');
     if (aria) return aria;
@@ -93,6 +130,7 @@
       elements: shown.map((el, index) => describe(el, index + 1)).join('\n'),
       omitted: found.length - shown.length,
       scroll: position(),
+      viewport: { width: innerWidth, height: innerHeight },
     };
   };
 
@@ -116,6 +154,7 @@
     el.focus({ preventScroll: true });
     const rect = el.getBoundingClientRect();
     const point = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    cursor(point.clientX, point.clientY, true);
     for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
       const init = { ...point, buttons: name.endsWith('down') ? 1 : 0 };
       el.dispatchEvent(name.startsWith('pointer')
@@ -203,7 +242,11 @@
 
   try {
     switch (command.action) {
-      case 'read': return read(Math.min(Math.max(Number(command.max_chars) || 8000, 500), 40000));
+      case 'read':
+        // The screenshot that follows shows the page, not the drawn pointer over it.
+        if (command.screenshot === true) hideCursor();
+        return read(Math.min(Math.max(Number(command.max_chars) || 8000, 500), 40000));
+      case 'point': return point(command.x, command.y, command.press === true);
       case 'click': click(command.element); return { ok: true };
       case 'type': type(command.element, command.text, command.clear !== false, command.submit === true); return { ok: true };
       case 'scroll': return { ok: true, scroll: scroll(command.element, command.direction) };
