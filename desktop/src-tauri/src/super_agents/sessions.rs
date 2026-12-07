@@ -65,6 +65,19 @@ pub(crate) fn close(store: &crate::store::Store, uid: &str, id: &str) -> Result<
     store.save_conversation(uid, &conversation, &tree)
 }
 
+/// Estimated tokens of its own messages at which a session is full. Real agent sessions stayed reliable up to
+/// about 45K and drifted past 50K, whatever their in-turn compactions.
+const FULL_TOKENS: u64 = 40_000;
+
+/// At the end of a turn a full session closes by itself. The next message then starts from a summary;
+/// `auto` lets the UI keep the reply in view.
+pub(crate) fn close_if_full(messages: &mut [ChatMessage]) -> bool {
+    if crate::llm::history_tokens(&messages[current_start(messages)..]) < FULL_TOKENS { return false; }
+    let Some(last) = messages.last_mut().filter(|last| !closes(last)) else { return false };
+    last.activity.push(json!({"kind": "session", "action": "close", "auto": true, "at": crate::data::now_millis()}));
+    true
+}
+
 /// What one turn cost, saved on its last message so the UI can add up any session.
 pub(crate) fn usage_event(usage: &Usage) -> Option<Value> {
     if usage.is_empty() { return None; }
@@ -113,6 +126,21 @@ mod tests {
         assert_eq!(starts_in(&late, &utc), [0]);
         assert_eq!(starts_in(&late, &chrono::FixedOffset::east_opt(3600).unwrap()), [0, 1]);
         assert!(starts_in(&[], &utc).is_empty());
+    }
+
+    #[test]
+    fn a_full_session_closes_itself_once() {
+        let mut chat = vec![message("user", None), message("assistant", None)];
+        assert!(!close_if_full(&mut chat));
+        chat[1].content = "x".repeat(150_000);
+        assert!(close_if_full(&mut chat) && !close_if_full(&mut chat));
+        assert_eq!(chat[1].activity.last().unwrap()["auto"], true);
+        // The next session starts empty, then fills up with its own messages.
+        chat.push(message("user", None));
+        assert!(!close_if_full(&mut chat));
+        chat.push(ChatMessage { content: "x".repeat(150_000), ..message("assistant", None) });
+        assert!(close_if_full(&mut chat));
+        assert_eq!(starts(&chat), [0, 2]);
     }
 
     #[test]

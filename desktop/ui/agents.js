@@ -664,6 +664,8 @@
   // that scroll with the text; a card opens only its session, and the usage chip follows the session on screen.
   const TURN_GAP_MS = 30 * 60 * 1000;
   const closesSession = message => (message?.activity || []).some(event => event?.kind === 'session' && event.action === 'close');
+  // A full session closes by itself (`sessions::close_if_full`): its last reply stays in view until the next message.
+  const closedByHand = message => (message?.activity || []).some(event => event?.kind === 'session' && event.action === 'close' && !event.auto);
   const typedAt = message => typeof message?.created_at === 'number' ? message.created_at : null;
   const ownMessages = messages => messages.filter(message => message?.role === 'user' && !message.author).length;
   const runSince = conv => {const run = app()?.runs?.get(conv?.id);return run?.pending ? run.since || 0 : 0;};
@@ -681,7 +683,7 @@
       if (at != null) last = at;
       closed = closesSession(message);
     });
-    if (closed) out.push(messages.length);
+    if (closed && closedByHand(messages.at(-1))) out.push(messages.length);
     return out;
   }
 
@@ -874,6 +876,12 @@
     if (!shown) return null;
     const info = describeSessions(messages, sessions, runSince(conv))[sessions.indexOf(shown)];
     return {start:shown.start, end:shown.end, title:info.title, current:!open, usage:info.usage};
+  }
+
+  // Index of the first message of the current session of the chat on screen (0 outside direct chats).
+  function sessionStart() {
+    const conv = activeConv();
+    return chatAgent(conv)?.kind === 'direct' ? sessionStarts(app()?.messages || []).at(-1) || 0 : 0;
   }
 
   // Your unanswered messages in an agent's direct chat: ✓ queued, ✓✓ grey taken, ✓✓ violet done.
@@ -2322,7 +2330,7 @@
 
   mount();
   window.saAgents = {
-    renderSidebar, afterRender, beforeRender, sessionScope, closePage, openPage, openAgentChat, openCreate, refresh, placeholder, acknowledgeRead,
+    renderSidebar, afterRender, beforeRender, sessionScope, sessionStart, closePage, openPage, openAgentChat, openCreate, refresh, placeholder, acknowledgeRead,
     // Followed project chats stay in their project and in Recenti; the agent's own chats live in its section.
     isAgentChat:conv => !!conv && (conv.type === 'training' || conv.type === 'team_management' || !!conv.agent_id && (conv.origin === 'agent' || !followed(conv))),
     // Shared helpers for agent-cards.js.

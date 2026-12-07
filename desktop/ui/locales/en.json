@@ -816,6 +816,8 @@
   "errors.invalid_question_answer": "Invalid answer. Check the selected options.",
   "progress.cancelled": "Cancelled",
   "progress.exit_code": "exit {code}",
+  "progress.commands": "{count} commands",
+  "progress.commands_failed": "{count} failed",
   "progress.no_output": "No output",
   "errors.agent_not_found": "This agent has already finished.",
   "errors.approval_not_found": "The request has already been handled or is no longer available.",

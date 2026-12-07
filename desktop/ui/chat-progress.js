@@ -120,7 +120,7 @@ function commandShell(item, output) {
 }
 
 // Commands run by the model read like a terminal: live output while running, one quiet
-// row once done, open on failure. Open state survives rebuilds of the same turn.
+// row once done, failures included. Open state survives rebuilds of the same turn.
 const shellCardOpen = new Map();
 let shellCardTimer = null;
 
@@ -179,10 +179,10 @@ function renderShellCard(item, existing, live) {
   const previous = card.dataset.status;
   card._item = item;card._live = live;card._key = `${state.activeConversationId}|${item.id}`;card._shell = data;
   card.dataset.status = status;
-  if (!existing) setShellCardOpen(card, shellCardOpen.get(card._key) ?? (['running','stopping'].includes(status) || (live && status === 'failed')));
+  if (!existing) setShellCardOpen(card, shellCardOpen.get(card._key) ?? ['running','stopping'].includes(status));
   else if (previous !== status) {
-    if (status === 'failed' || status === 'running') setShellCardOpen(card, true);
-    else if (status === 'completed') setShellCardOpen(card, false);
+    if (status === 'running') setShellCardOpen(card, true);
+    else if (['completed','failed'].includes(status)) setShellCardOpen(card, false);
   }
   const args = item.arguments || {};
   const command = (data.command && shellCommand(data)) || shellCommand({command:JSON.stringify({program:args.program, arguments:args.arguments})});
@@ -202,6 +202,38 @@ function renderShellCard(item, existing, live) {
   card.querySelector('.turn-shell__stop').hidden = status !== 'running' || !activity.conversations.get(state.activeConversationId)?.shells.has(data.id);
   if (['running','stopping'].includes(status) && !shellCardTimer) shellCardTimer = setInterval(tickShellCards, 1000);
   return card;
+}
+
+// Finished commands between two pieces of text fold into one deck: the edges behind count them,
+// opening it lists their own folded cards. Running commands stay out, with their live output.
+function shellCards(items, existing, live) {
+  const cards = items.map(item => {
+    const key = `shell-${item.id}`;
+    const card = renderShellCard(item, existing.get(key), live);card.dataset.partKey = key;
+    return card;
+  });
+  const done = cards.filter(card => !['waiting','running','stopping'].includes(card.dataset.status));
+  if (done.length < 2) return cards;
+  const key = `shells-${done[0]._item.id}`;
+  let stack = existing.get(key);
+  if (!stack) {
+    stack = document.createElement('details');stack.className = 'turn-shells';stack.dataset.partKey = key;
+    const summary = document.createElement('summary');
+    const lead = activityText('span', '', 'turn-shell__lead');lead.append(icon('terminal'));
+    summary.append(lead, activityText('span', '', 'turn-shells__count'), activityText('code', '', 'turn-shells__last'), activityText('span', '', 'turn-shells__failed'), icon('chevron'));
+    stack.append(summary, activityText('div', '', 'turn-shells__list'));
+    stack._key = `${state.activeConversationId}|${key}`;
+    stack.open = shellCardOpen.get(stack._key) ?? false;
+    stack.addEventListener('toggle', () => setShellCardOpen(stack, stack.open));
+  }
+  stack.dataset.depth = Math.min(done.length - 1, 2);
+  stack.querySelector('.turn-shells__count').textContent = t('progress.commands').replace('{count}', done.length);
+  const last = done.at(-1).querySelector('.turn-shell__command').textContent;
+  stack.querySelector('.turn-shells__last').textContent = last;stack.querySelector('.turn-shells__last').title = last;
+  const failed = done.filter(card => card.dataset.status === 'failed').length;
+  stack.querySelector('.turn-shells__failed').textContent = failed ? t('progress.commands_failed').replace('{count}', failed) : '';
+  reconcileChildren(stack.lastElementChild, done);
+  return [stack, ...cards.filter(card => !done.includes(card))];
 }
 
 function updateProgressRow(row, original, live, last) {
@@ -332,9 +364,9 @@ function progressHistory(items, live = false, existing = null) {
 }
 
 function renderTurnBody(body, message, live = false) {
-  const existing = new Map([...body.children].map(el => [el.dataset.partKey,el]));
+  const existing = new Map([...body.querySelectorAll(':scope > [data-part-key], :scope > .turn-shells > .turn-shells__list > [data-part-key]')].map(el => [el.dataset.partKey,el]));
   const agentTools = new Set((message.activity || []).filter(item => item.kind === 'agent' && item.tool_event_id).map(item => item.tool_event_id));
-  let offset = 0, group = [], groupOffset = 0, groupStart = 0;
+  let offset = 0, group = [], groupOffset = 0, groupStart = 0, shells = [];
   const nodes = [];
   let afterPackage = false;
   const appendText = text => {
@@ -350,11 +382,14 @@ function renderTurnBody(body, message, live = false) {
     renderMarkdown(commentary ? part.lastElementChild : part,text);
     nodes.push(part);
   };
+  // Between two pieces of text, one history of the steps then the commands it ran.
   const flush = () => {
-    if (!group.length) return;
-    const key = `group-${groupOffset}-${groupStart}`;
-    const history = progressHistory(group,live && message.content.length <= groupOffset,existing.get(key));history.dataset.partKey = key;
-    history.dataset.historyKey = key;nodes.push(history);group = [];
+    if (group.length) {
+      const key = `group-${groupOffset}-${groupStart}`;
+      const history = progressHistory(group,live && message.content.length <= groupOffset,existing.get(key));history.dataset.partKey = key;
+      history.dataset.historyKey = key;nodes.push(history);group = [];
+    }
+    if (shells.length) {nodes.push(...shellCards(shells, existing, live));shells = [];}
   };
   for (const [index, item] of (message.activity || []).entries()) {
     if (!['tool','reasoning','approval','agent','card'].includes(item.kind)) continue;
@@ -379,10 +414,7 @@ function renderTurnBody(body, message, live = false) {
       nodes.push(card);continue;
     }
     if (item.kind === 'tool' && item.action === 'execute_project_command' && typeof item.id === 'string') {
-      flush();
-      const key = `shell-${item.id}`;
-      const card = renderShellCard(item, existing.get(key), live);card.dataset.partKey = key;
-      nodes.push(card);continue;
+      shells.push(item);continue;
     }
     if (createdChatId(item)) {
       flush();

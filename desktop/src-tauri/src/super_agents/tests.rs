@@ -1547,6 +1547,15 @@ fn the_same_activity_reuses_its_objective_and_only_different_work_opens_a_new_on
     let third = db.write(|tx| tasks::ensure(tx, &a, &direct, &late, "Un'altra richiesta", None)).unwrap().unwrap();
     assert_eq!(third, second, "the newest delivered objective of the chat is reused, never the completed one");
     assert_eq!(db.read(|c| Ok(tasks::get(c, &first))).unwrap().unwrap().review, "accepted");
+
+    // A closed session takes its deliveries with it: the next message starts new work, never revives them.
+    db.write(|tx| messages::close_tasks(tx, &a, &direct, "done", "Fatto di nuovo")).unwrap();
+    super::sessions::close(&s, UID, &direct).unwrap();
+    assert!(db.write(|tx| tasks::start(tx, &a, &direct, true)).unwrap().is_none());
+    let next = json!({"conversation_id": direct, "message_index": 999});
+    let fourth = db.write(|tx| tasks::ensure(tx, &a, &direct, &next, "Tutt'altro", None)).unwrap().unwrap();
+    assert_ne!(fourth, second);
+    assert_eq!(db.read(|c| Ok(tasks::get(c, &second))).unwrap().unwrap().state, "done");
 }
 
 #[test]
@@ -1789,6 +1798,18 @@ fn a_followed_project_chat_asks_for_a_review() {
     let follows = || (db.read(|c| Ok(agents::detail(c, &a))).unwrap().unwrap()["follows"].clone(), agent(&cx, &a)["follows"].clone());
     assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "following"}]), json!(1)));
     db.write(|tx| crate::localdb::sql(tx.execute("INSERT INTO agent_follows(agent_id, conversation_id, state, updated_at) VALUES(?1, 'pc', 'active', 1)", [&a]))).unwrap();
+    assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "active"}]), json!(1)));
+
+    // A chat the agent opened is followed only while its work runs.
+    s.edit_tree(UID, |tree| {
+        let mut own = chat("own", Some(&a));
+        own.origin = Some("agent".into());
+        tree.projects[0].conversations.push(own);
+        Ok(())
+    }).unwrap();
+    let task = db.write(|tx| super::tasks::create(tx, &a, "own", &json!({}), "Rinomina le dispense", None)).unwrap();
+    assert_eq!(follows().0[0], json!({"conversation_id": "own", "title": "Fix", "state": "running"}));
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_tasks SET state='done' WHERE id=?1", [&task]))).unwrap();
     assert_eq!(follows(), (json!([{"conversation_id": "pc", "title": "Fix", "state": "active"}]), json!(1)));
 }
 

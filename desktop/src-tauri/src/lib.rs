@@ -978,6 +978,7 @@ async fn chat_inner(
             conv.messages.push(message);
         }
         if let (Some(event),Some(last))=(super_agents::sessions::usage_event(&usage),conv.messages.last_mut()) { last.activity.push(event); }
+        if super_agents::sessions::is_direct(conv) { super_agents::sessions::close_if_full(&mut conv.messages); }
         conv.updated_at = data::now_millis();
         if usage.total_tokens > 0 && mentioned.is_empty() { conv.context_tokens = usage.total_tokens; }
         conv.usage.add(&usage);

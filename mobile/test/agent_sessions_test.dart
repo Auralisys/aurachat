@@ -105,6 +105,14 @@ void main() {
       [0, 2],
       reason: 'a closed last session opens an empty current one',
     );
+    expect(
+      sessionStarts([
+        message('user', day),
+        message('assistant', day, activity: [{...close, 'auto': true}]),
+      ], local: utc),
+      [0],
+      reason: 'a session closed by itself keeps its reply until the next message',
+    );
   });
 
   test('a direct chat folds earlier sessions like the desktop', () {

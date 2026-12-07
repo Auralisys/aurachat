@@ -457,6 +457,11 @@ Porta sul telefono le sessioni già presenti su PC e backend
   nessuna sessione aperta; durante il turno o con una coda è nascosta, non
   disabilitata. Un PC vecchio risponde
   `unsupported_remote_action`: il telefono chiede di aggiornare AuraChat.
+- **Chiusura automatica (7 dicembre 2026).** Una sessione chiusa dal PC
+  perché piena (evento con `auto: true`, vedi [[Desktop gateway - Tauri]])
+  lascia in vista l'ultima risposta come sessione corrente fino al messaggio
+  successivo; solo la chiusura a mano la piega subito (`_closedByHand` in
+  `agent_sessions.dart`).
 - **Lingua.** Testi delle sessioni e formattazione dei numeri in inglese se la
   lingua del telefono è `en`, altrimenti in italiano. Le stringhe corrispondono
   a quelle del desktop.

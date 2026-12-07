@@ -854,6 +854,8 @@ fn message_bytes(message: &serde_json::Value) -> usize {
     json_len(message).saturating_sub(url_bytes) + count * IMAGE_BYTES
 }
 fn history_bytes(history: &[serde_json::Value]) -> usize { history.iter().map(message_bytes).sum() }
+/// Estimated tokens that saved messages add to a request, at the 3.5 bytes per token `run` starts from.
+pub(crate) fn history_tokens(messages: &[ChatMessage]) -> u64 { (history_bytes(&api_messages(messages)) as f64 / 3.5) as u64 }
 
 fn clip_middle(text: &str, max: usize) -> String {
     let mut head = max * 2 / 3;

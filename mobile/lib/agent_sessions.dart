@@ -29,6 +29,17 @@ bool closesSession(Map<String, dynamic>? message) =>
           event['action'] == 'close',
     );
 
+/// A full session closes by itself (`sessions::close_if_full`): its last
+/// reply stays in view until the next message.
+bool _closedByHand(Map<String, dynamic>? message) =>
+    (message?['activity'] as List? ?? const []).any(
+      (event) =>
+          event is Map &&
+          event['kind'] == 'session' &&
+          event['action'] == 'close' &&
+          event['auto'] != true,
+    );
+
 /// Messages you wrote: a grown count drops an open session.
 int ownMessages(List<Map<String, dynamic>> messages) =>
     messages.where(_own).length;
@@ -70,7 +81,7 @@ List<int> sessionStarts(
     if (at != null) last = at;
     closed = closesSession(message);
   }
-  if (closed) starts.add(messages.length);
+  if (closed && _closedByHand(messages.last)) starts.add(messages.length);
   return starts;
 }
 

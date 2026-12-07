@@ -73,9 +73,19 @@ const now = at(11, 1, 12, 0);
   assert.deepEqual(await shown(), [6, 7]);
   assert.equal(await summary.textContent(), await usageText(500, .005));
 
+  // A full session closes by itself: its reply stays in view until the next message.
+  await page.evaluate(() => {state.messages.at(-1).activity.push({kind:'session', action:'close', auto:true, at:Date.now()});renderMessages();});
+  assert.equal(await cards.count(), 3);
+  assert.deepEqual(await shown(), [6, 7]);
+  await page.evaluate(() => {state.messages.at(-1).activity.pop();renderMessages();});
+
   // «Chiudi sessione»: today's session folds too and the chat waits for the next message.
+  await page.evaluate(() => state.messages.at(-1).activity.push({kind:'tool', id:'old-plan', action:'update_plan', status:'completed',
+    plan:[{id:'a', title:'Passo vecchio', status:'in_progress'}]}));
+  assert.equal(await page.evaluate(() => planItems().length), 1);
   await close.click();
   await cards.nth(3).waitFor();
+  assert.deepEqual(await page.evaluate(() => planItems()), [], 'a closed session keeps its plan to itself');
   assert.deepEqual(await page.evaluate(() => window.__agentsFixture.calls.filter(([cmd]) => cmd === 'agent_close_session')), [['agent_close_session', {conversation_id:'chat-rodrigo'}]]);
   assert.equal(await cards.nth(3).locator('strong').textContent(), 'Oggi');
   assert.deepEqual(await shown(), []);

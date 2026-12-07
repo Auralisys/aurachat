@@ -143,14 +143,23 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
  const failCard=page.locator('.msg--stream .turn-shell').nth(1);
  await failCard.waitFor();
  await page.evaluate(()=>__liveShell('fail-shell',{status:'failed',revision:1,started_at:__runAt+10000,finished_at:__runAt+11000,exit_code:2,output:'Error: boom'}));
- assert.equal(await failCard.evaluate(card=>card.open),true);
+ assert.equal(await failCard.evaluate(card=>card.open),false);
  assert.equal(await failCard.locator('.turn-shell__status').textContent(),`${locales['activity.failed']} · ${locales['progress.exit_code'].replace('{code}','2')}`);
  assert.equal(await failCard.locator('.turn-shell__output').textContent(),'Error: boom');
- await page.screenshot({path:resolve(shots,'shell-finished.png')});
  await page.evaluate(()=>{window.__answer='Test eseguiti.';window.__history=[{...__run,status:'completed',shell_id:'live-shell',output:'{}'},{...__failRun,status:'failed',shell_id:'fail-shell',output:'{}'}];window.__finish();});
  await page.waitForFunction(()=>!state.busy);
- assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shell[open]').count(),1);
- assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shell[data-status="failed"][open]').count(),1);
+ // Finished commands in a row fold into one deck that opens onto their own folded cards.
+ const stack=page.locator('#messages .msg--assistant').last().locator('.turn-shells');
+ assert.equal(await stack.count(),1);
+ assert.equal(await stack.evaluate(node=>[node.open,node.dataset.depth,node.querySelectorAll('.turn-shell').length].join()),'false,1,2');
+ assert.equal(await stack.locator('summary').first().innerText(),[locales['progress.commands'].replace('{count}','2'),'npm run test',locales['progress.commands_failed'].replace('{count}','1')].join('\n'));
+ await page.screenshot({path:resolve(shots,'shell-finished.png')});
+ await stack.locator('summary').first().click();
+ assert.equal(await stack.locator('.turn-shell').nth(1).isVisible(),true);
+ assert.equal(await page.locator('#messages .turn-shell[open]').count(),0);
+ await page.screenshot({path:resolve(shots,'shell-stack-open.png')});
+ await page.evaluate(()=>renderMessages());
+ assert.equal(await page.locator('#messages .msg--assistant').last().locator('.turn-shells[open] .turn-shell[data-status="failed"]:not([open])').count(),1);
  assert.equal(await page.evaluate(()=>__calls.filter(call=>['execute_project_command','inspect_project_command','stop_shell'].includes(call.cmd)).length),0);
  assert.deepEqual(errors,[]);
  console.log('PASS: single unified reasoning/activity history, stable header and expanded rows, pulsing brain, elapsed time, paced text, saved tool output, compact layout, reduced motion, correlated shell completion and live terminal cards.');

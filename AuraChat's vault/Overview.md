@@ -97,9 +97,12 @@ volta. Nuova estensione AuraChat per Chrome, Edge e Brave: l'agente elenca,
 apre, legge e comanda in background le schede del browser dell'utente, anche
 sui siti dove è già autenticato, senza chiedere conferme; si installa da
 Impostazioni → MCP con «Installa in Chrome» e si aggiorna da sola. Il titolo
-Dashboard non mostra più il riquadro di focus all'avvio (solo su `main`, non
-ancora nella build installata). Dettagli in
-[[Desktop gateway - Tauri]].
+Dashboard non mostra più il riquadro di focus all'avvio. La sessione della
+chat diretta di un Super agent si chiude da sola quando supera circa 40K token,
+così il modello non allucina sulle chat lunghissime; i comandi finiti di un
+turno si impilano in una sola card; dopo «Chiudi sessione» non ricompaiono
+più il vecchio obiettivo, il suo piano e le chat già concluse in «Chat che
+segue». Dettagli in [[Desktop gateway - Tauri]].
 
 ## Desktop 0.3.0 — 4 dicembre 2026
 

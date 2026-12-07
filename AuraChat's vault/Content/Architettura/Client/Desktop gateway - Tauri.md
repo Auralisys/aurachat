@@ -2175,7 +2175,8 @@ Due percorsi per far lavorare un Super agent su una chat di progetto
 - **Contesto dell'agente.** «Chat che segue» e il conteggio dell'agente
   (`agents::detail`, `agent_json`) includono le chat di progetto a lui
   affidate (`conversations.agent_id`), una sola volta anche se le segue pure
-  con `follow_chat`; dopo il rilascio spariscono.
+  con `follow_chat`; dopo il rilascio spariscono. Dal 7 dicembre 2026 restano
+  solo quelle vive: vedi «Dati vecchi dopo la chiusura delle chat».
 
 Verifiche: suite Rust nativa 337 passati, 0 falliti, 18 ignorati; test
 dell'interfaccia `agents-follow`, `agents-chat`, `agents-sidebar`,
@@ -2320,7 +2321,9 @@ nuova inizia:
   30 minuti dopo il precedente (una risposta che supera la mezzanotte resta nel
   suo turno);
 - dopo un messaggio che porta `{kind:"session", action:"close"}` in
-  `activity`.
+  `activity`;
+- quando la sessione è piena: dal 7 dicembre 2026 si chiude da sola a fine
+  turno (`auto: true`, vedi la sezione del 7 dicembre).
 
 **Chiudi sessione.** Il chip nell'intestazione chiama `agent_close_session`.
 Dal telefono si usa l'azione companion `close_session`. Il comando aggiunge
@@ -2461,7 +2464,8 @@ Checklist incomplete o deleghe ancora aperte impediscono la consegna;
 fallimenti e annullamenti rimangono riconoscibili. **Apri chat** sulla consegna
 seleziona l'obiettivo da correggere, anche se la diretta ne contiene più di
 uno. Senza selezione, un nuovo turno umano riprende l'ultima consegna non
-accettata se non c'è già lavoro attivo. `task_update` con `new_task:true`
+accettata se non c'è già lavoro attivo, ma solo nella sessione corrente della
+chat diretta: dopo «Chiudi sessione» parte un obiettivo nuovo. `task_update` con `new_task:true`
 distingue una nuova richiesta: non sostituisce il risultato precedente.
 
 **Aggiungi attività** accetta titolo, descrizione, progetto e agente (solo il
@@ -2641,3 +2645,51 @@ secondi. Prove dal vivo su Chromium di Playwright: tool sulle schede,
 ricaricamento dell'estensione alla nuova versione, nuova finestra; anello di
 focus riprodotto e corretto in Chromium headless. Non provati Chrome, Edge e
 Brave ufficiali, il trascinamento della cartella e il Mac.
+
+### Sessioni che si chiudono da sole, terminali impilati e dati vecchi — 7 dicembre 2026
+
+**Chiusura automatica della sessione.** Una chat diretta da circa 80 milioni di
+token aveva cominciato ad allucinare dopo 50–60 milioni; una da circa 40
+milioni no. A fine turno (`lib.rs`, `chat_inner`)
+`sessions::close_if_full` chiude la sessione della chat diretta quando i suoi
+messaggi salvati superano `FULL_TOKENS = 40_000` token stimati
+(`llm::history_tokens`, 3,5 byte per token, come la stima di `run`). L'evento
+è quello di «Chiudi sessione» con `auto: true`; il turno successivo parte dal
+riassunto delle sessioni precedenti. La compattazione delle chat normali non
+cambia. Nell'interfaccia (`agents.js`, `agent_sessions.dart`) la chiusura
+automatica lascia in vista l'ultima risposta fino al messaggio successivo; la
+chiusura a mano piega subito.
+
+**Terminali impilati** (`chat-progress.js`, `activity.css`). I comandi finiti
+tra due pezzi di testo dello stesso turno, se sono almeno due, diventano una
+sola card `.turn-shells` con i bordi delle card dietro (fino a due),
+«N comandi», l'ultimo comando e «N con errore». Aperta, elenca i terminali,
+ciascuno chiuso e apribile da solo. I comandi in corso restano fuori con
+l'output live; un comando fallito non resta più aperto da solo.
+
+**Dati vecchi dopo la chiusura delle chat.** Con tutte le chat chiuse, la chat
+diretta di Rodrigo mostrava ancora una card «Docx Pegaso · passo 2 di 12» in
+caricamento e «segue 5 chat».
+
+- `tasks::in_review` riprende una consegna non accettata solo se aggiornata
+  dopo l'inizio della sessione corrente (`session_start`: primo messaggio dopo
+  l'ultima chiusura per `seq`, ora se non ce ne sono ancora, 0 per una chat mai
+  chiusa). Prima il primo messaggio dopo «Chiudi sessione» riapriva
+  l'obiettivo della sessione precedente e il nuovo lavoro finiva lì. «Apri
+  chat» su una consegna resta valido anche tra sessioni.
+- `plan.js` `planItems()` legge il piano salvato solo dalla sessione corrente
+  (`saAgents.sessionStart()`): dopo una chiusura a mano piano e card spariscono.
+- «Chat che segue» e il conteggio (`agents.rs`, `FOLLOWED`) elencano le chat con
+  un'attività in coda o in corso, più quelle seguite con `follow_chat` o
+  affidate con `@`, purché toccate oggi (dalla mezzanotte locale,
+  `local_midnight`). Le chat aperte dall'agente stesso restano solo finché ci
+  lavora.
+
+Non coperto: una sessione nata dal cambio di giorno non blocca la ripresa
+della consegna precedente. Il conteggio nella nota di eliminazione
+dell'agente usa la stessa regola. Verifiche: test nativi `super_agents` 63
+passati (ripresa dopo la chiusura, chat seguite, chiusura automatica);
+`agents-sessions`, `plan`, `plan-grouping`, `agents-follow`,
+`agents-sidebar`, `agents-chat`, `chat-progress`, `grill-panel` e il test
+Flutter `agent_sessions_test` passati; query provate su una copia del
+database reale.

@@ -77,10 +77,25 @@ pub(crate) fn single(c: &Connection, agent: &str, chat: &str) -> rusqlite::Resul
     Ok((tasks.len() == 1).then(|| tasks.remove(0)))
 }
 
-/// The newest delivered objective of the chat that the user has not completed yet.
+/// The newest delivered objective of the current session of the chat that the user has not completed yet:
+/// a closed session (`sessions::close`) takes its deliveries with it.
 fn in_review(c: &Connection, agent: &str, chat: &str) -> Result<Option<Task>, String> {
     sql(c.query_row(&format!("SELECT {COLUMNS} FROM agent_tasks WHERE agent_id=?1 AND conversation_id=?2 AND kind='objective' AND parent_id IS NULL
-        AND state='done' AND review='pending' ORDER BY updated_at DESC,rowid DESC LIMIT 1"), rusqlite::params![agent, chat], row).optional())
+        AND state='done' AND review='pending' AND updated_at>?3 ORDER BY updated_at DESC,rowid DESC LIMIT 1"),
+        rusqlite::params![agent, chat, session_start(c, chat)?], row).optional())
+}
+
+/// When the current session of a chat began: the first message after its last close, or now while the turn
+/// that opens a new session runs (its message is saved at the end); 0 for a chat never closed.
+/// Messages are ordered by `seq`, not by time: an automatic close is stamped before its turn delivers.
+fn session_start(c: &Connection, chat: &str) -> Result<i64, String> {
+    let closed: Option<i64> = sql(c.query_row("SELECT max(m.seq) FROM messages m,
+        json_each(CASE WHEN instr(m.body,'\"session\"') AND json_valid(m.body) THEN m.body ELSE '{}' END,'$.activity') e
+        WHERE m.conversation_id=?1 AND json_extract(e.value,'$.kind')='session' AND json_extract(e.value,'$.action')='close'", [chat], |r| r.get(0)))?;
+    let Some(seq) = closed else { return Ok(0) };
+    let first: Option<i64> = sql(c.query_row("SELECT min(json_extract(body,'$.created_at')) FROM messages WHERE conversation_id=?1 AND seq>?2",
+        rusqlite::params![chat, seq], |r| r.get(0)))?;
+    Ok(first.unwrap_or_else(now))
 }
 
 /// Called in the same transaction as a delegation. Only an unambiguous current objective is its parent.

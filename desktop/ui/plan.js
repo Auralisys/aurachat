@@ -38,7 +38,9 @@ function planItems() {
   };
   const live = newest(activityLiveTools());
   if (live) {planStamp = live.length ? planSeen(live) : null;return live;}
-  for (let i = state.messages.length - 1; i >= 0; i--) {
+  // A Super agent's direct chat shows only the plan of its current session: a closed one keeps its own.
+  const from = window.saAgents?.sessionStart?.() || 0;
+  for (let i = state.messages.length - 1; i >= from; i--) {
     const message = state.messages[i];
     const plan = message.role === 'assistant' ? newest(message.activity || []) : null;
     if (plan) {planStamp = !plan.length ? null : typeof message.created_at === 'number' ? message.created_at : planSeen(plan);return plan;}

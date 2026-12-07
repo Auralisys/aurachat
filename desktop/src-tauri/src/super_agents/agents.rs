@@ -16,10 +16,21 @@ const MAX_INTRO: usize = 2000;
 pub(crate) fn direct_id(agent: &str) -> String { format!("{agent}-direct") }
 pub(crate) fn training_id(agent: &str) -> String { format!("{agent}-training") }
 
-/// Project chats handed to agent `?1` with `@` (`assign::followed`), as rows of followed chats; a chat
-/// it also follows with `follow_chat` is listed once, from `agent_follows`.
-const ASSIGNED: &str = "SELECT c.id, c.title, 'following', c.updated_at FROM conversations c WHERE c.agent_id=?1 AND c.project_id IS NOT NULL
-    AND c.type='chat' AND c.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM agent_follows f WHERE f.agent_id=?1 AND f.conversation_id=c.id)";
+/// The chats in «Chat che segue» as rows (id, title, state, at); a chat with work running is `running`. Chats the
+/// agent opened are listed only while that work runs; chats handed to it with `@` (`assign::followed`) or followed
+/// with `follow_chat` also while they were touched today (`?3`, local midnight), so finished work does not linger.
+const FOLLOWED: &str = "SELECT id, title, state, at FROM (SELECT c.id, coalesce(c.title,'') AS title,
+        CASE WHEN EXISTS (SELECT 1 FROM agent_tasks t WHERE t.conversation_id=c.id AND t.state IN ('queued','running')
+            AND t.review!='superseded' AND coalesce(json_extract(t.activity,'$.interrupted'),0)=0) THEN 'running' ELSE coalesce(f.state,'following') END AS state,
+        max(c.updated_at, coalesce(f.updated_at,0)) AS at, f.agent_id IS NULL AND c.origin IS 'agent' AS own
+    FROM conversations c LEFT JOIN agent_follows f ON f.agent_id=?1 AND f.conversation_id=c.id AND f.state IN ('following','active')
+    WHERE c.deleted_at IS NULL AND c.id<>?2 AND (f.agent_id IS NOT NULL OR c.agent_id=?1 AND c.project_id IS NOT NULL AND c.type='chat'))
+    WHERE state='running' OR NOT own AND at>=?3";
+
+fn local_midnight() -> i64 {
+    chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|day| chrono::TimeZone::from_local_datetime(&chrono::Local, &day).earliest())
+        .map_or(0, |day| day.timestamp_millis())
+}
 
 /// A model turn writes only through a mandate: user grants and applied packages come from the user.
 pub(crate) fn guard(actor: &Actor, grant: &Grant) -> Result<(), String> {
@@ -43,8 +54,7 @@ pub(crate) fn agent_json(c: &Connection, id: &str) -> rusqlite::Result<Option<Va
     budget["used_today_tokens"] = json!(super::runtime::spend(c, id)?.0);
     agent["budget"] = budget;
     agent["last_message"] = last_message(c, agent["direct_chat_id"].as_str())?;
-    agent["follows"] = json!(c.query_row("SELECT count(*) FROM agent_follows WHERE agent_id=?1 AND state IN ('following','active') AND conversation_id<>?2",
-        [id, crate::pm::FOLLOW], |r| r.get::<_, i64>(0))? + c.query_row(&format!("SELECT count(*) FROM ({ASSIGNED})"), [id], |r| r.get::<_, i64>(0))?
+    agent["follows"] = json!(c.query_row(&format!("SELECT count(*) FROM ({FOLLOWED})"), rusqlite::params![id, crate::pm::FOLLOW, local_midnight()], |r| r.get::<_, i64>(0))?
         + external_follows(c, id, FOLLOWED_EXTERNAL)?.len() as i64);
     agent["rules"] = json!(c.query_row("SELECT coalesce(json_array_length(v.rules),0) FROM agents a LEFT JOIN agent_profile_versions v ON v.id=a.active_profile_version_id
         WHERE a.id=?1", [id], |r| r.get::<_, i64>(0))?);
@@ -111,9 +121,8 @@ pub(crate) fn detail(c: &Connection, id: &str) -> Result<Value, String> {
         "agent_id":r.get::<_, String>(1)?,"from_agent":r.get::<_, Option<String>>(2)?,"title":r.get::<_, String>(3)?,"state":r.get::<_, String>(4)?,
         "project_id":r.get::<_, Option<String>>(5)?,"conversation_id":r.get::<_, Option<String>>(6)?,"note":r.get::<_, Option<String>>(7)?,
         "created_at":r.get::<_, i64>(8)?,"updated_at":r.get::<_, i64>(9)?})))?.collect()))?;
-    let mut follows: Vec<Value> = sql(c.prepare(&format!("SELECT f.conversation_id, coalesce(c.title,''), f.state, f.updated_at FROM agent_follows f
-        LEFT JOIN conversations c ON c.id=f.conversation_id WHERE f.agent_id=?1 AND f.conversation_id<>?2 UNION ALL {ASSIGNED} ORDER BY 4 DESC")).and_then(|mut s| s.query_map(
-        [id, crate::pm::FOLLOW], |r| Ok(json!({"conversation_id":r.get::<_, String>(0)?,"title":r.get::<_, String>(1)?,"state":r.get::<_, String>(2)?})))?.collect()))?;
+    let mut follows: Vec<Value> = sql(c.prepare(&format!("{FOLLOWED} ORDER BY at DESC, id")).and_then(|mut s| s.query_map(
+        rusqlite::params![id, crate::pm::FOLLOW, local_midnight()], |r| Ok(json!({"conversation_id":r.get::<_, String>(0)?,"title":r.get::<_, String>(1)?,"state":r.get::<_, String>(2)?})))?.collect()))?;
     follows.extend(sql(external_follows(c, id, FOLLOWED_EXTERNAL))?);
     let mandates = sql(super::mandates::list(c, Some(id)))?;
     let report_ids: Vec<String> = sql(Org::load(c))?.reports(id).iter().map(|n| n.id.clone()).collect();
