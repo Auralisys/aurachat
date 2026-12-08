@@ -2808,13 +2808,49 @@ righe di chat in cui l'agente non siede più: quelle non scatteranno mai
   (agente eliminato, chat non più sua, fine della tolleranza di 24 ore) finisce
   una riga in log, e `list_checks` lo rende ispezionabile prima.
 
+**Watchdog dei controlli** (`checks::take_guard`, timer `kind = "check_guard"`,
+uno per agente e chat). Il guard non è un controllo: il suo giro è una
+`count(*)`, **non un turno del modello**. Ogni 10 minuti guarda se l'agente ha
+ancora un `check` in attesa in quella chat; se c'è, finisce lì e non costa
+nulla. Sveglia il modello una volta sola, e solo se valgono tutte le condizioni:
+nessun controllo in attesa, chat che non sta lavorando, nessuna consegna in
+volo, agente attivo e in budget, e almeno 5 minuti di quiete dall'ultima
+consegna (`GUARD_GRACE_MS` — fra un giro e il controllo successivo che l'agente
+programma è normale che non ci sia nulla in attesa). Poi la riga si consuma: una
+catena che resta ferma perché il lavoro era finito non diventa un ciclo.
+
+Viene armato solo quando qualcosa *deve* seguire:
+
+- un controllo che l'agente ha programmato dentro il proprio giro
+  (`from_agent` uguale a sé, `chained` nel payload): è un anello di catena, e
+  nessun altro programmerà il prossimo;
+- un controllo periodico, finché vive: se la riga sparisce in modo inatteso
+  l'agente viene svegliato.
+
+Un controllo unico chiesto dall'utente («tra mezz'ora dimmi com'è») **non** arma
+niente: quando è stato eseguito non c'è nulla da riprendere, e svegliare
+l'agente per dirglielo sarebbe esattamente lo spreco che un watchdog deve
+evitare. Allo stesso modo un periodico che arriva alla fine prevista disarma il
+guard (`watch: false`), che al giro dopo se ne va in silenzio; una catena ancora
+in corso nella stessa chat lo riarma al proprio giro. `cancel_check` cancella
+anche il guard della chat quando non resta nessun controllo, quindi «basta» —
+dell'utente o dell'agente a lavoro finito — significa silenzio. `list_checks`
+riporta `watchdog_armed` e `watchdog_next_at`.
+
+Costo: zero turni finché la catena regge, un turno quando si è rotta davvero.
+
 Verifiche: `cargo check --tests` pulito (nessun warning nuovo) e suite nativa
-**382 passati su 383** (19 ignorati). L'unico fallimento è
+**383 passati su 384** (19 ignorati). L'unico fallimento è
 `speech::tests::remote_audio_requires_a_valid_wav`, causato dallo stub (vedi
 sotto), non dal codice. Il test `checks_run_once_or_periodically_and_stop` copre
 ora: riga che resta fino a `done`, nessuna seconda consegna mentre una è in
 volo, `resume` dopo un riavvio, ripresa dopo `failed`, nota di ritardo, chat
-che manca per un giro, quota ripulita.
+che manca per un giro, quota ripulita. Il nuovo
+`the_watchdog_wakes_the_agent_only_when_no_check_is_left` copre: nessun guard
+per un controllo unico dell'utente, guard per un anello di catena, silenzio con
+un controllo in attesa, silenzio nella quiete dopo un giro e con la chat che
+lavora, un solo risveglio a catena rotta, periodico che disarma il guard alla
+fine prevista, `cancel_check` che lo spegne.
 
 **Come far girare la suite su questo PC.** `whisper-rs-sys` non compila più dopo
 l'installazione di Visual Studio 18 (la sotto-compilazione CMake di

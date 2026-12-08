@@ -1,5 +1,5 @@
 //! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, the checks the
-//! user asked an agent for (`checks`), plus the PM's `pm_retry` / `pm_wait` timers (fired by
+//! user asked an agent for and their watchdog (`checks`), plus the PM's `pm_retry` / `pm_wait` timers (fired by
 //! `pm::fire_timer`). One tick every 30 s for the signed-in account; a timer whose time passed while
 //! the computer slept or the app was closed fires at the first tick that sees it.
 use super::org::Org;
@@ -131,13 +131,16 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
             });
             Ok(())
         }
-        super::checks::KIND => {
+        super::checks::KIND | super::checks::GUARD_KIND => {
             let state = app.state::<crate::AppState>();
             let chat = timer.payload["conversation_id"].as_str().unwrap_or_default();
             // A lock another panic poisoned must not stop the checks: the set behind it is still sound.
             let running = state.running_chats.lock().unwrap_or_else(|e| e.into_inner()).contains(chat);
             let busy = running || state.spawned_chats.lock().unwrap_or_else(|e| e.into_inner()).contains_key(chat);
-            let Some((chat, text)) = super::checks::take(db, timer, busy)? else { return Ok(()) };
+            // The watchdog round is the same hand-off, and usually returns nothing at all: it only
+            // speaks when no check of the agent is left in that chat.
+            let taken = if timer.kind == super::checks::KIND { super::checks::take(db, timer, busy)? } else { super::checks::take_guard(db, timer, busy)? };
+            let Some((chat, text)) = taken else { return Ok(()) };
             // Written as the agent, so the turn it starts cannot follow chats; it may chain its own next check.
             let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: timer.agent_id.clone(), via: vec![], on_behalf_of_user: false }),
                 profile_version: None, role: "user".into(), content: text, attachments: vec![], feedback: None, activity: vec![],

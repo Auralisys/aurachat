@@ -1070,6 +1070,66 @@ fn checks_run_once_or_periodically_and_stop() {
     assert!(timer(&last).is_none(), "deleting the agent deletes its checks");
 }
 
+#[test]
+fn the_watchdog_wakes_the_agent_only_when_no_check_is_left() {
+    use super::checks::{cancel, done, list, schedule, take, take_guard, GUARD_KIND};
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let a = create(&cx, "Rodrigo", None);
+    let (db, chat) = (cx.db().unwrap(), direct_id(&a));
+    let asked = say(&cx, &chat, message("user", "Guarda i video uno dopo l'altro e dimmi quando sono finiti", None));
+    let chained = json!({"conversation_id": chat, "message_index": 0, "from_agent": a});
+    let plan = |args: Value, by: &Value| schedule(&db, &a, &chat, &args, Some(by)).unwrap()["check_id"].as_str().unwrap().to_string();
+    let timers = |kind: &str| db.read(|c| super::timers::due(c, i64::MAX)).unwrap().into_iter().filter(|t| t.kind == kind).collect::<Vec<_>>();
+    let guard = || timers(GUARD_KIND).into_iter().next();
+    let checks = || timers(super::checks::KIND);
+    let run = |id: &str| { let t = checks().into_iter().find(|t| t.id == id).unwrap(); assert!(take(&db, &t, false).unwrap().is_some()); done(&db, id).unwrap(); };
+    // The watchdog waits out the quiet after a run; the test does not.
+    let quiet_over = || {
+        let g = guard().unwrap();
+        let mut payload = g.payload.clone();
+        payload["last_run_at"] = json!(super::now() - 10 * 60_000);
+        db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", [&g.id, &payload.to_string()]))).unwrap();
+        guard().unwrap()
+    };
+
+    // A single check the user asked for: nothing to carry on, so no watchdog and no extra turn.
+    let plain = plan(json!({"instruction": "Com'è la build?", "in_minutes": 30}), &asked);
+    assert!(guard().is_none(), "a single check the user asked for arms no watchdog");
+    run(&plain);
+    assert!(guard().is_none() && checks().is_empty(), "and none appears once it has run");
+
+    // A chain: the agent scheduled this one inside its own run.
+    let link = plan(json!({"instruction": "Fine del video?", "in_minutes": 30}), &chained);
+    assert!(guard().is_some(), "a link the agent scheduled is watched");
+    assert_eq!(list(&db, &a, &chat).unwrap()["watchdog_armed"], true);
+    assert_eq!(take_guard(&db, &quiet_over(), false).unwrap(), None, "a round with a check pending wakes nobody");
+    assert!(guard().is_some(), "and it keeps looking");
+    run(&link);
+    assert!(checks().is_empty(), "no check is pending now");
+    assert_eq!(take_guard(&db, &guard().unwrap(), false).unwrap(), None, "the quiet right after a run is not a broken chain");
+    assert_eq!(take_guard(&db, &quiet_over(), true).unwrap(), None, "a chat that is working is not a broken chain either");
+    let (to, text) = take_guard(&db, &quiet_over(), false).unwrap().unwrap();
+    assert_eq!(to, chat);
+    assert!(text.contains("si è interrotta") && text.contains("una volta sola") && text.contains("schedule_check"));
+    done(&db, &guard().unwrap().id).unwrap();
+    assert!(guard().is_none(), "the watchdog is consumed: one warning, never a loop");
+
+    // A periodic check is watched while it lives and disarms the watchdog when it ends as asked.
+    let every = plan(json!({"instruction": "Stato?", "every_minutes": 5, "times": 1}), &asked);
+    assert!(guard().is_some(), "a periodic check is watched");
+    assert_eq!(take_guard(&db, &quiet_over(), false).unwrap(), None);
+    run(&every);
+    assert_eq!(take_guard(&db, &quiet_over(), false).unwrap(), None, "a periodic check that reached its end wakes nobody");
+    assert!(guard().is_none(), "the watchdog leaves on its own");
+
+    // Stopping the checks stops the watchdog: the user asked for quiet.
+    let last = plan(json!({"instruction": "Fine del video?", "in_minutes": 9}), &chained);
+    assert!(guard().is_some());
+    assert_eq!(cancel(&db, &a, &chat, &json!({"check_id": last})).unwrap(), json!({"cancelled": 1}));
+    assert!(guard().is_none(), "stopping the last check of a chat stops its watchdog");
+}
+
 // §12 — `@` mentions.
 
 #[test]

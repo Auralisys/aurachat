@@ -28,6 +28,14 @@ const LATE_MS: i64 = 2 * MINUTE;
 const IN_FLIGHT_MS: i64 = 70 * MINUTE;
 /// Rounds a check survives with its chat missing before it is dropped.
 const MAX_MISSES: i64 = 3;
+/// Watchdog over the checks of one agent in one chat (`take_guard`): a timer of this kind asks SQL,
+/// never the model, whether a check is still pending there.
+pub const GUARD_KIND: &str = "check_guard";
+/// How often the watchdog looks. A round that finds a check pending costs one `count(*)`.
+const GUARD_MINUTES: i64 = 10;
+/// Quiet needed after the last run before the watchdog calls a chain broken: between a run and the
+/// next check the agent schedules there is no check pending, and that is normal.
+const GUARD_GRACE_MS: i64 = 5 * MINUTE;
 
 fn function(name: &str, description: &str, parameters: Value) -> Value {
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
@@ -41,7 +49,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             every_minutes (first run after in_minutes or at, default every_minutes), optionally times or for_minutes (default 240, at most 1440). \
             Each run starts a new turn of yours in this chat with the instruction: do the check then and report briefly. Call it at once when \
             asked: never promise a later or periodic check without it. When the wait depends on what you find (a 37-minute video, then a \
-            9-minute one), prefer a chain of one-shot checks: at each run, schedule the next one with the in_minutes it needs.",
+            9-minute one), prefer a chain of one-shot checks: at each run, schedule the next one with the in_minutes it needs. A watchdog looks every             10 minutes, with no turn of yours, whether a check of yours is still pending in this chat, and wakes you once only if there is             none left (a chain you did not carry on, a check that was dropped). Call cancel_check when the job is done, to close it.",
             json!({"type": "object", "properties": {
                 "instruction": {"type": "string", "description": "What to check and report at each run, self-contained."},
                 "in_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "First run after these minutes."},
@@ -123,12 +131,19 @@ pub(crate) fn schedule(db: &LocalDb, agent: &str, conversation: &str, args: &Val
         None => first_at,
     };
     let id = new_id("check_");
-    let payload = json!({"conversation_id": conversation, "instruction": instruction, "every_minutes": every, "until": until, "runs": 0, "max_runs": max_runs});
+    // A check the agent scheduled inside its own run is a link of a chain: nobody but the agent will
+    // schedule the next one, so that is what the watchdog has to watch.
+    let chained = request.is_some_and(|r| r["from_agent"].as_str() == Some(agent));
+    let payload = json!({"conversation_id": conversation, "instruction": instruction, "every_minutes": every, "until": until, "runs": 0,
+        "max_runs": max_runs, "chained": chained});
     db.write(|tx| {
         let active = sql(prune(tx, agent))?;
         if active.len() >= MAX_PER_AGENT { return Err("too_many_checks".into()); }
         sql(tx.execute("INSERT INTO agent_timers(id,agent_id,kind,spec,next_run_at,payload,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             rusqlite::params![id, agent, KIND, every.map_or("once".into(), |m| format!("every:{m}")), first_at, payload.to_string(), t]))?;
+        // A single check the user asked for needs no watchdog: once it has run there is nothing to
+        // carry on, and waking the agent to tell it so would be the one thing a watchdog must not do.
+        if chained || every.is_some() { arm_guard(tx, agent, conversation, t, true)?; }
         Ok(())
     })?;
     let first_local = chrono::DateTime::from_timestamp_millis(first_at).map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string());
@@ -164,23 +179,100 @@ pub(crate) fn list(db: &LocalDb, agent: &str, conversation: &str) -> Result<Valu
             "awaiting_delivery": !p["awaiting"].is_null(), "last_error": p["last_error"]})
     }).collect();
     let count = checks.len();
-    Ok(json!({"checks": checks, "count": count, "max_per_agent": MAX_PER_AGENT}))
+    let guard: Option<i64> = db.read(|c| c.query_row("SELECT next_run_at FROM agent_timers WHERE id=?1",
+        [guard_id(agent, conversation)], |r| r.get(0)).optional())?;
+    Ok(json!({"checks": checks, "count": count, "max_per_agent": MAX_PER_AGENT, "watchdog_armed": guard.is_some(),
+        "watchdog_next_at": guard}))
 }
 
 /// `cancel_check`: the named check of the agent, otherwise all its checks in `conversation`.
 pub(crate) fn cancel(db: &LocalDb, agent: &str, conversation: &str, args: &Value) -> Result<Value, String> {
     let named = args["check_id"].as_str().map(str::trim).filter(|id| !id.is_empty());
     let cancelled = db.write(|tx| {
-        let rows = sql(rows(tx, agent))?;
+        let mine = sql(rows(tx, agent))?;
         let mut n = 0;
-        for (id, _, payload) in rows {
+        let mut chats = std::collections::BTreeSet::new();
+        for (id, _, payload) in mine {
             let hit = match named { Some(named) => id == named, None => payload["conversation_id"] == conversation };
-            if hit { n += sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&id]))?; }
+            if hit {
+                chats.insert(payload["conversation_id"].as_str().unwrap_or_default().to_string());
+                n += sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&id]))?;
+            }
+        }
+        if named.is_none() { chats.insert(conversation.to_string()); }
+        // Stopping the checks of a chat stops its watchdog: nothing is left for it to watch, and the
+        // user (or the agent, once the job is done) asked for quiet.
+        let left = sql(rows(tx, agent))?;
+        for chat in chats {
+            if left.iter().any(|(_, _, p)| p["conversation_id"].as_str() == Some(chat.as_str())) { continue; }
+            sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [guard_id(agent, &chat)]))?;
         }
         Ok(n)
     })?;
     if named.is_some() && cancelled == 0 { return Err("check_not_found".into()); }
     Ok(json!({"cancelled": cancelled}))
+}
+
+fn guard_id(agent: &str, conversation: &str) -> String { format!("guard:{agent}:{conversation}") }
+
+/// Arms (or re-arms) the watchdog of `agent` in `conversation`. `since` is when the last run was
+/// handed over: the start of the quiet the watchdog waits out before it calls a chain broken.
+/// `watch` says whether something is still meant to follow: `false` disarms it (the periodic check
+/// reached its end, the single check the user asked for has run), and a round of a disarmed
+/// watchdog removes it without a word.
+fn arm_guard(tx: &Connection, agent: &str, conversation: &str, since: i64, watch: bool) -> Result<(), String> {
+    let payload = json!({"conversation_id": conversation, "last_run_at": since, "watch": watch});
+    sql(tx.execute("INSERT INTO agent_timers(id,agent_id,kind,spec,next_run_at,payload,created_at) VALUES(?1,?2,?3,'watchdog',?4,?5,?6)
+        ON CONFLICT(id) DO UPDATE SET next_run_at=excluded.next_run_at, payload=excluded.payload",
+        rusqlite::params![guard_id(agent, conversation), agent, GUARD_KIND, since + GUARD_MINUTES * MINUTE, payload.to_string(), since]))?;
+    Ok(())
+}
+
+/// A due watchdog round. It never starts a turn while a check of the agent is pending in that chat:
+/// such a round is one `count(*)` and nothing more. The model is woken only when every condition
+/// holds — no check left, the chat is not working, no hand-off in flight, the agent is active and
+/// within budget, and the last run was handed over at least `GUARD_GRACE_MS` ago — and the row is
+/// then consumed, so a chain that stays broken (the job was simply over) never becomes a loop.
+pub(crate) fn take_guard(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Option<(String, String)>, String> {
+    let remove = || db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&timer.id])).map(|_| ()));
+    let move_to = |next: i64, payload: &Value| db.write(|tx| sql(tx.execute("UPDATE agent_timers SET next_run_at=?2, payload=?3 WHERE id=?1",
+        rusqlite::params![timer.id, next, payload.to_string()])).map(|_| ()));
+    let p = &timer.payload;
+    let chat = p["conversation_id"].as_str().unwrap_or_default().to_string();
+    let state = running_state(db, &timer.agent_id);
+    let seat = db.read(|c| runtime::seat(c, &chat))?;
+    if matches!(&state, Err(e) if e == "agent_not_found") || seat != Some(Seat::Agent(timer.agent_id.clone())) {
+        remove()?;
+        return Ok(None);
+    }
+    let t = now();
+    if p["awaiting"].as_i64().is_some_and(|since| t - since < IN_FLIGHT_MS) {
+        move_to(t + RETRY_MINUTES * MINUTE, p)?;
+        return Ok(None);
+    }
+    if p["watch"] != json!(true) {
+        // Nothing is meant to follow: the watchdog leaves without starting a turn.
+        remove()?;
+        return Ok(None);
+    }
+    let pending: i64 = db.read(|c| c.query_row("SELECT count(*) FROM agent_timers WHERE agent_id=?1 AND kind=?2",
+        [&timer.agent_id, KIND], |r| r.get(0)))?;
+    let quiet = t - p["last_run_at"].as_i64().unwrap_or(t);
+    if pending > 0 || busy || state.is_err() || quiet < GUARD_GRACE_MS || runtime::check_budget(db, &timer.agent_id).is_err() {
+        // All is well, or this is not the moment: look again later, without a turn of the agent.
+        move_to(t + if pending > 0 { GUARD_MINUTES } else { RETRY_MINUTES } * MINUTE, p)?;
+        return Ok(None);
+    }
+    let mut payload = p.clone();
+    payload["last"] = json!(true);
+    payload["awaiting"] = json!(t);
+    move_to(t + RETRY_MINUTES * MINUTE, &payload)?;
+    let text = format!("[Controllo di sicurezza · {}, automatico, non scritto dall'utente]
+
+La catena di controlli programmati in questa chat si è interrotta: l'ultimo controllo è stato eseguito (o è stato scartato) e adesso non ne hai nessuno in attesa.
+
+Se il lavoro chiesto dall'utente è finito o non serve più, dillo in una riga e non programmare nulla. Altrimenti riprendi: guarda adesso come sta la cosa che seguivi e programma il prossimo controllo con schedule_check. Questo avviso arriva una volta sola.", timer.id);
+    Ok(Some((chat, text)))
 }
 
 /// A due check: moves the timer and returns the chat and the text of the run, or `None` when nothing
@@ -268,11 +360,28 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
 }
 
 /// The run of `id` reached its chat: a check with no next run goes away, any other drops the mark.
+/// A check that leaves this way re-arms the watchdog, whose quiet starts now: the agent has the
+/// whole turn to schedule the next one.
 pub(crate) fn done(db: &LocalDb, id: &str) -> Result<(), String> {
     db.write(|tx| {
-        let Some(payload): Option<String> = sql(tx.query_row("SELECT payload FROM agent_timers WHERE id=?1 AND kind=?2", [id, KIND], |r| r.get(0)).optional())? else { return Ok(()) };
+        let row: Option<(String, String, String)> = sql(tx.query_row("SELECT agent_id, kind, payload FROM agent_timers WHERE id=?1",
+            [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional())?;
+        let Some((agent, kind, payload)) = row else { return Ok(()) };
         let mut p = super::parse_json(&payload);
-        if p["last"] == json!(true) { sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [id]))?; }
+        if p["last"] == json!(true) {
+            sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [id]))?;
+            if kind == KIND {
+                // A chain link is gone: from here on only the agent can carry the chain on, so the
+                // watchdog starts its quiet now. A check that ended as designed disarms it instead;
+                // any chain still running in this chat re-arms it at its own next run.
+                let chat = p["conversation_id"].as_str().unwrap_or_default();
+                let chained = p["chained"] == json!(true);
+                if chained { arm_guard(tx, &agent, chat, now(), true)?; }
+                else if sql(tx.query_row("SELECT count(*) FROM agent_timers WHERE id=?1", [guard_id(&agent, chat)], |r| r.get::<_, i64>(0)))? > 0 {
+                    arm_guard(tx, &agent, chat, now(), false)?;
+                }
+            }
+        }
         else if !p["awaiting"].is_null() {
             p["awaiting"] = Value::Null;
             sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", rusqlite::params![id, p.to_string()]))?;
@@ -285,7 +394,7 @@ pub(crate) fn done(db: &LocalDb, id: &str) -> Result<(), String> {
 /// reason becomes visible to the agent in `list_checks`.
 pub(crate) fn failed(db: &LocalDb, id: &str, error: &str) -> Result<(), String> {
     db.write(|tx| {
-        let Some(payload): Option<String> = sql(tx.query_row("SELECT payload FROM agent_timers WHERE id=?1 AND kind=?2", [id, KIND], |r| r.get(0)).optional())? else { return Ok(()) };
+        let Some(payload): Option<String> = sql(tx.query_row("SELECT payload FROM agent_timers WHERE id=?1", [id], |r| r.get(0)).optional())? else { return Ok(()) };
         let mut p = super::parse_json(&payload);
         p["awaiting"] = Value::Null;
         p["last_error"] = json!(error);
@@ -298,8 +407,8 @@ pub(crate) fn failed(db: &LocalDb, id: &str, error: &str) -> Result<(), String> 
 /// those runs over again at the next tick instead of waiting out `IN_FLIGHT_MS`.
 pub(crate) fn resume(db: &LocalDb) -> Result<usize, String> {
     db.write(|tx| {
-        let rows = sql(tx.prepare("SELECT id, payload FROM agent_timers WHERE kind=?1").and_then(|mut q| {
-            q.query_map([KIND], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = sql(tx.prepare("SELECT id, payload FROM agent_timers WHERE kind IN (?1,?2)").and_then(|mut q| {
+            q.query_map([KIND, GUARD_KIND], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()
         }))?;
         let mut resumed = 0;
         for (id, payload) in rows {
