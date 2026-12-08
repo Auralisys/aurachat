@@ -123,6 +123,29 @@ const assert = require('node:assert/strict');
     await page.evaluate(()=>__emit('browser-state',{tab_id:'closed-tab',url:'https://ignored.example/',loading:false}));
     assert.equal(await tabs.count(),3);
 
+    // Tabs reorder by dragging them along the strip, with no handle and no drop target.
+    const order=()=>page.evaluate(()=>[browserPage.tabs.map(tab=>tab.id),[...document.querySelectorAll('#panel-tabs .panel-tab')].map(node=>node.dataset.tabId)]);
+    const [was]=await order();
+    const slot=async id=>page.locator(`#panel-tabs .panel-tab[data-tab-id="${id}"]`).boundingBox();
+    const drag=async(from,to)=>{
+      await page.evaluate(()=>{document.querySelector('#panel-tabs').scrollLeft=0;});
+      const start=await slot(from),end=await slot(to);
+      await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+      await page.mouse.down();
+      await page.mouse.move(end.x+end.width/2,end.y+end.height/2,{steps:12});
+      await page.mouse.up();await settle();
+    };
+    await drag(was[0],was[1]);
+    const [moved,strip]=await order();
+    assert.deepEqual(moved,[was[1],was[0],was[2]],'A dragged tab takes its new place');
+    assert.deepEqual(strip,moved,'The strip is drawn in the order of the tabs');
+    assert.equal(await activeId(),was[0],'Dragging a tab selects it, and the click that ends the drag changes nothing');
+    assert.equal(await page.locator('.panel-tab.is-dragging').count(),0);
+    await drag(was[0],was[1]);
+    assert.deepEqual((await order())[0],was,'Dragging the other way puts it back');
+    await select(was[1]);
+    assert.equal(await activeId(),was[1],'A plain click still selects a tab that was just dragged');
+
     await page.click('#panel-add-tab');
     await page.click('#panel-open-git');
     await page.waitForFunction(()=>gitView.data?.revision==='r1');
@@ -227,6 +250,6 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#panel-toggle').getAttribute('aria-expanded'),'false');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'panel-toggle','Closing the last tab returns focus to the panel control');
     assert.deepEqual(errors,[]);
-    console.log('PASS summary/header controls, multi-tab lifecycle, native isolation, drafts, Git context, resize, keyboard, races and logout.');
+    console.log('PASS summary/header controls, multi-tab lifecycle, drag reordering, native isolation, drafts, Git context, resize, keyboard, races and logout.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

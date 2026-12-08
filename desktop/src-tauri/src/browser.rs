@@ -562,6 +562,20 @@ pub async fn browser_find(app: AppHandle, webview: Webview, tab_id: String, text
     Ok(Found { total, index: found.index.min(total) })
 }
 
+/// The app window says in a shared page what the model is doing right now, so the drawn pointer
+/// stays on screen with a label in the user's own language beside it. Nothing is read back.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn browser_cursor(app: AppHandle, webview: Webview, tab_id: String, state: String, label: Option<String>) -> Result<(), String> {
+    only_main(&webview)?;
+    if !matches!(state.as_str(), "thinking" | "acting" | "done" | "idle") {
+        return Err("browser_invalid_action".into());
+    }
+    let page = plain_page(&app, &tab_id)?;
+    let label: String = label.unwrap_or_default().chars().take(80).collect();
+    let command = serde_json::json!({"action": "status", "state": state, "label": label});
+    run_script(&page, agent::script(&command)).await.map(|_| ())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn browser_print(app: AppHandle, webview: Webview, tab_id: String) -> Result<(), String> {
     only_main(&webview)?;

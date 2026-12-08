@@ -1482,6 +1482,8 @@ function startTimer() {
 }
 
 function updateThinkingTimer() {
+  // The pointer in a shared page follows the turn, so it stays on screen for as long as the model works.
+  syncBrowserCursor();
   const el = $('#messages .turn-history[data-live-history] .thinking__timer'), run = state.runs.get(state.activeConversationId);
   if (!el || !run?.pending) return;
   const secs = Math.floor((Date.now() - run.since) / 1000);
@@ -1493,6 +1495,7 @@ function stopTimer() {
     clearInterval(state.timer);
     state.timer = null;
   }
+  syncBrowserCursor();
 }
 
 async function requestChat(payload) {

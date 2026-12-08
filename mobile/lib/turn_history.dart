@@ -410,6 +410,8 @@ const _actionLabels = {
   'open_browser_tab': 'Apri pagina',
   'read_browser_tab': 'Leggi pagina',
   'interact_browser_tab': 'Usa la pagina',
+  'inspect_browser_tab': 'Controlla la pagina',
+  'run_browser_steps': 'Sequenza nella pagina',
   'list_chrome_tabs': 'Elenca schede di Chrome',
   'open_chrome_tab': 'Apri pagina in Chrome',
   'read_chrome_tab': 'Leggi pagina in Chrome',

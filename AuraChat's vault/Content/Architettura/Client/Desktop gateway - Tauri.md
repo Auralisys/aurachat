@@ -1462,9 +1462,13 @@ moduli nuovi, `flutter test`.
   dei nuovi strumenti. Non provato su un dispositivo reale.
 - **Il modello usa il browser.** `browser/agent.rs` + `agent.js`, solo per l'agente
   principale: `list_browser_tabs`, `open_browser_tab` (approvazione per ogni apertura
-  o navigazione, solo http/https), `read_browser_tab` (testo, elementi numerati,
-  screenshot opzionale) e `interact_browser_tab` (clic, scrittura, scroll, tasti,
-  indietro/avanti/ricarica; non chiude schede). Vede **solo le schede condivise**: il
+  o navigazione, solo http/https), `read_browser_tab` (testo, elementi numerati —
+  anche le righe che una SPA rende cliccabili da sé — ricerca per testo con
+  `find`, screenshot opzionale), `interact_browser_tab` (clic, hover, scrittura,
+  scroll, tasti, indietro/avanti/ricarica; non chiude schede),
+  `inspect_browser_tab` (stato della pagina in sola lettura: elementi di un
+  selettore, stato di un video, richieste di rete, GET di stessa origine) e
+  `run_browser_steps` (fino a 12 passi in una chiamata). Vede **solo le schede condivise**: il
   pulsante verde **Condiviso** nella barra è il consenso (le schede aperte dal
   modello nascono condivise, quelle dell'utente no, quelle di login mai).
   Massimo 20 schede; niente iframe/shadow DOM; i pop-up JS aprono una scheda non
@@ -2870,3 +2874,87 @@ mt.exe -manifest tests.manifest -outputresource:"C:/act/debug/deps/aurachat_lib-
 (50,57 MiB) installato in `%LOCALAPPDATA%\AuraChat` e app riavviata. Solo
 preparazione e installazione locale: nessun incremento di versione, nessun upload,
 nessuna release pubblicata.
+
+### Il browser interno si usa per elementi, non per pixel — 8 dicembre 2026
+
+**Il problema.** Due agenti hanno fatto lo stesso lavoro sullo stesso LMS (Pegaso,
+SPA React): aprire i paragrafi video di un accordion e verificare che partissero.
+Quello di Claude Code ci ha messo un turno per paragrafo, l'agente di AuraChat
+sei. Non era il modello: era il tool. L'elenco degli elementi di
+`read_browser_tab` prendeva solo i controlli nativi e i ruoli ARIA, quindi le
+voci della sidebar — `div` resi cliccabili da React — non c'erano, e l'unica
+strada era screenshot → stima della `y` → clic → rilettura. Mancavano poi una
+ricerca per testo, una lettura dello stato della pagina e un modo di mandare più
+azioni insieme.
+
+**Elementi anche quando la pagina se li inventa** (`browser/agent.js`). Al
+selettore dei controlli si aggiunge una seconda passata: ogni elemento visibile
+il cui stile calcolato ha `cursor: pointer` mentre il genitore no — cioè
+l'elemento più esterno che porta la mano — con del testo fino a 300 caratteri.
+Il `cursor` è ereditato, quindi la regola «il genitore non ce l'ha» prende la
+riga vera e non i suoi `span`. Scansione fino a 5000 nodi, 600 candidati, elenco
+ordinato in ordine di documento, `max_elements` 10–400 (150 di default), e la
+regola di prima resta: un elemento che ne contiene un altro candidato non si
+elenca. Ora i ruoli `treeitem`, `gridcell`, `aria-expanded`, `aria-controls` e
+`tabindex` sono nel selettore, e lo stato `expanded`/`collapsed`/`current`
+compare accanto al nome.
+
+**Trovare invece di guardare.** `read_browser_tab` accetta `find`: elenca e
+numera **solo** i controlli il cui testo, etichetta o indirizzo contengono quel
+testo, e lascia fuori il testo della pagina. I numeri contano le corrispondenze,
+quindi «clicca il PSC» diventa una lettura filtrata (poche centinaia di token) e
+un clic per numero, senza immagini.
+
+**Leggere lo stato, non la foto.** `inspect_browser_tab` (nuovo, sola lettura):
+con `selector` descrive gli elementi di un selettore CSS — testo, riquadro,
+valore (mascherato se è un segreto), `disabled`, `checked`, attributi `aria-*`,
+scroll, fino a 12 proprietà semplici richieste — e per `video`/`audio` aggiunge
+`paused`, `currentTime`, `duration`, `readyState`, `networkState`, `buffered` ed
+`error`. Con `network: true` elenca gli indirizzi che la pagina stessa ha
+chiesto (`performance` resource timing, XHR e fetch, senza corpi); con
+`fetch_url` fa un GET di uno di essi **dalla pagina** (stessa origine, sessione
+della pagina, corpo fino a 20 000 caratteri). La parte asincrona passa da
+`window.__aurachatFetch` e il backend la raccoglie con un polling di 200 ms fino
+a 15 s, perché `ExecuteScript` non aspetta le promesse. Una schermata non
+distingue un fotogramma fermo da un video in riproduzione; `paused: false`,
+`readyState: 4`, `currentTime` che avanza sì.
+
+**Più passi, un turno.** `run_browser_steps` (nuovo) esegue fino a 12 passi su
+una scheda in una sola chiamata — `click`, `hover`, `type`, `scroll`, `press`,
+`wait` (100–10 000 ms), `read`, `inspect`, `back`/`forward`/`reload` — e si ferma
+al primo errore, restituendo l'esito di ciascuno. La condivisione della scheda è
+ricontrollata **prima di ogni passo**, quindi togliere la condivisione ferma la
+sequenza; i numeri degli elementi valgono anche tra un passo `read` e quelli
+dopo. Clic + attesa + verifica costa un turno invece di tre.
+`interact_browser_tab` guadagna `hover` per numero di elemento e `screenshot`
+dopo l'azione.
+
+**Il puntatore resta e dice cosa sta facendo** (`agent.js`, `browser_cursor`,
+`browser.js`). `<aurachat-cursor>` porta una pastiglia lavanda (Electric Violet →
+Orchid Glow) con un punto che pulsa mentre il modello ragiona, e un alone attorno
+alla freccia mentre agisce. Il puntatore non sparisce più dopo 30 s mentre il
+turno lavora (5 minuti di sicurezza), e l'etichetta arriva dalla finestra —
+`syncBrowserCursor` manda `thinking`/`acting`/`idle` e le stesse parole della
+riga di avanzamento («Sto ragionando…», «Clic nella pagina») a ogni cambio e a
+ogni secondo del timer, solo alle schede condivise — perché solo l'app conosce la
+lingua dell'utente. Gli strumenti nativi cambiano solo lo stato, mai l'etichetta.
+
+**Schede trascinabili** (`browser.js`, `browser.css`). Le schede del pannello —
+browser, file, terminale, viste strumenti — si riordinano trascinandole lungo la
+barra, senza maniglia né bersaglio: oltre 4 px parte il trascinamento, la scheda
+segue il puntatore e le altre scivolano al loro posto (FLIP di 180 ms). Gli
+slot si leggono dal layout (`offsetLeft`), non dai riquadri sullo schermo, che
+durante l'animazione non sono dove la scheda appartiene. La cattura del
+puntatore sta sulla **barra** e parte solo quando il trascinamento è reale: presa
+alla pressione si mangerebbe il clic che seleziona una scheda, e messa sulla
+scheda la perderebbe appena questa cambia posto nella lista.
+
+Limiti: niente iframe o shadow DOM nell'elenco; `fetch_url` solo di stessa
+origine; `inspect` legge, non modifica; l'ordine delle schede non si salva tra
+un riavvio e l'altro. Verifiche: `browser-agent-script.cjs` (righe fatte a mano,
+`find`, hover, `inspect` di un video, segreti mascherati, pastiglia del
+puntatore), `panel-tabs.cjs` (trascinamento nei due versi, ordine del DOM,
+selezione), `browser-share`, `browser-menu` e `chat-progress` passati. Il lato
+Rust non è stato compilato: su questo PC `cargo check` si ferma prima, su
+`whisper-rs-sys` (CMake non trova `CMAKE_CXX_COMPILER` per `vulkan-shaders-gen`,
+Visual Studio 18), un guasto d'ambiente che non c'entra con queste modifiche.

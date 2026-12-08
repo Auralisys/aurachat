@@ -92,6 +92,100 @@ function panelTabTitle(tab) {
   return t('panel.new_tab');
 }
 
+// ===== Tab order =====
+// Tabs are dragged along the strip like a browser's own: no handle, no drop target, just the tab
+// following the pointer while the others slide out of its way.
+let tabDrag = null;
+
+// Puts the strip in the order of the tab list, moving only the tabs that are out of place, and
+// slides the rest from where they were so a reorder reads as movement instead of a jump.
+function orderPanelTabs(animate) {
+  const list = $('#panel-tabs');
+  const nodes = new Map([...list.children].map(node => [node.dataset.tabId, node]));
+  const before = animate ? new Map([...nodes].map(([id, node]) => [id, node.getBoundingClientRect().left])) : null;
+  let index = 0;
+  for (const tab of browserPage.tabs) {
+    const node = nodes.get(tab.id);
+    if (!node) continue;
+    if (list.children[index] !== node) list.insertBefore(node, list.children[index] || null);
+    index += 1;
+  }
+  if (!before) return;
+  for (const [id, node] of nodes) {
+    if (node === tabDrag?.node) continue;
+    const delta = before.get(id) - node.getBoundingClientRect().left;
+    if (!delta) continue;
+    node.style.transition = 'none';
+    node.style.transform = `translateX(${delta}px)`;
+    requestAnimationFrame(() => {node.style.transition = '';node.style.transform = '';});
+  }
+}
+
+function movePanelTab(from, to) {
+  if (to < 0 || to >= browserPage.tabs.length || to === from) return false;
+  browserPage.tabs.splice(to, 0, browserPage.tabs.splice(from, 1)[0]);
+  orderPanelTabs(true);
+  return true;
+}
+
+function dragPanelTab(event) {
+  if (!tabDrag || event.pointerId !== tabDrag.pointer) return;
+  if (!tabDrag.moved) {
+    if (Math.abs(event.clientX - tabDrag.startX) < 4) return;
+    tabDrag.moved = true;
+    tabDrag.node.classList.add('is-dragging');
+    // The strip takes the capture only once a drag is real: held from the first press, it would
+    // swallow the click that selects a tab. It stays on the strip because a tab that moves in the
+    // list would lose it the moment it does.
+    $('#panel-tabs').setPointerCapture(tabDrag.pointer);
+    if (tabDrag.tab.id !== browserPage.active) selectPanelTab(tabDrag.tab);
+  }
+  const list = $('#panel-tabs'), node = tabDrag.node;
+  // Where the tab's own left edge would be: the strip itself is not a fence, because it scrolls
+  // and the slots can reach past both of its edges.
+  const left = event.clientX - tabDrag.grab;
+  const nodes = [...list.children], index = nodes.indexOf(node);
+  // Slots are read from the layout, not from the boxes on screen: the tabs sliding out of the way
+  // are mid-animation, and their drawn position is not where they belong.
+  const base = node.getBoundingClientRect().left - tabDrag.offset - node.offsetLeft;
+  const slot = other => base + other.offsetLeft + other.offsetWidth / 2;
+  const previous = nodes[index - 1], next = nodes[index + 1];
+  if (previous && left < slot(previous)) movePanelTab(index, index - 1);
+  else if (next && left + node.offsetWidth > slot(next)) movePanelTab(index, index + 1);
+  tabDrag.offset = left - (base + node.offsetLeft);
+  node.style.transform = `translateX(${tabDrag.offset}px)`;
+}
+
+function endPanelTabDrag(event) {
+  if (!tabDrag || (event && event.pointerId !== tabDrag.pointer)) return;
+  const {node, moved} = tabDrag;
+  tabDrag = null;
+  node.style.transition = '';
+  // The class goes first and the offset after, so the tab settles into its slot instead of jumping.
+  node.classList.remove('is-dragging');
+  void node.offsetWidth;
+  node.style.transform = '';
+  // The click that ends a drag would select a tab the user only meant to move. It arrives before
+  // this timer, which clears the mark so the next real click on that tab is not swallowed too.
+  if (!moved) return;
+  node.dataset.dragged = '1';
+  setTimeout(() => delete node.dataset.dragged);
+}
+
+function watchPanelTabDrag() {
+  const list = $('#panel-tabs');
+  list.addEventListener('pointerdown', event => {
+    const node = event.target.closest('.panel-tab');
+    if (event.button !== 0 || !node || event.target.closest('.panel-tab__close')) return;
+    const tab = browserPage.tabs.find(item => item.id === node.dataset.tabId);
+    if (!tab || browserPage.tabs.length < 2) return;
+    tabDrag = {tab, node, pointer:event.pointerId, grab:event.clientX - node.getBoundingClientRect().left, startX:event.clientX, offset:0, moved:false};
+  });
+  list.addEventListener('pointermove', dragPanelTab);
+  list.addEventListener('pointerup', endPanelTabDrag);
+  list.addEventListener('pointercancel', endPanelTabDrag);
+}
+
 function renderPanelTabs() {
   const list = $('#panel-tabs');
   for (const node of [...list.children]) if (!browserPage.tabs.some(tab => tab.id === node.dataset.tabId)) node.remove();
@@ -101,7 +195,10 @@ function renderPanelTabs() {
       node = document.createElement('div');node.className = 'panel-tab';node.dataset.tabId = tab.id;
       const select = document.createElement('button');select.type = 'button';select.className = 'panel-tab__select';
       select.id = `panel-tab-${tab.id}`;select.setAttribute('role', 'tab');select.setAttribute('aria-controls', 'panel-content');
-      select.onclick = () => selectPanelTab(tab);
+      select.onclick = () => {
+        if (node.dataset.dragged) {delete node.dataset.dragged;return;}
+        selectPanelTab(tab);
+      };
       select.onkeydown = event => {
         const index = browserPage.tabs.indexOf(tab), count = browserPage.tabs.length;
         const next = {ArrowLeft:(index - 1 + count) % count, ArrowRight:(index + 1) % count, Home:0, End:count - 1}[event.key];
@@ -135,6 +232,33 @@ function renderPanelTabs() {
     close.disabled = !!(tab.busy || tab.closing);
   }
   if (browserPage.active) $('#panel-content').setAttribute('aria-labelledby', `panel-tab-${browserPage.active}`);
+  orderPanelTabs();
+}
+
+// ===== The pointer the model draws in a page =====
+// The page draws the pointer; this window owns the words beside it, because only it knows the
+// user's language and what the turn is doing. Shared tabs only: the rest are the user's alone.
+function agentCursorState() {
+  const run = state.runs.get(state.activeConversationId);
+  if (!run?.pending) return {state:'idle', label:''};
+  const latest = (run.stream?.activity || []).at(-1);
+  if (latest?.kind === 'approval' && latest.status === 'pending') return {state:'acting', label:t('progress.waiting')};
+  if (latest?.kind === 'tool' && latest.status === 'running') return {state:'acting', label:progressLabel(latest)};
+  if (latest?.kind === 'reasoning') return {state:'thinking', label:t('progress.thinking')};
+  return {state:'thinking', label:t(run.stream?.content ? 'progress.writing' : 'progress.thinking')};
+}
+
+function syncBrowserCursor() {
+  const next = agentCursorState(), key = `${next.state}|${next.label}`;
+  for (const tab of browserPage.tabs) {
+    if (!tab.page || tab.file || tab.oauth) continue;
+    const wanted = tab.shared ? key : 'idle|';
+    // A page that never had the pointer has nothing to put away.
+    if (tab.cursorKey === wanted || (tab.cursorKey === undefined && wanted === 'idle|')) {tab.cursorKey = wanted;continue;}
+    tab.cursorKey = wanted;
+    const cut = wanted.indexOf('|');
+    invoke('browser_cursor', {tab_id:tab.id, state:wanted.slice(0, cut), label:wanted.slice(cut + 1)}).catch(() => {});
+  }
 }
 
 function renderBrowser() {
@@ -599,6 +723,7 @@ async function setupBrowser() {
   $('#panel-expand').onclick = () => {browserPage.expanded = !browserPage.expanded;renderBrowser();};
   $('#terminal-confirm-close').checked = terminalConfirmEnabled();
   $('#terminal-confirm-close').onchange = event => setTerminalConfirm(event.target.checked);
+  watchPanelTabDrag();
   setupNewTab();
   setupBrowserSuggest();
   setupBrowserMenu();

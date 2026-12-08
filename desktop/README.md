@@ -175,6 +175,12 @@ con barra indirizzi e tre sezioni:
   massimo 60 pagine, 5 per pagina con frecce e cancellazione). Il favicon è
   richiesto solo per gli host già visitati; fino al caricamento resta l'iniziale.
 
+Le schede si riordinano trascinandole lungo la barra, come in un browser: niente
+maniglia e niente bersaglio, si prende la scheda e la si porta dove serve (oltre
+4 px parte il trascinamento, le altre scivolano al loro posto, la scheda
+trascinata diventa quella attiva). Vale per tutte: pagine, file, terminali e viste
+strumenti. L'ordine resta per la sessione, non viene salvato.
+
 Le viste elenco non mostrano intestazione propria: il titolo è nella scheda. Ogni vista strumenti
 riutilizza la propria scheda e segue la conversazione corrente; i browser
 rimangono aperti passando tra chat. Espandi usa tutto lo spazio di lavoro,
@@ -1840,13 +1846,31 @@ selettore su una pagina Edge dinamica, scroll, tastiera, bozza e invio;
 (`--ignored`) usa WebView2 in incognito, controlla il ritaglio della finestra e
 i pixel della cattura nativa. I test in `llm.rs` coprono il messaggio per il modello.
 
-**Il modello usa le schede.** L'agente principale (non i sub-agenti) ha quattro
+**Il modello usa le schede.** L'agente principale (non i sub-agenti) ha sei
 strumenti nativi, `browser/agent.rs`: `list_browser_tabs`, `open_browser_tab`,
-`read_browser_tab` (testo, elementi numerati e, a richiesta, una schermata) e
-`interact_browser_tab` (clic, digitazione, scorrimento, tasti, indietro, avanti,
-ricarica; niente chiusura delle schede). Senza un elemento, clic, passaggio (`move`)
-e scorrimento agiscono alle `x`,`y` della schermata come input attendibile del
-protocollo DevTools, solo dentro la scheda e senza muovere il cursore del PC; un
+`read_browser_tab` (testo, elementi numerati e, a richiesta, una schermata),
+`interact_browser_tab` (clic, passaggio del puntatore, digitazione, scorrimento,
+tasti, indietro, avanti, ricarica, con una schermata facoltativa dopo l'azione;
+niente chiusura delle schede), `inspect_browser_tab` e `run_browser_steps`.
+L'elenco degli elementi non si ferma ai controlli nativi e ai ruoli ARIA: prende
+anche le righe e le intestazioni che una SPA rende cliccabili da sé, cioè
+l'elemento più esterno che porta il cursore a mano, così un accordion React si
+apre per numero invece che a pixel. `read_browser_tab` con `find` elenca e numera
+solo i controlli il cui testo corrisponde, al posto del testo della pagina.
+`inspect_browser_tab` legge lo stato della pagina senza toccarla — gli elementi di
+un selettore CSS (testo, posizione, valore, `aria-expanded`, e per un video o un
+audio `paused`, `currentTime`, `duration`, `readyState`, `error`), con
+`network: true` gli indirizzi che la pagina stessa ha richiesto, con `fetch_url`
+il corpo di uno di essi via GET dalla pagina (solo stessa origine, 15 s). Una
+schermata non distingue un fotogramma fermo da un video in riproduzione: questi
+dati sì. `run_browser_steps` esegue fino a 12 passi su una scheda in una sola
+chiamata (`click`, `hover`, `type`, `scroll`, `press`, `wait`, `read`, `inspect`,
+navigazione), fermandosi al primo errore e ricontrollando la condivisione prima di
+ogni passo: i numeri degli elementi valgono anche tra un passo `read` e quelli
+dopo, quindi clic + attesa + verifica costano un turno invece di tre. Senza un
+elemento, clic, passaggio (`move`) e scorrimento agiscono alle `x`,`y` della
+schermata come input attendibile del protocollo DevTools, solo dentro la scheda e
+senza muovere il cursore del PC; un
 puntatore disegnato nella pagina mostra dove agisce. Ogni scheda con una pagina ha il pulsante
 **Condiviso/Condividi** (verde se condivisa; tooltip nativo «L'agente può leggere e
 usare questa scheda. Clicca per smettere di condividere.»; sotto i 520 px di barra resta la
@@ -1867,6 +1891,20 @@ coordinate. Test:
 errore, schede del modello, larghezza minima), `desktop/tests/browser-agent-script.cjs`
 (lo script di pagina su una pagina fissa), `browser::agent::tests` e, dal vivo,
 `browser::agent::native_test` (`--ignored`: clic attendibile su una scheda nascosta).
+
+**Il puntatore e la sua etichetta.** Il puntatore disegnato nella pagina resta a
+schermo per tutto il tempo in cui il modello lavora, non solo nell'istante del
+clic, e porta accanto una pastiglia lavanda (gradiente Electric Violet → Orchid
+Glow, dentro uno shadow DOM chiuso, `aria-hidden`, mai bersaglio di eventi) che
+dice cosa sta facendo: «Sto ragionando…» con il punto che pulsa, oppure la stessa
+riga di avanzamento della chat («Clic nella pagina», «Lettura pagina»…). Le parole
+arrivano dalla finestra (`browser_cursor` → azione `status` dello script di
+pagina), perché solo lei conosce la lingua dell'utente e il turno in corso:
+`syncBrowserCursor` in `browser.js` le invia a ogni cambio di stato e a ogni
+secondo del timer del turno, solo alle schede condivise con una pagina, e manda
+`idle` quando il turno finisce o la scheda smette di essere condivisa. Lo script
+non sovrascrive mai l'etichetta mentre agisce, e una schermata nasconde prima il
+puntatore, così la foto mostra la pagina e non il disegno.
 
 **Ricerca e suggerimenti.** Testo con spazi, o una sola parola senza punto né
 percorso, nella barra degli indirizzi diventa una ricerca Google

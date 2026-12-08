@@ -2,7 +2,7 @@
 const progressMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // Tools with their own glyph; the rest fall back to their kind or name.
-const PROGRESS_ICONS = new Map(Object.entries({ask_user:'MessageCircle', create_chat:'MessageSquarePlus', message_chat:'MessageSquareShare', ask_chat:'MessageCircleQuestion', read_image:'ScanEye', update_plan:'ListChecks', compact_context:'FoldVertical', list_browser_tabs:'Globe', open_browser_tab:'Globe', read_browser_tab:'Globe', interact_browser_tab:'MousePointerClick', list_chrome_tabs:'Globe', open_chrome_tab:'Globe', read_chrome_tab:'Globe', interact_chrome_tab:'MousePointerClick', list_windows:'AppWindow', inspect_window:'ScanEye', list_computer_apps:'AppWindow', screenshot_computer:'Monitor', computer_action:'MousePointerClick', find_project_files:'FileSearch', view_project_image:'Image', list_project_commands:'Terminal', stop_project_command:'SquareStop'}));
+const PROGRESS_ICONS = new Map(Object.entries({ask_user:'MessageCircle', create_chat:'MessageSquarePlus', message_chat:'MessageSquareShare', ask_chat:'MessageCircleQuestion', read_image:'ScanEye', update_plan:'ListChecks', compact_context:'FoldVertical', list_browser_tabs:'Globe', open_browser_tab:'Globe', read_browser_tab:'Globe', interact_browser_tab:'MousePointerClick', inspect_browser_tab:'ScanEye', run_browser_steps:'MousePointerClick', list_chrome_tabs:'Globe', open_chrome_tab:'Globe', read_chrome_tab:'Globe', interact_chrome_tab:'MousePointerClick', list_windows:'AppWindow', inspect_window:'ScanEye', list_computer_apps:'AppWindow', screenshot_computer:'Monitor', computer_action:'MousePointerClick', find_project_files:'FileSearch', view_project_image:'Image', list_project_commands:'Terminal', stop_project_command:'SquareStop'}));
 
 function progressIcon(item) {
   const name = PROGRESS_ICONS.get(item?.action) || (item?.kind === 'approval' ? 'ShieldCheck' : item?.kind === 'agent' ? 'Bot' : item?.kind === 'reasoning' ? 'Brain' : /search/.test(item?.action) ? 'Search' : /write|edit/.test(item?.action) ? 'FilePenLine' : /read/.test(item?.action) ? 'FileText' : /list/.test(item?.action) ? 'FolderSearch' : 'Terminal');
@@ -461,6 +461,8 @@ function updateLiveTurn() {
   if (!stream || !body) return;
   renderTurnBody(body, {content:stream.content.slice(0, stream.shown), activity:stream.activity.filter(item => (item.offset || 0) <= stream.shown)}, true);
   chatScroll.sync();
+  // The pointer drawn in a shared page says the same thing as the progress line above it.
+  syncBrowserCursor();
 }
 
 function revealTurn(run) {

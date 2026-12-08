@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 
 const source = readFileSync(resolve(__dirname, '../src-tauri/src/browser/agent.js'), 'utf8');
 const fixture = `<!doctype html><meta charset="utf-8"><title>Fixture</title>
-<style>body{margin:0;font:16px sans-serif}.far{margin-top:5000px}</style>
+<style>body{margin:0;font:16px sans-serif}.far{margin-top:5000px}.row{cursor:pointer;padding:4px}#menu{cursor:pointer}</style>
 <h1>Fixture page</h1>
 <a id="docs" href="#docs">Docs</a>
 <a id="ext" href="#ext-target" target="_blank">Open elsewhere</a>
@@ -24,6 +24,9 @@ const fixture = `<!doctype html><meta charset="utf-8"><title>Fixture</title>
 <button id="gone" style="display:none">Gone</button>
 <button id="hidden" style="visibility:hidden">Hidden</button>
 <div id="note" contenteditable="true">old</div>
+<div id="list"><div class="row" id="psc">Piano di Sicurezza e Coordinamento</div><div class="row" id="pos">Piano Operativo di Sicurezza</div></div>
+<div id="menu">Menu<span id="tip" hidden>Tooltip</span></div>
+<video id="clip"></video>
 <p>${'Lorem ipsum '.repeat(300)}</p>
 <button id="far" class="far">Far away</button>
 <script>
@@ -33,6 +36,8 @@ const fixture = `<!doctype html><meta charset="utf-8"><title>Fixture</title>
   $('send').addEventListener('click', () => log.push('send'));
   $('inner').addEventListener('click', () => log.push('inner'));
   $('custom').addEventListener('click', () => log.push('custom'));
+  for (const row of document.querySelectorAll('.row')) row.addEventListener('click', event => log.push('row:' + event.currentTarget.id));
+  $('menu').addEventListener('mouseover', () => {$('tip').hidden = false;log.push('hover');});
   $('email').addEventListener('input', event => log.push('input:' + event.target.value));
   $('plan').addEventListener('change', event => log.push('plan:' + event.target.value));
   document.addEventListener('keydown', event => log.push('key:' + event.key));
@@ -61,7 +66,7 @@ const pane = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;
     }
     assert.ok(first.elements.includes('input type=password "Password" value="••••"'), 'Password values are masked');
     assert.ok(!first.elements.includes('hunter2'), 'Secrets never reach the model');
-    for (const absent of ['Gone', 'Hidden', 'Far away', 'clickable']) assert.ok(!first.elements.includes(absent), `Skips ${absent}`);
+    for (const absent of ['Gone', 'Hidden', 'Far away', 'clickable "Inner"']) assert.ok(!first.elements.includes(absent), `Skips ${absent}`);
     assert.equal(first.omitted, 0);
     assert.ok(!await page.evaluate(() => Object.keys(window).includes('__aurachatRefs')), 'The element table stays out of enumeration');
     const long = await run({action: 'read', max_chars: 1});
@@ -133,6 +138,52 @@ const pane = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;
     await run({action: 'read', screenshot: true});
     assert.equal(await page.evaluate(() => window.__aurachatCursor.host.style.opacity), '0', 'Screenshots show the page without the drawn pointer');
 
+    // Rows a page makes clickable itself, with no role and no handler attribute, are still listed.
+    assert.ok(first.elements.includes('clickable "Piano di Sicurezza e Coordinamento"'), `Lists a custom row\n${first.elements}`);
+    assert.ok(!first.elements.includes('clickable "Tooltip"'), 'Only the outermost element carrying the hand cursor is listed');
+
+    const found = await run({action: 'read', find: 'piano'});
+    assert.equal(found.matches, 2, 'find lists only the matching controls');
+    assert.equal(found.text, undefined, 'find leaves out the page text');
+    assert.ok(found.on_page > found.matches);
+    assert.ok(found.elements.includes('[1] clickable "Piano di Sicurezza e Coordinamento"'));
+    assert.ok(found.elements.includes('[2] clickable "Piano Operativo di Sicurezza"'));
+    await page.evaluate(() => {window.log.length = 0;});
+    await run({action: 'click', element: 2});
+    assert.deepEqual(await log(), ['row:pos'], 'The numbers of a find read click the matches themselves');
+    assert.equal((await run({action: 'read', find: 'nothing here'})).matches, 0);
+
+    await run({action: 'hover', element: await at('clickable "Menu"')});
+    assert.equal(await page.isVisible('#tip'), true, 'hover opens what only opens under the pointer');
+
+    const clip = await run({action: 'inspect', selector: 'video', properties: ['id']});
+    assert.equal(clip.count, 1);
+    assert.equal(clip.elements[0].media.paused, true, 'A video reports its own state, which no picture gives');
+    assert.equal(clip.elements[0].media.readyState, 0);
+    assert.equal(clip.elements[0].properties.id, 'clip');
+    const rows = await run({action: 'inspect', selector: '.row', limit: 1});
+    assert.equal(rows.count, 2);
+    assert.equal(rows.elements.length, 1);
+    assert.equal(rows.elements[0].text, 'Piano di Sicurezza e Coordinamento');
+    assert.match((await run({action: 'inspect', selector: '('})).error, /not a valid CSS selector/);
+    assert.match((await run({action: 'inspect'})).error, /selector is required/);
+    const hidden = await run({action: 'inspect', selector: '#pw', properties: ['value']});
+    assert.equal(hidden.elements[0].value, '••••', 'Secrets stay masked when the page is inspected');
+    assert.equal(hidden.elements[0].properties.value, '••••');
+
+    const network = await run({action: 'requests'});
+    assert.deepEqual([network.total, network.requests], [0, []], 'A page that asked for nothing reports nothing');
+    assert.match((await run({action: 'fetch', url: 'https://example.com/data.json'})).error, /origin/);
+    assert.match((await run({action: 'fetch_result'})).error, /No request is in flight/);
+
+    assert.deepEqual(await run({action: 'status', state: 'thinking', label: 'Sto ragionando…'}), {ok: true, state: 'think', label: 'Sto ragionando…'});
+    assert.deepEqual(await page.evaluate(() => [window.__aurachatCursor.host.style.opacity, window.__aurachatCursor.chip.classList.contains('on'), window.__aurachatCursor.text.textContent]),
+      ['1', true, 'Sto ragionando…'], 'The pointer stays on screen with the words the app gave it');
+    await run({action: 'click', element: await at('button "Inner"')});
+    assert.equal(await page.evaluate(() => window.__aurachatCursor.text.textContent), 'Sto ragionando…', 'Acting never overwrites the label');
+    assert.equal(await run({action: 'status', state: 'idle'}).then(() => page.evaluate(() => window.__aurachatCursor.host.style.opacity)), '0', 'The pointer leaves when the turn is over');
+    assert.match((await run({action: 'status', state: 'dancing'})).error, /thinking, acting, done or idle/);
+
     const stale = await at('button "Custom"');
     await page.evaluate(() => document.getElementById('custom').remove());
     assert.match((await run({action: 'click', element: stale})).error, /gone: read the page again/);
@@ -147,7 +198,7 @@ const pane = `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;
     assert.ok((await page.evaluate(() => document.getElementById('pane').scrollTop)) > 0);
 
     assert.deepEqual(errors, []);
-    console.log('PASS: the browser tool script reads, clicks, types, scrolls, draws the pointer and refuses secrets on a fixture page.');
+    console.log('PASS: the browser tool script reads, finds, clicks custom rows, types, scrolls, hovers, inspects state, draws the pointer with its label and refuses secrets on a fixture page.');
   } finally {
     await browser.close();
   }
