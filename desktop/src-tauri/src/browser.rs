@@ -277,6 +277,28 @@ fn publish(app: &AppHandle, tab_id: &str, update: impl FnOnce(&mut PageState)) {
     }
 }
 
+/// Whether the address the page is really on should replace the one remembered from its last
+/// document load. A single-page app that routes with the history API never fires `on_page_load`,
+/// so the remembered address can still be the sign-in page the user arrived from.
+fn fresher(stored: &str, live: &Url) -> bool {
+    live.as_str() != stored && allowed(live)
+}
+
+/// Reads the address from the page itself and brings the stored one, the tab list and the address
+/// bar into step with it. Returns the address to report.
+pub(crate) fn sync_url(app: &AppHandle, tab_id: &str, page: &Webview) -> String {
+    let stored = app.state::<Browser>().pages.lock().unwrap().get(tab_id).map(|state| (state.url.clone(), state.sensitive));
+    let Some((stored, sensitive)) = stored else { return String::new() };
+    let Ok(live) = page.url() else { return stored };
+    if !fresher(&stored, &live) {
+        return stored;
+    }
+    let shown = display_url(live, sensitive);
+    let published = shown.clone();
+    publish(app, tab_id, move |state| state.url = published);
+    shown
+}
+
 fn display_url(mut url: Url, sensitive: bool) -> String {
     if sensitive { url.set_query(None); url.set_fragment(None); }
     url.to_string()
@@ -836,6 +858,17 @@ mod tests {
             assert!(tab_label(id).is_err(), "{id}");
         }
         assert!(tab_label(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn a_page_that_routed_itself_reports_where_it_really_is() {
+        let login = "https://lms.example/accedi?redirect=%2F";
+        let lesson = Url::parse("https://lms.example/videolezioni/MA1780/95").unwrap();
+        assert!(fresher(login, &lesson), "a single-page app route is adopted without a document load");
+        assert!(!fresher(lesson.as_str(), &lesson), "the same address is not republished");
+        for ignored in ["about:blank", "data:text/html,hi", "file:///C:/Windows/win.ini"] {
+            assert!(!fresher(login, &Url::parse(ignored).unwrap()), "{ignored}");
+        }
     }
 
     #[test]

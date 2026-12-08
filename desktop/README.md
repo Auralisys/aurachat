@@ -1850,8 +1850,13 @@ i pixel della cattura nativa. I test in `llm.rs` coprono il messaggio per il mod
 strumenti nativi, `browser/agent.rs`: `list_browser_tabs`, `open_browser_tab`,
 `read_browser_tab` (testo, elementi numerati e, a richiesta, una schermata),
 `interact_browser_tab` (clic, passaggio del puntatore, digitazione, scorrimento,
-tasti, indietro, avanti, ricarica, con una schermata facoltativa dopo l'azione;
-niente chiusura delle schede), `inspect_browser_tab` e `run_browser_steps`.
+tasti, indietro, avanti, ricarica, con `read: true` per riavere la pagina dopo
+l'azione e una schermata facoltativa; niente chiusura delle schede),
+`inspect_browser_tab` e `run_browser_steps`. L'indirizzo riportato da ogni
+strumento viene chiesto alla pagina (`sync_url`), non ricordato dall'ultimo
+caricamento: una SPA che cambia rotta con la history API non fa scattare
+`on_page_load`, e prima la lista delle schede e la barra degli indirizzi
+potevano restare ferme alla pagina di accesso.
 L'elenco degli elementi non si ferma ai controlli nativi e ai ruoli ARIA: prende
 anche le righe e le intestazioni che una SPA rende cliccabili da sé, cioè
 l'elemento più esterno che porta il cursore a mano, così un accordion React si

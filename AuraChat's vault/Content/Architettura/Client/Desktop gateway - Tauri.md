@@ -2960,3 +2960,53 @@ fuori da quell'ambiente `cargo` si ferma prima, su `whisper-rs-sys`, ed è il
 problema di percorsi già noto, non un errore di queste modifiche. Build di
 release installata su questo PC (`install-prod.ps1`, `AuraChat_0.3.0_x64-setup.exe`,
 50,69 MiB): niente upload, nessun incremento di versione.
+
+### L'indirizzo lo dice la pagina, non la memoria — 8 dicembre 2026
+
+**La segnalazione.** Rodrigo, in un task vero sull'LMS Pegaso dopo l'aggiornamento
+di stamattina, ha riportato tre cose. (1) `list_browser_tabs` e
+`interact_browser_tab` davano l'URL della pagina di accesso
+(`accedi?redirect=%2F`) mentre `read_browser_tab`, nella stessa scheda, dava
+quello vero (`videolezioni/MA1780/95`): un agente può così credersi sloggato
+quando non lo è. (2) Dopo un clic non riceveva nulla su cui giudicare l'esito,
+quindi doveva sempre rileggere la pagina. (3) Diceva di non poter leggere
+`video.paused`/`readyState`/`currentTime`. Conferma invece che l'elenco degli
+elementi ora espone le voci della sidebar.
+
+**L'indirizzo.** `on_page_load` scatta solo per un documento caricato: una SPA
+che cambia rotta con la history API non lo fa scattare mai, quindi `PageState.url`
+può restare quello di partenza — tipicamente la pagina di accesso da cui si è
+entrati. `read_browser_tab` non ne soffriva perché lo script legge
+`location.href` dalla pagina stessa. Ora `sync_url` (`browser.rs`) chiede
+l'indirizzo alla pagina (`Webview::url()`), e se è diverso e ammesso
+(`fresher`: niente `about:blank`, `data:`, `file:`) lo pubblica in `PageState`:
+quindi lo adottano insieme la lista delle schede, il risultato di
+`interact_browser_tab` e `run_browser_steps`, **e** la barra degli indirizzi e la
+scheda nel pannello, che soffrivano dello stesso ritardo. `read_browser_tab`
+continua a riportare `location.href` e chiama `sync_url` per il solo effetto di
+allineare la finestra. La lista rilascia il lock delle pagine prima di chiedere
+gli indirizzi, perché `sync_url` lo riprende.
+
+**L'esito del clic.** `interact_browser_tab` accetta `read: true` (con `find`
+facoltativo): dopo l'azione legge la pagina e restituisce testo ed elenco degli
+elementi rinumerato nella stessa chiamata, quindi clic e verifica costano un
+turno invece di due. Quando non si chiede né `read` né `screenshot` il risultato
+porta un `hint` di una riga che dice che esistono: l'indizio sparisce da solo
+appena il modello li usa.
+
+**Il terzo punto non era un difetto.** `inspect_browser_tab` c'era già nel
+binario installato alle 12:06 (verificato cercando i nomi degli strumenti dentro
+`aurachat.exe`: `inspect_browser_tab` e `run_browser_steps` ci sono) e la lista
+degli strumenti non viene mai tagliata (`llm.rs` la compone e basta). Quindi o il
+task girava ancora nel processo vecchio, o lo strumento non è stato notato. Per
+farlo trovare, la `GUIDANCE` ora dice anche che `interact` sa rileggere la
+pagina, e l'`hint` del risultato punta a `inspect_browser_tab` per lo stato che
+una foto non mostra.
+
+Non riprodotto dal vivo sul sito reale: la correzione toglie la divergenza per
+costruzione, facendo venire l'indirizzo da un'unica fonte. Verifiche: test nativi
+`browser::` 16 passati (compreso il nuovo
+`a_page_that_routed_itself_reports_where_it_really_is`),
+`browser-agent-script.cjs` passato, build di release installata
+(`AuraChat_0.3.0_x64-setup.exe`, 50,64 MiB) e app riavviata; nessun upload,
+nessun incremento di versione.
