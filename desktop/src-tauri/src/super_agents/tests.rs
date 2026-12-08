@@ -1059,8 +1059,18 @@ fn checks_run_once_or_periodically_and_stop() {
     assert_eq!(run(&elsewhere, false), None);
     assert!(timer(&elsewhere).is_none(), "a chat the agent does not act in drops the check after a few rounds");
     let stale = schedule(&db, &a, "other", &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
-    assert_eq!(list(&db, &a, &chat).unwrap()["count"], 0, "a check left in another chat is dropped, it does not fill the quota");
-    assert!(timer(&stale).is_none());
+    let listed = list(&db, &a, &chat).unwrap();
+    assert_eq!(listed["count"], 1, "listing the checks drops none of them, whatever their chat looks like now");
+    assert_eq!(listed["checks"][0]["chat_unavailable"], json!(true), "a chat the agent does not act in is reported, not acted upon");
+    assert!(timer(&stale).is_some(), "only the scheduler drops a check, after a few rounds");
+    for _ in 0..3 { assert_eq!(run(&stale, false), None); }
+    assert!(timer(&stale).is_none(), "and then the quota is free again");
+    let log = list(&db, &a, &chat).unwrap()["recent_events"].as_array().unwrap().clone();
+    let last = log.last().unwrap();
+    assert_eq!(last["event"], "dropped", "every drop is written down for the agent to see");
+    assert_eq!(last["detail"]["reason"], "chat_unavailable");
+    assert!(log.iter().any(|e| e["event"] == json!("scheduled") && e["detail"]["check_id"] == json!(stale)),
+        "and so is every check scheduled: a check with no such event was never scheduled");
 
     let gone = schedule(&db, "gone", &chat, &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
     assert_eq!(run(&gone, false), None);
@@ -1103,6 +1113,8 @@ fn the_watchdog_wakes_the_agent_only_when_no_check_is_left() {
     let link = plan(json!({"instruction": "Fine del video?", "in_minutes": 30}), &chained);
     assert!(guard().is_some(), "a link the agent scheduled is watched");
     assert_eq!(list(&db, &a, &chat).unwrap()["watchdog_armed"], true);
+    let armed = guard().unwrap().next_run_at - super::now();
+    assert!(armed > 0 && armed <= 2 * 60_000 + 1_000, "the first look comes two minutes after the run, not ten: {armed} ms");
     assert_eq!(take_guard(&db, &quiet_over(), false).unwrap(), None, "a round with a check pending wakes nobody");
     assert!(guard().is_some(), "and it keeps looking");
     run(&link);
@@ -1128,6 +1140,19 @@ fn the_watchdog_wakes_the_agent_only_when_no_check_is_left() {
     assert!(guard().is_some());
     assert_eq!(cancel(&db, &a, &chat, &json!({"check_id": last})).unwrap(), json!({"cancelled": 1}));
     assert!(guard().is_none(), "stopping the last check of a chat stops its watchdog");
+
+    // The watchdog of a chat looks only at that chat: work the agent has elsewhere is not this chain
+    // carrying on, and what the watchdog had to do is written down for the agent to read.
+    let here = plan(json!({"instruction": "Fine del video?", "in_minutes": 9}), &chained);
+    run(&here);
+    let far = schedule(&db, &a, "altrove", &json!({"instruction": "x", "in_minutes": 30}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
+    assert_eq!(take_guard(&db, &quiet_over(), false).unwrap().map(|(to, _)| to), Some(chat.clone()),
+        "a check in another chat does not stand in for the broken chain of this one");
+    let log = list(&db, &a, &chat).unwrap()["recent_events"].as_array().unwrap().clone();
+    assert_eq!(log.last().unwrap()["event"], "chain_broken");
+    assert!(log.iter().any(|e| e["event"] == json!("ran") && e["detail"]["check_id"] == json!(here)),
+        "every run is written down too, so a chain that stopped can be read back");
+    cancel(&db, &a, "altrove", &json!({"check_id": far})).unwrap();
 }
 
 // §12 — `@` mentions.

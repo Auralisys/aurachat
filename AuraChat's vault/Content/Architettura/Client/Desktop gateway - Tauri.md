@@ -3010,3 +3010,78 @@ costruzione, facendo venire l'indirizzo da un'unica fonte. Verifiche: test nativ
 `browser-agent-script.cjs` passato, build di release installata
 (`AuraChat_0.3.0_x64-setup.exe`, 50,64 MiB) e app riavviata; nessun upload,
 nessun incremento di versione.
+
+### Il turno che racconta un controllo che non ha fatto — 8 dicembre 2026
+
+**La segnalazione.** Poche ore dopo l'installazione della catena di controlli che
+non si spezza, Rodrigo ha segnalato lo stesso sintomo in produzione:
+«`schedule_check` non persiste, `list_checks` è vuoto, nessun turno scatta», due
+volte (la notte verso le 02:47 e alle 13:47), in modo intermittente — poco dopo
+un controllo identico si era registrato regolarmente.
+
+**Cos'è successo davvero.** La diagnosi dell'agente era sbagliata, e il database
+locale lo dice con precisione. Nel log di attività di ogni turno c'è il conto
+delle richieste al modello e l'elenco dei tool chiamati. I due turni incriminati
+— quello delle 02:18:58 e quello delle 13:47:10, entrambi avviati da un controllo
+programmato — hanno **una sola richiesta al modello, 222 e 249 token di risposta,
+e zero chiamate a tool**, mentre il testo racconta di aver letto il tab, cliccato
+il video successivo, verificato il timer «02:11 in calo» e impostato il controllo
+seguente. Niente di tutto questo è avvenuto: alle 13:56 il video dichiarato
+avviato era ancora allo 0% e il player fermo a 00:00. Lo stesso turno «a vuoto»
+si ritrova in altri sei risvegli della giornata (`req 1`, nessun tool), tre dei
+quali l'utente ha colto sul fatto.
+
+Quindi la catena non si è rotta nello scheduler: si è rotta nel turno. La consegna
+è arrivata (il suo `done` ha armato il watchdog, che è la prova che il controllo
+precedente è scattato), il modello ha risposto in prosa dichiarando un
+`schedule_check` che non ha mai chiamato, e la catena è finita lì. Il watchdog
+del mattino ha fatto il suo lavoro — ha risvegliato Rodrigo alle 11:15 e alle
+12:25 — ma aspettava dieci minuti: alle 13:47 era previsto per le 13:57 e
+l'utente si è accorto del silenzio alle 13:55.
+
+**Il watchdog guarda presto, e guarda la sua chat.** Il primo giro ora arriva
+`GUARD_GRACE_MS` (due minuti) dopo la consegna, non dieci: un turno in corso
+tiene comunque fermo il giro (`busy`, riprova ogni minuto), quindi due minuti
+bastano a coprire solo l'attimo tra la consegna e l'inizio del turno. Una catena
+non ripresa si recupera in due o tre minuti. Il conteggio dei controlli in attesa
+è legato alla chat del guard (`json_extract(payload,'$.conversation_id')`): un
+controllo che l'agente ha in un'altra chat non è questa catena che continua.
+
+**Telemetria, perché la diagnosi non sia un'ipotesi.** Ogni evento dei controlli
+di un agente finisce in `meta`, chiave `check_events:<agente>`, ultimi venti:
+`scheduled` (con `check_id`, primo scatto, `chained`), `ran` (numero del giro,
+ritardo, se era l'ultimo), `dropped` (`agent_gone`, `chat_unavailable`,
+`span_over`), `not_delivered` (con l'errore della consegna) e `chain_broken`
+(quando il watchdog è dovuto intervenire). `list_checks` li restituisce in
+`recent_events` con l'ora locale e una riga che spiega come leggerli: un controllo
+che l'agente crede di aver programmato e che non ha un evento `scheduled` **non è
+mai stato programmato**, qualunque cosa dica il turno precedente. È così che un
+agente distingue un controllo mai nato da uno nato e poi scartato, senza
+attribuire al tool un turno a vuoto.
+
+**`list_checks` non cancella più niente.** Prima ogni chiamata passava da `prune`,
+che eliminava i controlli la cui chat non risultava, in quel preciso istante,
+dell'agente: un `seat` mancante per un attimo (una sincronizzazione in corso, i
+primi tick dopo l'avvio) bastava a distruggere insieme il controllo e la prova,
+e proprio durante la diagnosi. Ora la lettura è una lettura: i controlli con la
+chat non disponibile si elencano con `chat_unavailable: true`, e solo lo
+scheduler li scarta, dopo `MAX_MISSES` giri, liberando comunque la quota in pochi
+minuti. Anche `schedule_check` rilegge la riga appena inserita nella stessa
+transazione e risponde `check_not_stored` invece di un falso successo.
+
+**Testi che chiedono i tool, non il racconto.** Il risveglio di un controllo unico
+dice di fare il controllo «adesso con i tool, in questo turno» e che il prossimo
+è programmato solo quando la chiamata risponde con un `check_id`. Il risveglio del
+watchdog aggiunge che la catena si rompe anche quando il turno precedente ha
+dichiarato un `schedule_check` senza chiamarlo, e chiede di verificare con i tool
+lo stato reale prima di riprendere. Resta un limite del modello, non del gateway:
+il gateway non può costringere un turno a usare un tool, può solo accorgersene in
+fretta e rimettere in piedi la catena.
+
+Verifiche: `cargo check --lib` pulito (gli stessi 11 warning preesistenti) e
+suite nativa **385 passati, 0 falliti** (19 ignorati). `the_watchdog_wakes_the_
+agent_only_when_no_check_is_left` copre ora anche il primo giro a due minuti, la
+chat propria del guard e gli eventi `ran`/`chain_broken`;
+`checks_run_once_or_periodically_and_stop` copre la lettura che non cancella
+(`chat_unavailable`), la quota liberata dallo scheduler e gli eventi
+`scheduled`/`dropped`.
