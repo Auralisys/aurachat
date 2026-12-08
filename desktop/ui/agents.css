@@ -103,9 +103,16 @@
 .sa-work__text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sa-work time { font-variant-numeric:tabular-nums; }
 .sa-work .agent-dots { margin-left:0; }
+/* What is already set to happen later in this chat: one row per scheduled check, at its end. */
+.sa-checks { display:flex; flex-direction:column; gap:6px; width:100%; }
+.sa-check { display:flex; align-items:flex-start; gap:10px; padding:9px 12px; border-radius:var(--radius-lg); background:var(--c-raised); font-size:13.5px; line-height:1.6; color:var(--c-muted); }
+.sa-check > .sa-i { flex:none; margin-top:3px; }
+.sa-check strong { color:var(--c-text); font-weight:560; }
+.sa-check__text { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 4px; min-width:0; }
+.sa-check__note { flex-basis:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; opacity:.85; }
 /* Sessions of a direct chat: earlier ones fold into cards that scroll with the text; one opens alone under a bar. */
 .messages > .sa-folded { display:none; }
-#messages.sa-session-open > :is(.sa-work, .sa-typing, .msg--queued, .queue-paused, .msg--stream) { display:none; }
+#messages.sa-session-open > :is(.sa-work, .sa-typing, .sa-checks, .msg--queued, .queue-paused, .msg--stream) { display:none; }
 .messages > .sa-session:first-child, .messages > .sa-session-bar:first-child { margin-top:auto; }
 .messages > .sa-session + .sa-session { margin-top:calc(var(--space-2) - var(--space-8)); }
 .sa-session { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; row-gap:2px; width:100%; margin:0; padding:10px 12px 10px 14px; border:0; border-radius:var(--radius-lg); background:var(--c-raised); color:var(--c-text); font:inherit; text-align:left; cursor:pointer; transition:background-color 140ms ease-out; }

@@ -1699,7 +1699,6 @@ async function flushQueue(id = state.activeConversationId) {
     if (!ready) refreshQueue(id);
   }
   if (!ready) return;
-  clearQueuedStatus(id);
   return dispatchMessage(id, message);
 }
 
@@ -1751,7 +1750,6 @@ async function send() {
   existing.push(message);state.queues.set(id, existing);
   renderSidebar();
   if (waiting || queuedTurns.paused.has(id)) {
-    composerStatus(t('chat.queued'));
     refreshQueue(id);
     if (asGuide && state.runs.get(id)?.pending && !messageMentions(message).length) {steerQueuedMessage(id,message);return;}
     // Drain older drafts first; a new message never jumps the FIFO queue.

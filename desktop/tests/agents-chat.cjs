@@ -20,9 +20,14 @@ const messages = {
   'recent-1':[user('Prezzi annuali?', at(11, 1, 10, 0)), {role:'assistant', created_at:at(11, 1, 10, 1), content:'Ecco.'}],
 };
 const now = at(11, 1, 11, 52) + 14_000;
+// A periodic check pending in Rodrigo's chat: the card at the end of the chat reads it.
+const setup = () => {
+  window.__agentChecks = {'chat-rodrigo':[{check_id:'check_1', instruction:'Controlla il video e passa al successivo',
+    next_at:Date.UTC(2026, 11, 1, 11, 54), every_minutes:2, until:Date.UTC(2026, 11, 2, 11, 54), runs:3, max_runs:null}]};
+};
 
 (async () => {
-  const {browser, page, errors} = await openAgentsApp({messages, align:true, now});
+  const {browser, page, errors} = await openAgentsApp({messages, align:true, now, setup});
   const box = page.locator('#messages');
   const work = box.locator(':scope > .sa-work');
 
@@ -30,6 +35,15 @@ const now = at(11, 1, 11, 52) + 14_000;
   await work.waitFor();
 
   assert.equal(await page.locator('#activity-dock').isHidden(), true, 'no summary dock in an agent chat');
+
+  // What is already set to happen later in this chat, at its end: the user sees the next wake-up
+  // without asking the agent (`agent_checks`).
+  const card = box.locator(':scope > .sa-checks .sa-check');
+  await card.waitFor();
+  assert.equal(await card.count(), 1);
+  assert.equal(await card.locator('strong').textContent(), 'Controllo ogni 2 min');
+  assert.equal(await card.locator('.sa-check__meta').textContent(), ' · prossimo oggi alle 11:54 · fino a domani alle 11:54');
+  assert.equal(await card.locator('.sa-check__note').textContent(), 'Controlla il video e passa al successivo');
 
   // Earlier days fold into session cards that scroll with the text (sessions.rs); today's session shows in full.
   assert.deepEqual(await box.locator(':scope > .sa-session strong').allTextContents(), ['26 novembre', '30 novembre']);

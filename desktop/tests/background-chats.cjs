@@ -96,8 +96,9 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await row('b').locator('.tree-conv__title').click();
   await page.fill('#composer-input','Bozza durante la preparazione di A');
   await row('a').locator('.tree-conv__title').click();
-  await page.locator('#messages .msg--queued').getByText('Prima ricerca',{exact:true}).waitFor();
-  assert.equal(await page.locator('.msg__state').textContent(),locales['queue.preparing']);
+  await page.locator('#messages .msg--sending').getByText('Prima ricerca',{exact:true}).waitFor();
+  // Il modello era fermo: il messaggio parte subito, quindi si vede gia' inviato.
+  assert.equal(await page.locator('.msg__state').count(),0);
   await page.screenshot({path:resolve(shots,'preparing-desktop.png')});
   await page.setViewportSize({width:720,height:680});
   await page.screenshot({path:resolve(shots,'preparing-compact.png')});

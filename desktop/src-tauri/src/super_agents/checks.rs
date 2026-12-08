@@ -1,8 +1,10 @@
 //! Scheduled checks (`schedule_check` / `cancel_check`): when the user asks an agent to look again
 //! later ("tra mezz'ora dimmi com'è") or every N minutes, a `check` row of `agent_timers` wakes the
-//! agent with a real turn in the chat where it was asked. One-shot checks run once and the run may
-//! schedule the next one (wait as long as the next step needs); periodic ones run until cancelled,
-//! their runs end or their span passes.
+//! agent with a real turn in the chat where it was asked. A periodic check is the sturdy one: it
+//! re-arms itself and runs until cancelled, its runs end or its span passes. A one-shot check runs
+//! once and the run may schedule the next one (wait as long as the next step needs), which is for
+//! waits too uneven to poll: that chain lives or dies with the turn that carries it on, so a
+//! watchdog picks it up when it does not.
 use super::runtime::{self, Seat};
 use super::timers::AgentTimer;
 use super::{new_id, now, running_state};
@@ -54,10 +56,14 @@ pub(crate) fn definitions() -> Vec<Value> {
             every_minutes (first run after in_minutes or at, default every_minutes), optionally times or for_minutes (default 240, at most 1440). \
             Each run starts a new turn of yours in this chat with the instruction: do the check then and report briefly. Call it at once when \
             asked: never promise a later or periodic check without it, and treat it as scheduled only once the call answers with a \
-            check_id. When the wait depends on what you find (a 37-minute video, then a 9-minute one), prefer a chain of one-shot checks: \
-            at each run, schedule the next one with the in_minutes it needs. A watchdog then looks, with no turn of yours, whether a check \
-            of yours is still pending in this chat, and wakes you once, two or three minutes after the last run, if none is left (a chain \
-            you did not carry on, a check that was dropped). Call cancel_check when the job is done, to close it.",
+            check_id. For a job you follow until it is done (a video that has to end before the next one starts), use ONE periodic check: \
+            every_minutes short enough to catch the moment, for_minutes long enough for the whole job, and a self-contained instruction \
+            that also says what to do when there is nothing to do (\"if it has not ended, do nothing and wait for the next run\"). A \
+            periodic check re-arms itself, so nothing stops when one turn forgets to schedule the next one; a chain of one-shot checks \
+            breaks there, so keep it only for waits too long or too uneven to poll, scheduling the next one at each run. A watchdog looks, \
+            with no turn of yours, whether a check of yours is still pending in this chat, and wakes you once, two or three minutes after \
+            the last run, if none is left (a chain you did not carry on, a check that was dropped). Call cancel_check when the job is done, \
+            to close it.",
             json!({"type": "object", "properties": {
                 "instruction": {"type": "string", "description": "What to check and report at each run, self-contained."},
                 "in_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "First run after these minutes."},
@@ -209,6 +215,20 @@ pub(crate) fn list(db: &LocalDb, agent: &str, conversation: &str) -> Result<Valu
         "note": "recent_events is the log of your checks, oldest first: a check you believe you scheduled and that has no \"scheduled\" event here was never scheduled, whatever an earlier turn said."}))
 }
 
+/// What is already set to happen later in one chat, whoever scheduled it: the card the chat shows
+/// at its end reads this, so the user sees a check without having to ask the agent. It only reads.
+pub(crate) fn pending(db: &LocalDb, conversation: &str) -> Result<Vec<Value>, String> {
+    db.read(|c| {
+        let rows = c.prepare("SELECT id, next_run_at, payload FROM agent_timers WHERE kind=?1 ORDER BY next_run_at")?
+            .query_map([KIND], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, super::parse_json(&r.get::<_, String>(2)?))))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().filter(|(_, _, p)| p["conversation_id"].as_str() == Some(conversation)).map(|(id, next_at, p)| {
+            json!({"check_id": id, "instruction": p["instruction"], "next_at": next_at, "every_minutes": p["every_minutes"],
+                "until": p["until"], "runs": p["runs"], "max_runs": p["max_runs"], "awaiting_delivery": !p["awaiting"].is_null()})
+        }).collect())
+    })
+}
+
 /// `cancel_check`: the named check of the agent, otherwise all its checks in `conversation`.
 pub(crate) fn cancel(db: &LocalDb, agent: &str, conversation: &str, args: &Value) -> Result<Value, String> {
     let named = args["check_id"].as_str().map(str::trim).filter(|id| !id.is_empty());
@@ -323,7 +343,7 @@ pub(crate) fn take_guard(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result
 
 La catena di controlli programmati in questa chat si è interrotta: l'ultimo controllo è stato eseguito (o è stato scartato) e adesso non ne hai nessuno in attesa. Succede anche quando il turno precedente ha detto di aver programmato il prossimo controllo senza chiamare davvero schedule_check: non fidarti di quello che hai scritto, fidati solo dei tool.
 
-Se il lavoro chiesto dall'utente è finito o non serve più, dillo in una riga e non programmare nulla. Altrimenti riprendi: verifica adesso con i tool come sta davvero la cosa che seguivi (potrebbe non essere nello stato che hai dichiarato), poi programma il prossimo controllo con schedule_check e controlla con list_checks che ci sia. Questo avviso arriva una volta sola.", timer.id);
+Se il lavoro chiesto dall'utente è finito o non serve più, dillo in una riga e non programmare nulla. Altrimenti riprendi: verifica adesso con i tool come sta davvero la cosa che seguivi (potrebbe non essere nello stato che hai dichiarato), poi riprogramma. Se il lavoro è un ciclo che si ripete uguale (guarda, e se non è il momento aspetta), non incatenare altri controlli singoli: programmane uno solo periodico con every_minutes e for_minutes, con un'istruzione che dice anche cosa fare quando non c'è niente da fare, così si riarma da solo e non dipende più da te. Controlla poi con list_checks che ci sia. Questo avviso arriva una volta sola.", timer.id);
     Ok(Some((chat, text)))
 }
 
@@ -381,7 +401,10 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
         return Ok(None);
     }
     if busy || state.is_err() || runtime::check_budget(db, &timer.agent_id).is_err() {
-        if next > end { remove()?; } else { move_to(next, p)?; }
+        if next > end {
+            log("dropped", json!({"check_id": timer.id, "reason": "span_over"}))?;
+            remove()?;
+        } else { move_to(next, p)?; }
         return Ok(None);
     }
     let runs = p["runs"].as_i64().unwrap_or(0) + 1;
@@ -408,7 +431,7 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
         (Some(m), None) => format!("Controllo programmato n. {runs} · ogni {m} min"),
     };
     let head = if late > LATE_MS { format!("{head} · in ritardo di {} min", late / MINUTE) } else { head };
-    let tail = if every.is_none() { "Fai il controllo adesso con i tool, in questo turno, e riferisci in breve: non dire che hai guardato, cliccato o programmato qualcosa senza averlo fatto adesso con una chiamata. Se serve un altro controllo più avanti, programmalo ora con schedule_check (in_minutes e/o in_seconds secondo quanto serve): è programmato solo quando la chiamata ti risponde con un check_id, e list_checks te lo conferma." }
+    let tail = if every.is_none() { "Fai il controllo adesso con i tool, in questo turno, e riferisci in breve: non dire che hai guardato, cliccato o programmato qualcosa senza averlo fatto adesso con una chiamata. Se serve un altro controllo più avanti, programmalo ora con schedule_check (in_minutes e/o in_seconds secondo quanto serve): è programmato solo quando la chiamata ti risponde con un check_id, e list_checks te lo conferma. Se invece il lavoro è un ciclo che si ripete uguale, smetti di incatenare controlli singoli: programmane uno solo periodico (every_minutes, con for_minutes per tutta la durata) e scrivi nell'istruzione anche cosa fare quando non c'è niente da fare. Quello si riarma da solo e non si spezza." }
         else if last { "Fai il controllo adesso e riferisci in breve. È l'ultimo: dillo all'utente." }
         else { "Fai il controllo adesso e riferisci in breve. Se l'obiettivo è raggiunto o non serve più, chiama cancel_check." };
     let tail = if late > LATE_MS { format!("{tail} Il controllo arriva in ritardo (computer sospeso o chat occupata): guarda l'ora adesso e dillo all'utente se cambia qualcosa.") } else { tail.to_string() };

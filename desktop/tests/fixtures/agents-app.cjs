@@ -48,6 +48,7 @@ async function openAgentsApp({width = 1440, height = 1100, sidebarWidth = null, 
         if (['get_config', 'get_local_config'].includes(cmd)) return config;
         if (['get_data', 'refresh_data'].includes(cmd)) return data;
         if (cmd === 'project_folder_access') return ['C:\\fixture'];
+        if (cmd === 'agent_checks') return window.__agentChecks?.[args.conversation_id] || [];
         return null;
       }},
     };

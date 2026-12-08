@@ -14,10 +14,7 @@ function removeQueuedMessage(id, message) {
 }
 
 function queueLocked(id) {return queuedTurns.steering.has(id) || queuedTurns.preparing.has(id);}
-function clearQueuedStatus(id) {
-  if (id === state.activeConversationId && !state.queues.get(id)?.length && snackbarText('composer') === t('chat.queued')) composerStatus();
-}
-function refreshQueue(id) {clearQueuedStatus(id);if (id === state.activeConversationId) {renderMessages();updateComposerControls();}}
+function refreshQueue(id) {if (id === state.activeConversationId) {renderMessages();updateComposerControls();}}
 
 function editQueuedMessage(id, message) {
   if (queueLocked(id) || !state.queues.get(id)?.includes(message)) return;
@@ -45,12 +42,18 @@ function sendQueuedNow(id, message) {
 function queuedMessageEl(id, message) {
   const el = messageEl({...message, role:'user'}, -1);el.classList.add('msg--queued');
   el.dataset.queueId = message.queue_id;
+  const preparing = queuedTurns.preparing.get(id) === message;
+  el.querySelector('.msg-actions')?.remove();
+  // Written while the model was idle: it leaves at once, so it is shown as sent.
+  // Only a message that really waits is marked: behind a running turn, behind the
+  // rest of the queue, or held back by an error.
+  if (preparing && !state.runs.get(id)?.pending && !message.prepare_error && !message.steer_error) {
+    el.classList.add('msg--sending');
+    return el;
+  }
   const meta = document.createElement('div');meta.className = 'msg__queue-meta';
   const label = document.createElement('span');label.className = 'msg__state';
-  const preparing = queuedTurns.preparing.get(id) === message;
-  label.textContent = t(preparing ? 'queue.preparing' : 'queue.queued');
-  if (preparing) label.setAttribute('role','status');
-  el.querySelector('.msg-actions')?.remove();
+  label.textContent = t('queue.queued');
   const locked = queueLocked(id) || state.preparing || state.loadingConversation;
   const more = messageAction('more','queue.actions', () => {
     if (queueLocked(id)) return;

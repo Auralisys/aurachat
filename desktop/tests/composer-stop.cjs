@@ -51,7 +51,8 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   assert.equal(await page.locator('#composer-stop').isVisible(),true);
   await page.click('#composer-send');
   assert.equal(await page.locator('#composer-input').textContent(),'');
-  assert.equal(await page.locator('#snackbar-text').textContent(),locales['chat.queued']);
+  // Il messaggio in coda si vede nella chat: nessuna snackbar lo ripete.
+  assert.equal(await page.locator('#snackbar').isVisible(),false);
   assert.equal(await chatCalls(),1);
   assert.equal(await page.locator('#composer-send').isVisible(),false);
   assert.equal(await page.locator('#composer-stop').isVisible(),true);
@@ -127,7 +128,6 @@ const {readFileSync,mkdirSync}=require('node:fs');const {resolve}=require('node:
   await page.evaluate(()=>window.__events['chat-progress']({payload:{conversation_id:state.activeConversationId,kind:'__steering',text:JSON.stringify({role:'user',content:'Indicazione immediata',attachments:[]})}}));
   await page.locator('#messages .msg--user:not(.msg--queued)').getByText('Indicazione immediata',{exact:true}).waitFor();
   assert.equal(await queued.count(),0);
-  assert.notEqual(await page.locator('#snackbar-text').textContent(),locales['chat.queued']);
   await page.evaluate(()=>window.__runs[Object.keys(window.__runs)[0]].finish('Fine'));
   await page.waitForFunction(()=>!state.busy);
   assert.deepEqual(errors,[]);await browser.close();

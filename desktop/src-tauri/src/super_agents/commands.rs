@@ -49,6 +49,14 @@ pub fn agent_get(state: State<'_, AppState>, id: String) -> Res<Value> {
     Ok(detail)
 }
 
+/// The checks scheduled in one chat, for the card that tells the user what will happen there later.
+#[tauri::command(rename_all = "snake_case")]
+pub fn agent_checks(state: State<'_, AppState>, conversation_id: String) -> Res<Vec<Value>> {
+    let owner = owner(&state)?;
+    let db = crate::account_db(&state, &owner)?;
+    super::checks::pending(&db, &conversation_id)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn agent_tasks_list(state: State<'_, AppState>) -> Res<Vec<Value>> {
     tasks_list(&state, &owner(&state)?)

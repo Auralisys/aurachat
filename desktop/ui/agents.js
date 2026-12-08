@@ -91,6 +91,7 @@
     details:new Map(), routes:new Map(), bossOpts:new Map(), misc:new Map(), clients:new Map(),
     sessionOpen:null, sessionCards:new Map(), sessionCardsFor:null, sessionBar:null, sessionFocus:null, closingSession:false,
     notesOpen:new Set(),
+    checks:new Map(), checkTimer:0, checksBusy:false,
   };
   const byId = id => S.agents.find(agent => agent.id === id) || null;
   const lastAt = agent => Math.max(agent.last_used_at || 0, agent.last_message?.at || 0);
@@ -443,6 +444,7 @@
     decorateTimeline(owner, conv);
     typingRow(owner, conv);
     workRow();
+    checksRow(owner, conv);
     acknowledgeRead();
     syncPlaceholder();
     const key = conv?.id ?? null;
@@ -956,6 +958,77 @@
       row = h('div', {class:'sa-typing', role:'status', dataset:{sig}}, agentAvatar(typist, {size:'sm', presence:false}), h('span', {text}), dots());
     }
     if (box.lastElementChild !== row) {box.append(row);S.typingMoved = true;}
+  }
+
+  // «Controllo programmato · oggi alle 18:42» at the end of the chat: what is already set to happen
+  // here later, read from the scheduler itself (`agent_checks`), so the user sees it without having
+  // to ask the agent — and sees it go when the check runs or is cancelled.
+  const CHECKS_MS = 30_000;
+
+  function checkWhen(ms) {
+    if (!Number.isFinite(ms)) return '';
+    const at = new Date(ms), now = new Date();
+    const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((midnight(at) - midnight(now)) / 86400000);
+    const time = at.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    if (days === 0) return tx('agents.checks.today', {time});
+    if (days === 1) return tx('agents.checks.tomorrow', {time});
+    return tx('agents.checks.date', {date:at.toLocaleDateString([], {day:'numeric', month:'short'}), time});
+  }
+
+  function loadChecks(id) {
+    const entry = S.checks.get(id);
+    if (entry && Date.now() - entry.at < CHECKS_MS) return;
+    S.checks.set(id, {at:Date.now(), list:entry?.list || []});
+    call('agent_checks', {conversation_id:id}).then(list => {
+      const held = S.checks.get(id);
+      if (!held) return;
+      held.list = Array.isArray(list) ? list : [];
+      const conv = activeConv();
+      if (conv?.id === id) checksRow(chatAgent(conv), conv);
+    }).catch(() => {});
+  }
+
+  function checkCard(check) {
+    const every = Number(check.every_minutes) || 0;
+    const head = every ? tx('agents.checks.every', {n:every}) : tx('agents.checks.once');
+    const parts = [tx('agents.checks.next', {when:checkWhen(check.next_at)})];
+    if (every) parts.push(tx('agents.checks.until', {when:checkWhen(check.until)}));
+    if (every && check.max_runs) parts.push(tx('agents.checks.runs', {runs:check.runs || 0, max:check.max_runs}));
+    const instruction = String(check.instruction || '');
+    return h('div', {class:'sa-check'},
+      ic('clock'),
+      h('span', {class:'sa-check__text'},
+        h('strong', {text:head}),
+        h('span', {class:'sa-check__meta', text:` · ${parts.join(' · ')}`}),
+        instruction ? h('span', {class:'sa-check__note', text:instruction, title:instruction}) : null));
+  }
+
+  function checksRow(owner, conv) {
+    const box = $id('messages');
+    if (!box) return;
+    const id = conv?.id || null;
+    const show = !!owner && !!id && !S.sessionOpen && !box.querySelector(':scope > .empty');
+    let row = box.querySelector(':scope > .sa-checks');
+    if (!show) {
+      if (S.checkTimer) {clearInterval(S.checkTimer);S.checkTimer = 0;}
+      row?.remove();
+      return;
+    }
+    // A turn can schedule or cancel a check: read again as soon as it ends, then every half minute.
+    const busy = !!app()?.busy;
+    if (busy !== S.checksBusy) {S.checksBusy = busy;S.checks.delete(id);}
+    S.checkTimer ||= setInterval(() => {const open = activeConv();checksRow(chatAgent(open), open);}, CHECKS_MS);
+    loadChecks(id);
+    const list = S.checks.get(id)?.list || [];
+    if (!list.length) {row?.remove();return;}
+    const sig = JSON.stringify(list);
+    if (row?.dataset.sig !== sig) {
+      const next = h('div', {class:'sa-checks', role:'status', dataset:{sig}}, ...list.map(checkCard));
+      if (row) row.replaceWith(next); else box.append(next);
+      row = next;
+    }
+    if (box.lastElementChild !== row) box.append(row);
   }
 
   // «Spalletta e ganci · passo 3 di 7: rileggo le foto dal telefono   2:14» while work runs in the open chat:

@@ -41,7 +41,11 @@ chiave sono descritti nel runbook; nessun segreto va inserito nel repository.
   il testo parziale resta visibile con un errore esplicito, non come risposta
   conclusa; eventuali chiamate a strumenti incomplete non vengono eseguite.
 - **Invio immediato**: il fumetto compare prima dei salvataggi e dei controlli
-  remoti/cartelle, con stato **Preparazione invio…**. La preparazione e separata
+  remoti/cartelle. Con il modello fermo il messaggio parte comunque subito, quindi
+  si vede gia come inviato e non come bozza in attesa: nessuna etichetta e nessuna
+  snackbar «in coda», che ripeterebbero quello che la chat mostra gia. Solo un
+  messaggio che aspetta davvero (dietro un turno in corso, dietro la coda, o
+  fermato da un errore) resta un balloon tratteggiato **In coda**. La preparazione e separata
   per chat: navigazione, altre conversazioni e scrittura del prossimo messaggio
   restano disponibili. Anche una chat nuova appare prima del salvataggio.
   Il modello parte solo dopo i controlli; in caso di errore il messaggio e gli
@@ -1900,7 +1904,8 @@ errore, schede del modello, larghezza minima), `desktop/tests/browser-agent-scri
 **Il puntatore e la sua etichetta.** Il puntatore disegnato nella pagina resta a
 schermo per tutto il tempo in cui il modello lavora, non solo nell'istante del
 clic, e porta accanto una pastiglia lavanda (gradiente Electric Violet → Orchid
-Glow, dentro uno shadow DOM chiuso, `aria-hidden`, mai bersaglio di eventi) che
+Glow, piatta: nessun bordo e nessun anello chiaro, solo l'ombra che la stacca
+dalla pagina; dentro uno shadow DOM chiuso, `aria-hidden`, mai bersaglio di eventi) che
 dice cosa sta facendo: «Sto ragionando…» con il punto che pulsa, oppure la stessa
 riga di avanzamento della chat («Clic nella pagina», «Lettura pagina»…). Le parole
 arrivano dalla finestra (`browser_cursor` → azione `status` dello script di
@@ -2416,6 +2421,22 @@ collegamenti alle singole chat di lavoro. **Apri chat** sulla consegna permette
 di riprendere proprio quell'obiettivo, anche se la chat è condivisa da più attività.
 La persistenza della Board usa il database SQLite locale dell'account:
 non è introdotta una nuova sincronizzazione cloud dei task né una board Flutter.
+
+### Controlli programmati visibili nella chat
+
+In fondo a una chat con un Super agent compare una card per ogni controllo che
+l'agente ha gia programmato li: «Controllo ogni 2 min · prossimo oggi alle 11:54
+· fino a domani alle 11:54», oppure «Controllo programmato · prossimo oggi alle
+18:30», con sotto l'istruzione che il risveglio eseguira. Cosi l'utente vede che
+qualcosa succedera in quella chat senza doverlo chiedere all'agente, e vede la
+card sparire quando il controllo e andato o e stato annullato.
+
+La card legge lo scheduler, non il racconto del modello: il comando
+`agent_checks(conversation_id)` elenca le righe `check` di `agent_timers` di
+quella chat. Si aggiorna alla fine di ogni turno e poi ogni trenta secondi
+mentre la chat e aperta; una lettura non sposta e non cancella nulla.
+
+Verifiche: `tests/agents-chat.cjs`.
 
 ### Pulizia delle chat di progetto
 

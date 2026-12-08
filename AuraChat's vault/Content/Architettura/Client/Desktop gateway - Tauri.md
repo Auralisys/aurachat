@@ -3085,3 +3085,64 @@ chat propria del guard e gli eventi `ran`/`chain_broken`;
 `checks_run_once_or_periodically_and_stop` copre la lettura che non cancella
 (`chat_unavailable`), la quota liberata dallo scheduler e gli eventi
 `scheduled`/`dropped`.
+
+
+### Un controllo periodico invece di una catena, e la catena resa visibile — 8 dicembre 2026
+
+Il log degli eventi introdotto poche ore prima ha risposto da solo. In
+`meta.check_events:a_03a55da2…` di Rodrigo, nel pomeriggio del loop Pegaso, ci
+sono sei `scheduled` tutti con `every_minutes: null` e `chained: true`, sei `ran`
+e **cinque `chain_broken`**, ognuno dopo `quiet_ms` di circa 149.700, cioè due
+minuti e mezzo. Due letture, entrambe utili: il watchdog stretto a due minuti
+funziona e recupera ogni volta in meno di tre minuti; e l'agente continuava a
+incatenare controlli singoli, che si spezzano ogni volta che un turno non chiama
+davvero `schedule_check`.
+
+La catena di one-shot era quello che i testi del gateway consigliavano
+(«prefer a chain of one-shot checks»). Adesso consigliano il contrario: per un
+lavoro che si segue fino alla fine — un video che deve finire prima del
+successivo — **un solo controllo periodico**, con `every_minutes` abbastanza
+corto da cogliere il momento, `for_minutes` lungo quanto il lavoro, e
+un'istruzione autosufficiente che dica anche cosa fare quando non c'è niente da
+fare («se non è finito, non fare nulla e aspetta il prossimo giro»). Il
+periodico si riarma da solo: nessun turno lo può perdere. La catena di controlli
+singoli resta solo per le attese troppo lunghe o troppo irregolari per essere
+sondate. Lo stesso passaggio è nella coda del risveglio di un controllo unico e
+nel testo del watchdog, che a chain rotta propone il periodico invece di un
+altro anello. Un periodico scartato perché la sua finestra è finita mentre la
+chat era occupata ora lascia anche lui un evento `dropped`/`span_over`: prima
+spariva in silenzio.
+
+**La card dei controlli in chat.** In fondo a una chat con un Super agent
+compare una card per ogni controllo programmato lì: «Controllo ogni 2 min ·
+prossimo oggi alle 11:54 · fino a domani alle 11:54», o «Controllo programmato ·
+prossimo oggi alle 18:30», con sotto l'istruzione del risveglio. L'utente vede
+che in quella chat succederà qualcosa senza chiederlo all'agente, e vede la card
+sparire quando il controllo è andato o è stato annullato. La card legge lo
+scheduler, non il racconto del modello: il comando `agent_checks(conversation_id)`
+(`checks::pending`) elenca le righe `check` di `agent_timers` di quella chat, e
+l'interfaccia la rilegge alla fine di ogni turno e poi ogni trenta secondi
+mentre la chat è aperta. È una lettura: non sposta e non cancella niente.
+
+**Coda del composer, due cose in meno.** La snackbar «Messaggio in coda» spariva
+da sola dopo qualche secondo e ripeteva quello che la chat mostra già: tolta,
+con la chiave `chat.queued`. E un messaggio scritto mentre il modello è fermo
+parte subito: ora si vede già come inviato, senza l'etichetta «Preparazione
+invio…» che lo faceva sembrare in attesa per una frazione di secondo. Resta
+marcato «In coda», con il bordo tratteggiato, solo un messaggio che aspetta
+davvero: dietro un turno in corso, dietro il resto della coda, o fermato da un
+errore di preparazione. Anche `queue.preparing` è stata tolta.
+
+**La pastiglia del puntatore è piatta.** Nel browser interno l'etichetta accanto
+al puntatore aveva un bordo chiaro e un anello da 1px sotto l'ombra: tolti
+entrambi, resta il gradiente con la sola ombra.
+
+Verifiche: suite nativa **385 passati, 0 falliti** (19 ignorati).
+`tests/agents-chat.cjs` copre la card dei controlli (periodico con «fino a», e
+niente conteggio corse su un controllo unico); `tests/composer-stop.cjs` che la
+snackbar non compare piu e che il balloon in attesa resta marcato;
+`tests/background-chats.cjs` che un invio a modello fermo si vede gia inviato
+(`.msg--sending`, nessuna etichetta); `tests/browser-agent-script.cjs` la
+pastiglia del puntatore. Passano anche pending-guidance, plan-grouping,
+snackbar, agents-sessions, agents-cards, agents-sidebar, agents-follow,
+agents-roster, agents-tasks, chat-progress e lazy-history.
