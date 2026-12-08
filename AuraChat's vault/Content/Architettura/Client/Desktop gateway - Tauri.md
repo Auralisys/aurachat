@@ -2741,3 +2741,54 @@ scheda rimasta nascosta e screenshot 600×400 con il radio verde; test
 `browser::` 17 passati; `browser-agent-script.cjs`, `chat-progress` e
 `ui-smoke` passati. Non provati il sito Pegaso reale e la finestra ridotta a
 icona.
+
+### Catena di controlli che non si spezza — 8 dicembre 2026
+
+**Il bug.** Una notte Rodrigo stava guardando 42 video di un corso con una
+catena di controlli unici: ogni controllo, allo scatto, programmava il
+successivo. Il quarto controllo (~02:47) non è mai arrivato e la catena si è
+fermata fino al mattino. La causa sta in `timers::fire`: la riga del controllo
+veniva cancellata da `checks::take` *prima* della consegna, e la consegna
+(`messages::hand_to_chat`) girava in un task asincrono il cui errore finiva
+solo in `eprintln!`. Se la consegna non riusciva — `login_required`, chat non
+più dell'agente, chat occupata per un'ora — il controllo era già perso e
+nessuno riprovava: un punto di fallimento silenzioso per ogni anello della
+catena.
+
+**Consegna confermata** (`super_agents/checks.rs`, `super_agents/timers.rs`).
+La riga del controllo resta nel database finché il turno è davvero nella chat:
+
+- `take` non cancella più il controllo che non ha un giro successivo (unico, o
+  ultimo giro di un periodico): lo marca `awaiting` e sposta `next_run_at` di
+  un minuto.
+- `checks::done` cancella la riga quando `hand_to_chat` è riuscito;
+  `checks::failed` lascia la riga al prossimo giro e scrive il motivo in
+  `last_error`. Quindi una consegna fallita riprova ogni minuto, entro le 24
+  ore di tolleranza già previste.
+- Il giro di ripresa non raddoppia il turno: mentre la chat lavora il controllo
+  salta il giro (`busy`), e la riga sparisce appena la consegna è confermata.
+
+**Controlli in ritardo.** Se lo scatto arriva più di due minuti dopo l'ora
+prevista (PC sospeso, chat occupata), l'intestazione del turno dice «in ritardo
+di N min» e il testo chiede all'agente di guardare l'ora e dirlo all'utente.
+Lo scheduler già recuperava i timer scaduti (`next_run_at<=adesso`), ma
+l'agente non sapeva di essere in ritardo.
+
+**Nuovo tool `list_checks`** (senza parametri): id, istruzione, prossimo scatto
+(anche in ora locale), `every_minutes`, giri fatti, se il controllo è in questa
+chat, se una consegna è in attesa e l'eventuale `last_error`. Serve all'agente
+per verificare che il controllo promesso esista davvero e al debug. I tool dei
+Super agent diventano 15 (`tools::NAMES`).
+
+**Quota ripulita.** Il limite di 5 controlli attivi per agente contava anche le
+righe di chat in cui l'agente non siede più: quelle non scatteranno mai
+(`take` le scarta) e ora vengono eliminate prima del conteggio da
+`checks::prune`, usata da `schedule` e da `list_checks`.
+
+Verifiche: `cargo check --tests` pulito (nessun warning nuovo) e test
+`checks_run_once_or_periodically_and_stop` ampliato (riga che resta fino a
+`done`, ripresa dopo `failed`, nota di ritardo, quota ripulita). La suite non è
+stata eseguita su questo PC: `whisper-rs-sys` non compila più dopo
+l'installazione di Visual Studio 18 (la sotto-compilazione CMake di
+`vulkan-shaders-gen` non trova il compilatore C/C++), quindi il controllo dei
+tipi è stato fatto sostituendo temporaneamente `transcribe-rs` con uno stub.

@@ -1,7 +1,7 @@
 //! Model tools of Super agents (contracts §4.3): `manage_agents`, `train_agent`, `message_agent`,
 //! `ask_agent`, `delegate`, `follow_chat`, `request_review` (in a project chat the agent follows) and
 //! `open_project_chat` (in its direct chat), `create_project` (a folder on this computer bound to a new
-//! project), `schedule_check` / `cancel_check` (see `checks`), plus the
+//! project), `schedule_check` / `list_checks` / `cancel_check` (see `checks`), plus the
 //! PM tools of `pm` for the agents that follow the
 //! external sessions registry. They call the same services as the UI commands. A model never decides
 //! by itself: without a covering mandate its writes become proposals (cards) the user applies.
@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
-pub const NAMES: [&str; 14] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
-    "create_project", "task_update", "schedule_check", "cancel_check"];
+pub const NAMES: [&str; 15] = ["manage_agents", "train_agent", "list_project_chats", "delete_project_chats", "message_agent", "ask_agent", "delegate", "follow_chat", "request_review", "open_project_chat",
+    "create_project", "task_update", "schedule_check", "list_checks", "cancel_check"];
 
 pub fn handles(name: &str) -> bool { NAMES.contains(&name) || crate::pm::handles(name) }
 
@@ -290,6 +290,7 @@ async fn run(runtime: &Runtime, name: &str, args: &Value, links: &mut usize) -> 
         "create_project" => Ok((create_project(runtime, args).await?, vec![])),
         "list_project_chats" | "delete_project_chats" => Ok((super::project_chats::dispatch(runtime, name, args).await?, vec![])),
         "schedule_check" => Ok((super::checks::schedule(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args, request)?, vec![])),
+        "list_checks" => Ok((super::checks::list(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation)?, vec![])),
         "cancel_check" => Ok((super::checks::cancel(&db, &me.ok_or("tool_unavailable")?, &runtime.conversation, args)?, vec![])),
         _ => Err("tool_unavailable".into()),
     }

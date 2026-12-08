@@ -969,7 +969,7 @@ fn pm_timers_wait_for_a_paused_agent_and_die_with_a_deleted_one() {
 
 #[test]
 fn checks_run_once_or_periodically_and_stop() {
-    use super::checks::{cancel, schedule, take};
+    use super::checks::{cancel, done, failed, list, schedule, take};
     let s = store();
     let cx = Ctx::new(&s, UID);
     let a = create(&cx, "Rodrigo", None);
@@ -1011,7 +1011,18 @@ fn checks_run_once_or_periodically_and_stop() {
     let (to, text) = run(&once, false).unwrap();
     assert_eq!(to, chat);
     assert!(text.contains("Com'è la build?") && text.contains(&once) && !text.contains("cancel_check"));
-    assert!(timer(&once).is_none(), "a one-shot check runs once");
+    assert!(timer(&once).is_some(), "the check stays until its run is really in the chat");
+    failed(&db, &once, "chat_busy").unwrap();
+    assert_eq!(list(&db, &a, &chat).unwrap()["checks"][0]["last_error"], "chat_busy");
+    assert!(run(&once, false).unwrap().1.contains("Com'è la build?"), "a hand-off that failed is tried again");
+    done(&db, &once).unwrap();
+    assert!(timer(&once).is_none(), "a one-shot check runs once, and goes away once its run arrived");
+
+    let late = id(json!({"instruction": "Ancora lì?", "in_minutes": 30}));
+    db.write(|tx| crate::localdb::sql(tx.execute("UPDATE agent_timers SET next_run_at=?2 WHERE id=?1",
+        rusqlite::params![late, super::now() - 20 * 60_000]))).unwrap();
+    assert!(run(&late, false).unwrap().1.contains("in ritardo di 20 min"), "a check the computer slept through says so");
+    done(&db, &late).unwrap();
 
     let every = id(json!({"instruction": "Stato delle chat?", "every_minutes": 5, "times": 2}));
     assert_eq!(timer(&every).unwrap().spec, "every:5");
@@ -1022,6 +1033,7 @@ fn checks_run_once_or_periodically_and_stop() {
     assert!(run(&every, false).unwrap().1.contains("1/2 · ogni 5 min"));
     assert_eq!(timer(&every).unwrap().payload["runs"], 1);
     assert!(run(&every, false).unwrap().1.contains("È l'ultimo"));
+    done(&db, &every).unwrap();
     assert!(timer(&every).is_none(), "a periodic check stops after its runs");
 
     let open = id(json!({"instruction": "Stato?", "every_minutes": 5}));
@@ -1040,6 +1052,9 @@ fn checks_run_once_or_periodically_and_stop() {
     assert_eq!(cancel(&db, &a, &chat, &json!({})).unwrap(), json!({"cancelled": 4}), "without an id only this chat's checks stop");
     assert_eq!(run(&elsewhere, false), None);
     assert!(timer(&elsewhere).is_none(), "a chat the agent does not act in drops the check");
+    let stale = schedule(&db, &a, "other", &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
+    assert_eq!(list(&db, &a, &chat).unwrap()["count"], 0, "a check left in another chat is dropped, it does not fill the quota");
+    assert!(timer(&stale).is_none());
 
     let gone = schedule(&db, "gone", &chat, &json!({"instruction": "x", "in_minutes": 5}), Some(&asked)).unwrap()["check_id"].as_str().unwrap().to_string();
     assert_eq!(run(&gone, false), None);

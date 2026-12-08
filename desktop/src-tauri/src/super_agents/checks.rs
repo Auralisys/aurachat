@@ -7,7 +7,7 @@ use super::runtime::{self, Seat};
 use super::timers::AgentTimer;
 use super::{new_id, now, running_state};
 use crate::localdb::{sql, LocalDb};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 pub const KIND: &str = "check";
@@ -19,6 +19,10 @@ const MAX_MINUTES: i64 = 1440;
 const DEFAULT_SPAN_MINUTES: i64 = 240;
 const MAX_RUNS: i64 = 500;
 const MAX_INSTRUCTION: usize = 2000;
+/// A run handed to a chat but not confirmed there yet is tried again after this long.
+const RETRY_MINUTES: i64 = 1;
+/// A run later than this is reported as late to the agent (suspended computer, chat busy).
+const LATE_MS: i64 = 2 * MINUTE;
 
 fn function(name: &str, description: &str, parameters: Value) -> Value {
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
@@ -42,6 +46,8 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "times": {"type": "integer", "minimum": 1, "maximum": MAX_RUNS, "description": "Periodic: at most this many runs."},
                 "for_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_MINUTES, "description": "Periodic: stop after these minutes."}
             }, "required": ["instruction"], "additionalProperties": false})),
+        function("list_checks", "List your scheduled checks: id, instruction, next run and, when a run did not reach the chat, the reason. Use it to make sure a check you promised is really there, or before scheduling another one.",
+            json!({"type": "object", "properties": {}, "additionalProperties": false})),
         function("cancel_check", "Stop scheduled checks: the one named, otherwise all of yours in this chat. Call it when the user asks to stop or \
             when a periodic check reached its goal.",
             json!({"type": "object", "properties": {"check_id": {"type": "string"}}, "additionalProperties": false})),
@@ -114,8 +120,8 @@ pub(crate) fn schedule(db: &LocalDb, agent: &str, conversation: &str, args: &Val
     let id = new_id("check_");
     let payload = json!({"conversation_id": conversation, "instruction": instruction, "every_minutes": every, "until": until, "runs": 0, "max_runs": max_runs});
     db.write(|tx| {
-        let active: i64 = sql(tx.query_row("SELECT count(*) FROM agent_timers WHERE agent_id=?1 AND kind=?2", [agent, KIND], |r| r.get(0)))?;
-        if active as usize >= MAX_PER_AGENT { return Err("too_many_checks".into()); }
+        let active = sql(prune(tx, agent))?;
+        if active.len() >= MAX_PER_AGENT { return Err("too_many_checks".into()); }
         sql(tx.execute("INSERT INTO agent_timers(id,agent_id,kind,spec,next_run_at,payload,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             rusqlite::params![id, agent, KIND, every.map_or("once".into(), |m| format!("every:{m}")), first_at, payload.to_string(), t]))?;
         Ok(())
@@ -125,9 +131,35 @@ pub(crate) fn schedule(db: &LocalDb, agent: &str, conversation: &str, args: &Val
         "note": "Tell the user briefly when you will check and, if periodic, that they can ask you to stop."}))
 }
 
-/// `(id, payload)` of the agent's checks.
-fn rows(c: &Connection, agent: &str) -> rusqlite::Result<Vec<(String, String)>> {
-    c.prepare("SELECT id, payload FROM agent_timers WHERE agent_id=?1 AND kind=?2")?.query_map([agent, KIND], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+/// `(id, next_run_at, payload)` of the agent's checks.
+fn rows(c: &Connection, agent: &str) -> rusqlite::Result<Vec<(String, i64, Value)>> {
+    c.prepare("SELECT id, next_run_at, payload FROM agent_timers WHERE agent_id=?1 AND kind=?2 ORDER BY next_run_at")?
+        .query_map([agent, KIND], |r| Ok((r.get(0)?, r.get(1)?, super::parse_json(&r.get::<_, String>(2)?))))?.collect()
+}
+
+/// The agent's checks, after dropping the rows whose chat it no longer sits in: those never run
+/// again, so they must not fill its quota either.
+fn prune(tx: &Connection, agent: &str) -> rusqlite::Result<Vec<(String, i64, Value)>> {
+    let mut kept = vec![];
+    for (id, next_at, payload) in rows(tx, agent)? {
+        let chat = payload["conversation_id"].as_str().unwrap_or_default().to_string();
+        if runtime::seat(tx, &chat)? == Some(Seat::Agent(agent.to_string())) { kept.push((id, next_at, payload)); }
+        else { tx.execute("DELETE FROM agent_timers WHERE id=?1", [&id])?; }
+    }
+    Ok(kept)
+}
+
+/// `list_checks`: what is scheduled, the chat of each check and why a run did not arrive.
+pub(crate) fn list(db: &LocalDb, agent: &str, conversation: &str) -> Result<Value, String> {
+    let rows = db.write(|tx| sql(prune(tx, agent)))?;
+    let checks: Vec<Value> = rows.into_iter().map(|(id, next_at, p)| {
+        let local = chrono::DateTime::from_timestamp_millis(next_at).map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string());
+        json!({"check_id": id, "instruction": p["instruction"], "next_at": next_at, "next_local": local, "every_minutes": p["every_minutes"],
+            "runs": p["runs"], "max_runs": p["max_runs"], "this_chat": p["conversation_id"].as_str() == Some(conversation),
+            "awaiting_delivery": !p["awaiting"].is_null(), "last_error": p["last_error"]})
+    }).collect();
+    let count = checks.len();
+    Ok(json!({"checks": checks, "count": count, "max_per_agent": MAX_PER_AGENT}))
 }
 
 /// `cancel_check`: the named check of the agent, otherwise all its checks in `conversation`.
@@ -136,8 +168,8 @@ pub(crate) fn cancel(db: &LocalDb, agent: &str, conversation: &str, args: &Value
     let cancelled = db.write(|tx| {
         let rows = sql(rows(tx, agent))?;
         let mut n = 0;
-        for (id, payload) in rows {
-            let hit = match named { Some(named) => id == named, None => super::parse_json(&payload)["conversation_id"] == conversation };
+        for (id, _, payload) in rows {
+            let hit = match named { Some(named) => id == named, None => payload["conversation_id"] == conversation };
             if hit { n += sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&id]))?; }
         }
         Ok(n)
@@ -146,10 +178,12 @@ pub(crate) fn cancel(db: &LocalDb, agent: &str, conversation: &str, args: &Value
     Ok(json!({"cancelled": cancelled}))
 }
 
-/// A due check: moves or removes the timer and returns the chat and the text of the run, or `None`
-/// when nothing runs now. A deleted agent or a chat it no longer acts in drops the check; a paused,
-/// stopped or over-budget agent, or a busy chat, skips the round: a one-shot check retries every
-/// minute for up to a day, a periodic one waits for its next run.
+/// A due check: moves the timer and returns the chat and the text of the run, or `None` when nothing
+/// runs now. A deleted agent or a chat it no longer acts in drops the check; a paused, stopped or
+/// over-budget agent, or a busy chat, skips the round: a one-shot check retries every minute for up
+/// to a day, a periodic one waits for its next run. The row of a run that has no next one is kept
+/// and tried again every minute until `done` says the run reached its chat: a hand-off that fails
+/// (no login, chat unavailable, chat busy for an hour) must not break a chain of one-shot checks.
 pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Option<(String, String)>, String> {
     let remove = || db.write(|tx| sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [&timer.id])).map(|_| ()));
     let move_to = |next: i64, payload: &Value| db.write(|tx| sql(tx.execute("UPDATE agent_timers SET next_run_at=?2, payload=?3 WHERE id=?1",
@@ -175,21 +209,58 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
     let runs = p["runs"].as_i64().unwrap_or(0) + 1;
     let max_runs = p["max_runs"].as_i64().filter(|_| every.is_some());
     let last = every.is_none() || max_runs.is_some_and(|max| runs >= max) || next > until;
-    if last { remove()?; } else {
-        let mut payload = p.clone();
-        payload["runs"] = json!(runs);
+    let mut payload = p.clone();
+    payload["runs"] = json!(runs);
+    payload["last_error"] = Value::Null;
+    if last {
+        // Kept until the run is really in the chat (`done`), so a failed hand-off retries.
+        payload["last"] = json!(true);
+        payload["awaiting"] = json!(t);
+        move_to(t + RETRY_MINUTES * MINUTE, &payload)?;
+    } else {
+        payload["awaiting"] = Value::Null;
         move_to(next, &payload)?;
     }
+    let late = t - timer.next_run_at;
     let head = match (every, max_runs) {
         (None, _) => "Controllo programmato".to_string(),
         (Some(m), Some(max)) => format!("Controllo programmato {runs}/{max} · ogni {m} min"),
         (Some(m), None) => format!("Controllo programmato n. {runs} · ogni {m} min"),
     };
+    let head = if late > LATE_MS { format!("{head} · in ritardo di {} min", late / MINUTE) } else { head };
     let tail = if every.is_none() { "Fai il controllo adesso e riferisci in breve. Se serve un altro controllo più avanti, programmalo ora con schedule_check (in_minutes e/o in_seconds secondo quanto serve)." }
         else if last { "Fai il controllo adesso e riferisci in breve. È l'ultimo: dillo all'utente." }
         else { "Fai il controllo adesso e riferisci in breve. Se l'obiettivo è raggiunto o non serve più, chiama cancel_check." };
+    let tail = if late > LATE_MS { format!("{tail} Il controllo arriva in ritardo (computer sospeso o chat occupata): guarda l'ora adesso e dillo all'utente se cambia qualcosa.") } else { tail.to_string() };
     let instruction = p["instruction"].as_str().unwrap_or_default();
     Ok(Some((chat, format!("[{head} · {}, impostato su richiesta dell'utente, non scritto dall'utente]\n\n{instruction}\n\n{tail}", timer.id))))
+}
+
+/// The run of `id` reached its chat: a check with no next run goes away, any other drops the mark.
+pub(crate) fn done(db: &LocalDb, id: &str) -> Result<(), String> {
+    db.write(|tx| {
+        let Some(payload): Option<String> = sql(tx.query_row("SELECT payload FROM agent_timers WHERE id=?1 AND kind=?2", [id, KIND], |r| r.get(0)).optional())? else { return Ok(()) };
+        let mut p = super::parse_json(&payload);
+        if p["last"] == json!(true) { sql(tx.execute("DELETE FROM agent_timers WHERE id=?1", [id]))?; }
+        else if !p["awaiting"].is_null() {
+            p["awaiting"] = Value::Null;
+            sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", rusqlite::params![id, p.to_string()]))?;
+        }
+        Ok(())
+    })
+}
+
+/// The run of `id` never reached its chat: the row stays, so the next round tries again, and the
+/// reason becomes visible to the agent in `list_checks`.
+pub(crate) fn failed(db: &LocalDb, id: &str, error: &str) -> Result<(), String> {
+    db.write(|tx| {
+        let Some(payload): Option<String> = sql(tx.query_row("SELECT payload FROM agent_timers WHERE id=?1 AND kind=?2", [id, KIND], |r| r.get(0)).optional())? else { return Ok(()) };
+        let mut p = super::parse_json(&payload);
+        p["awaiting"] = Value::Null;
+        p["last_error"] = json!(error);
+        sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", rusqlite::params![id, p.to_string()]))?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]

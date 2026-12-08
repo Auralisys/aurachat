@@ -192,3 +192,14 @@ l'agente deve rileggere `git status --short --branch` e `git log --oneline -1`
 dopo le operazioni e riportare hash e stato reali, senza inventare hash o
 dichiarare successo senza l'output del tool. La regola si propaga anche ai
 sub-agenti, che clonano lo stesso contesto.
+
+## Build nativa bloccata da Visual Studio 18 — 8 dicembre 2026
+
+Aperto. Su questo PC `cargo check`/`cargo test` non arrivano a compilare:
+`whisper-rs-sys` (da `transcribe-rs`, feature `whisper-vulkan`) fallisce nella
+sotto-compilazione CMake di `vulkan-shaders-gen` con «No CMAKE_C_COMPILER could
+be found» (VS 18 Community 14.51 + CMake 4.4.3, anche dentro `vcvars64`). Il
+binario di test già compilato non parte (`STATUS_ENTRYPOINT_NOT_FOUND`).
+Aggiramento usato per il controllo dei tipi: puntare `transcribe-rs` a uno stub
+locale con la sola API usata da `speech.rs` e poi ripristinare `Cargo.toml`.
+Da sistemare: installare Ninja o riparare l'installazione VS/CMake.

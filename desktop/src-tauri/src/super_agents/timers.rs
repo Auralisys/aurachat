@@ -139,11 +139,19 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
             let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: timer.agent_id.clone(), via: vec![], on_behalf_of_user: false }),
                 profile_version: None, role: "user".into(), content: text, attachments: vec![], feedback: None, activity: vec![],
                 created_at: Some(crate::data::now_millis()), pastes: vec![] };
-            let (app, owner, agent) = (app.clone(), owner.to_string(), timer.agent_id.clone());
+            let (app, owner, agent, id) = (app.clone(), owner.to_string(), timer.agent_id.clone(), timer.id.clone());
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = messages::hand_to_chat(&app, &owner, &agent, &chat, message, messages::Provenance::default()).await {
-                    eprintln!("Super agent check in {chat}: {error}");
-                }
+                let handed = messages::hand_to_chat(&app, &owner, &agent, &chat, message, messages::Provenance::default()).await;
+                // The check row is still there: it goes away once the run is in the chat, and stays
+                // for the next round when the hand-off failed, so a chain of checks never breaks.
+                let settled = app.state::<crate::AppState>().store.db(&owner).and_then(|db| match &handed {
+                    Ok(()) => super::checks::done(&db, &id),
+                    Err(error) => {
+                        eprintln!("Super agent check in {chat}: {error}");
+                        super::checks::failed(&db, &id, error)
+                    }
+                });
+                if let Err(error) = settled { eprintln!("Super agent check {id}: {error}"); }
             });
             Ok(())
         }
