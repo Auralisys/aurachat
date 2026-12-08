@@ -2954,7 +2954,9 @@ origine; `inspect` legge, non modifica; l'ordine delle schede non si salva tra
 un riavvio e l'altro. Verifiche: `browser-agent-script.cjs` (righe fatte a mano,
 `find`, hover, `inspect` di un video, segreti mascherati, pastiglia del
 puntatore), `panel-tabs.cjs` (trascinamento nei due versi, ordine del DOM,
-selezione), `browser-share`, `browser-menu` e `chat-progress` passati. Il lato
-Rust non è stato compilato: su questo PC `cargo check` si ferma prima, su
-`whisper-rs-sys` (CMake non trova `CMAKE_CXX_COMPILER` per `vulkan-shaders-gen`,
-Visual Studio 18), un guasto d'ambiente che non c'entra con queste modifiche.
+selezione), `browser-share`, `browser-menu` e `chat-progress` passati. Il Rust
+compila senza avvisi nuovi dentro `vcvars64` con `CARGO_TARGET_DIR=C:\act`:
+fuori da quell'ambiente `cargo` si ferma prima, su `whisper-rs-sys`, ed è il
+problema di percorsi già noto, non un errore di queste modifiche. Build di
+release installata su questo PC (`install-prod.ps1`, `AuraChat_0.3.0_x64-setup.exe`,
+50,69 MiB): niente upload, nessun incremento di versione.
