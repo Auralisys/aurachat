@@ -2840,9 +2840,8 @@ riporta `watchdog_armed` e `watchdog_next_at`.
 Costo: zero turni finché la catena regge, un turno quando si è rotta davvero.
 
 Verifiche: `cargo check --tests` pulito (nessun warning nuovo) e suite nativa
-**383 passati su 384** (19 ignorati). L'unico fallimento è
-`speech::tests::remote_audio_requires_a_valid_wav`, causato dallo stub (vedi
-sotto), non dal codice. Il test `checks_run_once_or_periodically_and_stop` copre
+**384 passati, 0 falliti** (19 ignorati), con le dipendenze reali nel target
+corto. Il test `checks_run_once_or_periodically_and_stop` copre
 ora: riga che resta fino a `done`, nessuna seconda consegna mentre una è in
 volo, `resume` dopo un riavvio, ripresa dopo `failed`, nota di ritardo, chat
 che manca per un giro, quota ripulita. Il nuovo
@@ -2852,20 +2851,22 @@ un controllo in attesa, silenzio nella quiete dopo un giro e con la chat che
 lavora, un solo risveglio a catena rotta, periodico che disarma il guard alla
 fine prevista, `cancel_check` che lo spegne.
 
-**Come far girare la suite su questo PC.** `whisper-rs-sys` non compila più dopo
-l'installazione di Visual Studio 18 (la sotto-compilazione CMake di
-`vulkan-shaders-gen` non trova il compilatore C/C++), quindi `transcribe-rs` va
-sostituito temporaneamente con uno stub che espone la sola API usata da
-`speech.rs`. Inoltre il binario di test non partiva
-(`STATUS_ENTRYPOINT_NOT_FOUND`): importa `TaskDialogIndirect`, che esiste solo
-nel comctl32 v6, e i binari di test non hanno il manifest dell'app. Si risolve
-incorporando un manifest con la dipendenza
-`Microsoft.Windows.Common-Controls 6.0.0.0` nel binario di test appena
-compilato:
+**Come far girare la suite su questo PC.** `cargo check` e `cargo test` vogliono
+lo stesso ambiente della build: `vcvars64` e `CARGO_TARGET_DIR=C:\act`. Con il
+target dentro il repo la sotto-build Vulkan di `whisper.cpp` non compila, perché
+i percorsi passano i 260 caratteri e `cl.exe` non è long-path aware (`C1041` sul
+`.pdb`, o «No CMAKE_C_COMPILER» dal generatore Visual Studio). In più i binari di
+test non partono (`STATUS_ENTRYPOINT_NOT_FOUND`): importano `TaskDialogIndirect`,
+che esiste solo nel comctl32 v6, e non hanno il manifest dell'app. Va incorporato
+nel binario appena compilato, e rifatto dopo ogni ricompilazione:
 
 ```
-mt.exe -manifest tests.manifest -outputresource:"target/debug/deps/aurachat_lib-<hash>.exe;#1"
+mt.exe -manifest tests.manifest -outputresource:"C:/act/debug/deps/aurachat_lib-<hash>.exe;#1"
 ```
 
-Il manifest esterno (`<exe>.manifest`) non basta: va incorporato, e va rifatto
-dopo ogni ricompilazione del binario di test.
+**Installazione di questa versione.** Costruita e installata con
+`node desktop/scripts/release.cjs` dentro `install-prod.ps1`, ambiente
+`vcvars64`, `CARGO_TARGET_DIR=C:\act`: `AuraChat_0.3.0_x64-setup.exe`
+(50,57 MiB) installato in `%LOCALAPPDATA%\AuraChat` e app riavviata. Solo
+preparazione e installazione locale: nessun incremento di versione, nessun upload,
+nessuna release pubblicata.

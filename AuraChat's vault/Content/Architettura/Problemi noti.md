@@ -193,21 +193,24 @@ dopo le operazioni e riportare hash e stato reali, senza inventare hash o
 dichiarare successo senza l'output del tool. La regola si propaga anche ai
 sub-agenti, che clonano lo stesso contesto.
 
-## Build nativa bloccata da Visual Studio 18 — 8 dicembre 2026
+## Binari di test senza manifest comctl32 — 8 dicembre 2026
 
-Aperto. Su questo PC `cargo check`/`cargo test` non arrivano a compilare:
-`whisper-rs-sys` (da `transcribe-rs`, feature `whisper-vulkan`) fallisce nella
-sotto-compilazione CMake di `vulkan-shaders-gen` con «No CMAKE_C_COMPILER could
-be found» (VS 18 Community 14.51 + CMake 4.4.3, anche dentro `vcvars64`).
-Da sistemare: installare Ninja o riparare l'installazione VS/CMake.
-Aggiramento per compilare e girare la suite: puntare `transcribe-rs` a uno stub
-locale con la sola API usata da `speech.rs` e poi ripristinare `Cargo.toml`
-(con lo stub fallisce solo `speech::tests::remote_audio_requires_a_valid_wav`).
+Risolto, con un passaggio in più da ricordare. I binari di test di `cargo test`
+non partivano (`STATUS_ENTRYPOINT_NOT_FOUND`): importano `TaskDialogIndirect`,
+che esiste solo nel comctl32 v6, e a differenza dell'app non hanno il manifest
+che lo richiede. Il manifest esterno (`<exe>.manifest`) non viene letto: va
+incorporato nel binario appena compilato, e rifatto dopo ogni ricompilazione.
 
-Risolto invece il secondo problema: il binario di test non partiva
-(`STATUS_ENTRYPOINT_NOT_FOUND`) perché importa `TaskDialogIndirect`, presente
-solo nel comctl32 v6, e i binari di test non ereditano il manifest dell'app. Si
-incorpora un manifest con la dipendenza `Microsoft.Windows.Common-Controls
-6.0.0.0` nel binario appena compilato (`mt.exe -manifest … -outputresource:"…
-aurachat_lib-<hash>.exe;#1"`); il manifest esterno non viene letto. Va rifatto
-dopo ogni ricompilazione. Dettagli in [[Desktop gateway - Tauri]].
+```
+mt.exe -manifest tests.manifest -outputresource:"C:/act/debug/deps/aurachat_lib-<hash>.exe;#1"
+```
+
+Il manifest contiene solo la dipendenza `Microsoft.Windows.Common-Controls`
+6.0.0.0 (x64, token `6595b64144ccf1df`).
+
+Ricordare anche che `cargo check` e `cargo test` vogliono lo stesso ambiente
+della build: `vcvars64` e `CARGO_TARGET_DIR=C:\act`. Con il target dentro il
+repo la sotto-build Vulkan di `whisper.cpp` fallisce per la lunghezza dei
+percorsi (`cl.exe` non è long-path aware: `C1041` sul `.pdb`, oppure «No
+CMAKE_C_COMPILER» dal generatore Visual Studio). Non è un problema di Visual
+Studio 18. Dettagli in [[Desktop gateway - Tauri]] e [[Build e distribuzione]].
