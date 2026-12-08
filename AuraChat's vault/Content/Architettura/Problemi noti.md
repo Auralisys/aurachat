@@ -198,8 +198,16 @@ sub-agenti, che clonano lo stesso contesto.
 Aperto. Su questo PC `cargo check`/`cargo test` non arrivano a compilare:
 `whisper-rs-sys` (da `transcribe-rs`, feature `whisper-vulkan`) fallisce nella
 sotto-compilazione CMake di `vulkan-shaders-gen` con «No CMAKE_C_COMPILER could
-be found» (VS 18 Community 14.51 + CMake 4.4.3, anche dentro `vcvars64`). Il
-binario di test già compilato non parte (`STATUS_ENTRYPOINT_NOT_FOUND`).
-Aggiramento usato per il controllo dei tipi: puntare `transcribe-rs` a uno stub
-locale con la sola API usata da `speech.rs` e poi ripristinare `Cargo.toml`.
+be found» (VS 18 Community 14.51 + CMake 4.4.3, anche dentro `vcvars64`).
 Da sistemare: installare Ninja o riparare l'installazione VS/CMake.
+Aggiramento per compilare e girare la suite: puntare `transcribe-rs` a uno stub
+locale con la sola API usata da `speech.rs` e poi ripristinare `Cargo.toml`
+(con lo stub fallisce solo `speech::tests::remote_audio_requires_a_valid_wav`).
+
+Risolto invece il secondo problema: il binario di test non partiva
+(`STATUS_ENTRYPOINT_NOT_FOUND`) perché importa `TaskDialogIndirect`, presente
+solo nel comctl32 v6, e i binari di test non ereditano il manifest dell'app. Si
+incorpora un manifest con la dipendenza `Microsoft.Windows.Common-Controls
+6.0.0.0` nel binario appena compilato (`mt.exe -manifest … -outputresource:"…
+aurachat_lib-<hash>.exe;#1"`); il manifest esterno non viene letto. Va rifatto
+dopo ogni ricompilazione. Dettagli in [[Desktop gateway - Tauri]].

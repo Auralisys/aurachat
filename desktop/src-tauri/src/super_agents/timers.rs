@@ -1,6 +1,7 @@
 //! Scheduler of `agent_timers`: daily reports of agents with a `daily@HH:MM` cadence, the checks the
 //! user asked an agent for (`checks`), plus the PM's `pm_retry` / `pm_wait` timers (fired by
-//! `pm::fire_timer`). One tick every 30 s for the signed-in account.
+//! `pm::fire_timer`). One tick every 30 s for the signed-in account; a timer whose time passed while
+//! the computer slept or the app was closed fires at the first tick that sees it.
 use super::org::Org;
 use super::{messages, now, parse_json, runtime, validate, Ctx};
 use crate::llm::{ChatMessage, MessageAuthor};
@@ -133,7 +134,9 @@ fn fire(app: &tauri::AppHandle, owner: &str, db: &LocalDb, timer: &AgentTimer) -
         super::checks::KIND => {
             let state = app.state::<crate::AppState>();
             let chat = timer.payload["conversation_id"].as_str().unwrap_or_default();
-            let busy = state.running_chats.lock().unwrap().contains(chat) || state.spawned_chats.lock().unwrap().contains_key(chat);
+            // A lock another panic poisoned must not stop the checks: the set behind it is still sound.
+            let running = state.running_chats.lock().unwrap_or_else(|e| e.into_inner()).contains(chat);
+            let busy = running || state.spawned_chats.lock().unwrap_or_else(|e| e.into_inner()).contains_key(chat);
             let Some((chat, text)) = super::checks::take(db, timer, busy)? else { return Ok(()) };
             // Written as the agent, so the turn it starts cannot follow chats; it may chain its own next check.
             let message = ChatMessage { mentions: vec![], author: Some(MessageAuthor { agent_id: timer.agent_id.clone(), via: vec![], on_behalf_of_user: false }),
@@ -177,19 +180,41 @@ pub(crate) fn take_pm_timer(db: &LocalDb, timer: &AgentTimer) -> Result<Option<c
     Ok(Some(crate::pm::timer_from_row(&timer.id, &timer.agent_id, &timer.kind, timer.next_run_at, &timer.payload)))
 }
 
-/// Starts the scheduler (once, at app setup).
+/// Runs `work` and turns a panic into a log line: one bad round (a poisoned lock, a panic inside a
+/// timer) must not stop the scheduler for the rest of the session, which would freeze every timer.
+fn guarded(what: &str, work: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+        eprintln!("Super agent scheduler: {what} panicked, the scheduler keeps going");
+    }
+}
+
+/// Starts the scheduler (once, at app setup). It never exits: every round is guarded, and a round
+/// that failed is simply the next one's work again.
 pub fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let mut resumed: Option<String> = None;
         loop {
             tokio::time::sleep(TICK).await;
             let state = app.state::<crate::AppState>();
             let Some(owner) = state.firestore.uid() else { continue };
             let Ok(db) = state.store.db(&owner) else { continue };
+            if resumed.as_deref() != Some(owner.as_str()) {
+                // Checks whose hand-off the app was in the middle of when it closed go again now.
+                match super::checks::resume(&db) {
+                    Ok(count) => {
+                        if count > 0 { eprintln!("Super agent checks: {count} picked up again after a restart"); }
+                        resumed = Some(owner.clone());
+                    }
+                    Err(error) => eprintln!("Super agent checks: {error}"),
+                }
+            }
             // Board upkeep: start parked tasks, settle waiting objectives, clear week-old completed ones.
-            super::board::kick(&app);
+            guarded("board upkeep", || super::board::kick(&app));
             let timers = match db.read(|c| due(c, now())) { Ok(t) => t, Err(error) => { eprintln!("Super agent timers: {error}"); continue } };
             for timer in timers {
-                if let Err(error) = fire(&app, &owner, &db, &timer) { eprintln!("Super agent timer {}: {error}", timer.id); }
+                guarded(&format!("timer {}", timer.id), || {
+                    if let Err(error) = fire(&app, &owner, &db, &timer) { eprintln!("Super agent timer {}: {error}", timer.id); }
+                });
             }
         }
     });

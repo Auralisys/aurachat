@@ -2785,10 +2785,51 @@ righe di chat in cui l'agente non siede più: quelle non scatteranno mai
 (`take` le scarta) e ora vengono eliminate prima del conteggio da
 `checks::prune`, usata da `schedule` e da `list_checks`.
 
-Verifiche: `cargo check --tests` pulito (nessun warning nuovo) e test
-`checks_run_once_or_periodically_and_stop` ampliato (riga che resta fino a
-`done`, ripresa dopo `failed`, nota di ritardo, quota ripulita). La suite non è
-stata eseguita su questo PC: `whisper-rs-sys` non compila più dopo
+**Nessun punto di fallimento singolo.** Oltre alla consegna confermata:
+
+- *Lo scheduler non muore più.* Ogni giro passa da `timers::guarded`
+  (`catch_unwind`): un panico in un timer o in `board::kick` — per esempio un
+  lock avvelenato da un altro panico — veniva propagato e uccideva il task dello
+  scheduler, cioè *tutti* i timer fino al riavvio dell'app. Ora viene registrato
+  e il giro dopo riprova. Il rilevamento «chat occupata» in `fire` legge i lock
+  con `unwrap_or_else(|e| e.into_inner())`: un lock avvelenato non ferma i
+  controlli, l'insieme dietro è comunque valido.
+- *Niente turni doppi.* `hand_to_chat` può aspettare la chat fino a un'ora,
+  mentre la ripresa del controllo è ogni minuto: finché la consegna è in volo
+  (`awaiting`) il giro viene saltato (`IN_FLIGHT_MS`, 70 minuti come tetto, non
+  come attesa). `checks::resume`, alla prima tornata dopo l'accesso, pulisce i
+  marchi `awaiting` rimasti da un'uscita brusca dell'app, così quelle consegne
+  ripartono subito invece di aspettare il tetto.
+- *Una chat che manca per un momento non perde il controllo.* `take` scartava la
+  riga appena `runtime::seat` non dava l'agente; adesso conta i tentativi
+  (`misses`, 3 giri) e il contatore si azzera al primo giro riuscito. Un agente
+  eliminato resta un'eliminazione immediata.
+- *Gli scarti sono tracciati.* Ogni volta che un controllo viene eliminato
+  (agente eliminato, chat non più sua, fine della tolleranza di 24 ore) finisce
+  una riga in log, e `list_checks` lo rende ispezionabile prima.
+
+Verifiche: `cargo check --tests` pulito (nessun warning nuovo) e suite nativa
+**382 passati su 383** (19 ignorati). L'unico fallimento è
+`speech::tests::remote_audio_requires_a_valid_wav`, causato dallo stub (vedi
+sotto), non dal codice. Il test `checks_run_once_or_periodically_and_stop` copre
+ora: riga che resta fino a `done`, nessuna seconda consegna mentre una è in
+volo, `resume` dopo un riavvio, ripresa dopo `failed`, nota di ritardo, chat
+che manca per un giro, quota ripulita.
+
+**Come far girare la suite su questo PC.** `whisper-rs-sys` non compila più dopo
 l'installazione di Visual Studio 18 (la sotto-compilazione CMake di
-`vulkan-shaders-gen` non trova il compilatore C/C++), quindi il controllo dei
-tipi è stato fatto sostituendo temporaneamente `transcribe-rs` con uno stub.
+`vulkan-shaders-gen` non trova il compilatore C/C++), quindi `transcribe-rs` va
+sostituito temporaneamente con uno stub che espone la sola API usata da
+`speech.rs`. Inoltre il binario di test non partiva
+(`STATUS_ENTRYPOINT_NOT_FOUND`): importa `TaskDialogIndirect`, che esiste solo
+nel comctl32 v6, e i binari di test non hanno il manifest dell'app. Si risolve
+incorporando un manifest con la dipendenza
+`Microsoft.Windows.Common-Controls 6.0.0.0` nel binario di test appena
+compilato:
+
+```
+mt.exe -manifest tests.manifest -outputresource:"target/debug/deps/aurachat_lib-<hash>.exe;#1"
+```
+
+Il manifest esterno (`<exe>.manifest`) non basta: va incorporato, e va rifatto
+dopo ogni ricompilazione del binario di test.

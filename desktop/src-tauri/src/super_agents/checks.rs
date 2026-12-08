@@ -23,6 +23,11 @@ const MAX_INSTRUCTION: usize = 2000;
 const RETRY_MINUTES: i64 = 1;
 /// A run later than this is reported as late to the agent (suspended computer, chat busy).
 const LATE_MS: i64 = 2 * MINUTE;
+/// A hand-off waits at most an hour for its chat (`messages::hand_to_chat`): while one is in flight
+/// the rounds are skipped, so no run is ever handed over twice. Past this the check tries again.
+const IN_FLIGHT_MS: i64 = 70 * MINUTE;
+/// Rounds a check survives with its chat missing before it is dropped.
+const MAX_MISSES: i64 = 3;
 
 fn function(name: &str, description: &str, parameters: Value) -> Value {
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
@@ -192,16 +197,41 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
     let chat = p["conversation_id"].as_str().unwrap_or_default().to_string();
     let state = running_state(db, &timer.agent_id);
     let seat = db.read(|c| runtime::seat(c, &chat))?;
-    if matches!(&state, Err(e) if e == "agent_not_found") || seat != Some(Seat::Agent(timer.agent_id.clone())) {
+    if matches!(&state, Err(e) if e == "agent_not_found") {
+        eprintln!("Super agent check {}: the agent is gone, check dropped", timer.id);
         remove()?;
         return Ok(None);
     }
     let t = now();
+    if seat != Some(Seat::Agent(timer.agent_id.clone())) {
+        // The chat may be missing for a moment (the first ticks after start, a sync in progress), and
+        // a check lost that way never comes back: drop it only when the seat is still wrong later.
+        let misses = p["misses"].as_i64().unwrap_or(0) + 1;
+        if misses >= MAX_MISSES {
+            eprintln!("Super agent check {}: chat {chat} is not the agent's, check dropped", timer.id);
+            remove()?;
+        } else {
+            let mut payload = p.clone();
+            payload["misses"] = json!(misses);
+            move_to(t + RETRY_MINUTES * MINUTE, &payload)?;
+        }
+        return Ok(None);
+    }
+    // A hand-off still on its way keeps the round: `done` and `failed` clear the mark as soon as it
+    // settles, and `resume` clears what a crash left behind, so this is a ceiling, not a wait.
+    if p["awaiting"].as_i64().is_some_and(|since| t - since < IN_FLIGHT_MS) {
+        move_to(t + RETRY_MINUTES * MINUTE, p)?;
+        return Ok(None);
+    }
     let until = p["until"].as_i64().unwrap_or(t);
     let every = p["every_minutes"].as_i64().filter(|m| (1..=MAX_MINUTES).contains(m));
     let next = t + every.unwrap_or(1) * MINUTE;
     let end = until + if every.is_some() { 0 } else { MAX_MINUTES * MINUTE };
-    if t > end { remove()?; return Ok(None); }
+    if t > end {
+        eprintln!("Super agent check {}: not run within its span, check dropped", timer.id);
+        remove()?;
+        return Ok(None);
+    }
     if busy || state.is_err() || runtime::check_budget(db, &timer.agent_id).is_err() {
         if next > end { remove()?; } else { move_to(next, p)?; }
         return Ok(None);
@@ -212,6 +242,7 @@ pub(crate) fn take(db: &LocalDb, timer: &AgentTimer, busy: bool) -> Result<Optio
     let mut payload = p.clone();
     payload["runs"] = json!(runs);
     payload["last_error"] = Value::Null;
+    payload["misses"] = Value::Null;
     if last {
         // Kept until the run is really in the chat (`done`), so a failed hand-off retries.
         payload["last"] = json!(true);
@@ -260,6 +291,26 @@ pub(crate) fn failed(db: &LocalDb, id: &str, error: &str) -> Result<(), String> 
         p["last_error"] = json!(error);
         sql(tx.execute("UPDATE agent_timers SET payload=?2 WHERE id=?1", rusqlite::params![id, p.to_string()]))?;
         Ok(())
+    })
+}
+
+/// At start the `awaiting` marks left by a previous run of the app are stale: clearing them hands
+/// those runs over again at the next tick instead of waiting out `IN_FLIGHT_MS`.
+pub(crate) fn resume(db: &LocalDb) -> Result<usize, String> {
+    db.write(|tx| {
+        let rows = sql(tx.prepare("SELECT id, payload FROM agent_timers WHERE kind=?1").and_then(|mut q| {
+            q.query_map([KIND], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()
+        }))?;
+        let mut resumed = 0;
+        for (id, payload) in rows {
+            let mut p = super::parse_json(&payload);
+            if p["awaiting"].is_null() { continue; }
+            p["awaiting"] = Value::Null;
+            sql(tx.execute("UPDATE agent_timers SET payload=?2, next_run_at=min(next_run_at,?3) WHERE id=?1",
+                rusqlite::params![id, p.to_string(), now()]))?;
+            resumed += 1;
+        }
+        Ok(resumed)
     })
 }
 
