@@ -14,6 +14,7 @@ function seedTaskBoard() {
     review:'pending', revision:1, project_id:'p', project_name:'AuraChat', conversation_id:`chat-${agent}`,
     source_ref:{conversation_id:'chat-rodrigo', message_index:0}, activity:{kind:state === 'running' ? 'working' : state === 'queued' ? 'queued' : 'idle'},
     plan:[], children:[], needs_input:state === 'failed', note:`Obiettivo: ${title}.`, result:'', performer_id:id,
+    deletable:state !== 'running' && !(state === 'done' && extra.review !== 'accepted'),
     created_at:now - 7200000, updated_at:now,
     events:[{id:1, task_id:id, kind:'created', actor:agent, body:'', created_at:now - 7200000}], ...extra,
   });
@@ -272,7 +273,10 @@ async function run() {
     await page.evaluate(() => window.saTasks.open());
     await card('goal-failed').click();
     await page.locator('#at-open-chat').waitFor();
-    assert.equal(await page.locator('#at-delete').isVisible(),false);
+    // A failed attempt cannot be «completed», because it was not: deleting it is the only way it
+    // ever leaves the board.
+    assert.equal(await page.locator('#at-accept').isVisible(),false);
+    assert.equal(await page.locator('#at-delete').isVisible(),true);
     await page.evaluate(() => {
       const f = window.__agentsFixture, base = f.handle.bind(f);
       f.oldObjectives = structuredClone(f.objectives);
@@ -304,8 +308,21 @@ async function run() {
     await card('goal-failed').click();
     await page.locator('#at-open-chat').waitFor();
     assert.equal(await page.locator('#at-accept').isVisible(),false);
+    await page.click('#at-detail-close');
+    await page.locator('#at-detail').waitFor({state:'hidden'});
+
+    // «Elimina le non riuscite» does in one confirmation what each failed card does alone.
+    assert.equal(await page.locator('#at-clear-failed').isVisible(), true);
+    await page.click('#at-clear-failed');
+    assert.equal(await page.locator('#at-delete-title').textContent(), locales['tasks.clear_failed_title'].replace('{n}', '1'));
+    await page.locator('#at-delete-dialog button[value=cancel]').click();
+    await card('goal-failed').waitFor();
+    await page.click('#at-clear-failed');
+    await page.locator('#at-delete-dialog button[value=delete]').click();
+    await card('goal-failed').waitFor({state:'detached'});
+    await page.locator('#at-clear-failed').waitFor({state:'hidden'});
     assert.deepEqual(errors, []);
-    console.log('PASS: manual creation, assignment, resume, active time, review, deletion consent, linked chats, filters, focus/scroll and account isolation.');
+    console.log('PASS: manual creation, assignment, resume, active time, review, deletion consent, failed clean-up, linked chats, filters, focus/scroll and account isolation.');
   } finally {await browser.close();}
 }
 module.exports = {seedTaskBoard};

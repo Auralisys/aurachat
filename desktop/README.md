@@ -2404,6 +2404,14 @@ Anche un messaggio scritto direttamente nella chat riapre l’ultima attività
 in verifica se non ce n’è già una in corso. Se la richiesta riguarda un lavoro
 diverso, l’agente apre una nuova scheda e la consegna precedente resta invariata.
 Un lavoro interrotto torna in **Da fare** e riparte solo con **Riprendi**.
+Un obiettivo la cui esecuzione e fallita (o annullata) non puo essere segnato
+come completato, perche non lo e: si elimina, ed e l'unico modo in cui lascia la
+board. **Elimina** compare nel dettaglio per tutto cio che non e in corso — non
+riuscito, annullato, ancora in coda, oppure consegnato e gia confermato da te —
+e nell'intestazione **Elimina le non riuscite** fa in una sola conferma quello
+che farebbero le singole card non riuscite visibili con i filtri attuali. Resta
+non eliminabile solo il lavoro in corso (si ferma dalla chat) e una consegna non
+ancora verificata: prima la segni completata, poi la elimini.
 Le attività completate si possono eliminare dal dettaglio previa conferma;
 dopo sette giorni vengono eliminate con la stessa regola. Spariscono anche le
 deleghe, la cronologia del task e le sue chat di lavoro nascoste, non la chat

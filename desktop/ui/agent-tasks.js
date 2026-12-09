@@ -7,7 +7,7 @@
   const $ = id => document.getElementById(id);
   const S = {owner:undefined, epoch:0, seq:0, detailSeq:0, loaded:false, loading:false, error:'', tasks:[],
     open:false, scope:'all', query:'', project:'', agent:'', view:'board', id:null, detail:null, detailError:'',
-    tab:'goal', busy:false, reviewError:'', timer:0, listening:false};
+    tab:'goal', busy:false, reviewError:'', clearError:'', timer:0, listening:false};
   const name = id => id ? byId(id)?.name || tx('tasks.deleted_agent') : tx('tasks.unassigned');
   const members = task => [task, ...(task.children || []).filter(child => child.review !== 'superseded')];
   const performer = task => members(task).find(member => member.id === task.performer_id) || task;
@@ -73,7 +73,7 @@
     projectPicker.classList.add('at-filter');agentPicker.classList.add('at-filter');
     document.querySelector('main.main').append(h('section', {id:'view-agent-tasks', class:'view at-page', hidden:true, 'aria-labelledby':'at-title'},
       h('header', {class:'at-heading'}, h('div', {}, h('h1', {id:'at-title', tabindex:'-1', 'data-i18n':'tasks.title'}),
-        h('p', {id:'at-summary', role:'status'})), h('div',{class:'at-actions'},button('at-refresh', 'tasks.refresh', refresh, 'ghost'),button('at-add', 'tasks.new', openCreate, 'primary'))),
+        h('p', {id:'at-summary', role:'status'})), h('div',{class:'at-actions'},button('at-clear-failed', 'tasks.clear_failed', confirmClearFailed, 'ghost'),button('at-refresh', 'tasks.refresh', refresh, 'ghost'),button('at-add', 'tasks.new', openCreate, 'primary'))),
       h('div', {class:'at-toolbar'},
         h('label', {class:'sa-input sa-search at-search'}, ic('search'), h('input', {id:'at-search', type:'search', autocomplete:'off',
           'data-i18n-placeholder':'tasks.search', 'data-i18n-aria-label':'tasks.search',
@@ -288,8 +288,12 @@
     $('at-summary').textContent = !S.loaded ? tx(S.error ? 'tasks.load_failed' : 'tasks.loading') :
       !S.tasks.length ? tx('tasks.first_run') : tx('tasks.summary', {count:tasks.length, review:tasks.filter(task => task.stage === 'review').length});
     const notice = $('at-notice');
-    notice.hidden = !S.error;
+    notice.hidden = !S.error && !S.clearError;
     if (S.error) notice.textContent = `${tx('tasks.load_failed')} ${S.error}`;
+    else if (S.clearError) notice.textContent = S.clearError;
+    const failed = failedTasks();
+    $('at-clear-failed').hidden = !failed.length;
+    $('at-clear-failed').disabled = S.busy || S.loading;
     $('at-board').hidden = S.view !== 'board';$('at-list').hidden = S.view !== 'list';
     $('at-scroll').setAttribute('aria-busy', String(!S.loaded && S.loading));
     ['board', 'list'].forEach(view => $(`at-view-${view}`).setAttribute('aria-pressed', String(view === S.view)));
@@ -403,7 +407,7 @@
       pane('at-pane-source', sig, () => source(task));
       $('at-accept').hidden = task.stage !== 'review' || task.state !== 'done' || task.needs_input;
       $('at-resume').hidden = task.stage !== 'todo' || !task.interrupted;
-      $('at-delete').hidden = task.stage !== 'done';
+      $('at-delete').hidden = task.deletable !== true;
       $('at-open-chat').hidden = !chatOf(task);
       if ($('at-assign')) $('at-assign').disabled = !$('at-assignee').value || S.busy || !!S.detailError;
     }
@@ -433,6 +437,36 @@
       if (dialog.returnValue === 'delete' && S.id === task.id && epoch === S.epoch) mutate('delete');
     }, {once:true});
     dialog.showModal();
+  }
+  // An objective that failed or was cancelled leaves the board only this way: it cannot be marked
+  // completed, because it was not. «Elimina le non riuscite» does in one confirmation what the
+  // detail of each one does alone.
+  function failedTasks() {
+    return visible().filter(task => task.deletable === true && (task.state === 'failed' || task.state === 'cancelled'));
+  }
+  function confirmClearFailed() {
+    const tasks = failedTasks(), epoch = S.epoch, dialog = $('at-delete-dialog');
+    if (!tasks.length || S.busy) return;
+    $('at-delete-title').textContent = tx('tasks.clear_failed_title',{n:tasks.length});
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('close',() => {
+      if (dialog.returnValue === 'delete' && epoch === S.epoch) clearFailed(tasks.map(task => task.id), epoch);
+    }, {once:true});
+    dialog.showModal();
+  }
+  async function clearFailed(ids, epoch) {
+    if (S.busy) return;
+    S.busy = true;S.clearError = '';render();
+    try {
+      for (const id of ids) {
+        const result = await call('agent_task_delete',{id});
+        if (epoch !== S.epoch) return;
+        if (result?.deleted !== true) throw 'invalid_task_response';
+      }
+    } catch (error) {if (epoch === S.epoch) S.clearError = errMsg(error);}
+    finally {
+      if (epoch === S.epoch) {S.busy = false;await refresh();}
+    }
   }
   async function mutate(action,args = {}) {
     if (S.busy || !S.detail) return;

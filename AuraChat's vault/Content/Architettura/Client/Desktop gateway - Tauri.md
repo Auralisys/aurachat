@@ -3146,3 +3146,41 @@ snackbar non compare piu e che il balloon in attesa resta marcato;
 pastiglia del puntatore. Passano anche pending-guidance, plan-grouping,
 snackbar, agents-sessions, agents-cards, agents-sidebar, agents-follow,
 agents-roster, agents-tasks, chat-progress e lazy-history.
+
+
+### Un tentativo fallito non era eliminabile — 9 dicembre 2026
+
+Dopo una giornata di lavoro reale la board aveva quindici card ferme in «Da
+verificare», tutte con «Esecuzione non riuscita», più una in «Da fare» lasciata a
+metà. Né l'utente né l'agente riuscivano a toglierle, e il motivo era nel codice:
+`tasks::complete` accetta solo uno stato `done` («solo il clic dell'utente
+conferma la consegna», giusto così), mentre `tasks::remove` chiedeva
+`state == "done" && review == "accepted"`. Un obiettivo `failed` non soddisfa né
+l'uno né l'altro: non si può completare, perché non è stato completato, e non si
+poteva eliminare. Restava sulla board per sempre. Nel dettaglio non compariva
+nessuna azione: `at-accept` nascosto perché lo stato non è `done`, `at-resume`
+perché la colonna non è «Da fare», `at-delete` perché lo stadio non è
+«Completate».
+
+Ora la regola è una sola, in `tasks::closable`: si elimina tutto ciò che non è in
+corso. Il lavoro consegnato continua a richiedere prima la conferma dell'utente,
+così una consegna non si butta per sbaglio (`task_not_completed`); il lavoro che
+sta girando non si elimina affatto (`task_running`, si ferma dalla chat); tutto
+il resto — non riuscito, annullato, rimasto in coda — si elimina com'è, perché
+buttare via un tentativo non è dichiararlo riuscito. `remove` controlla anche che
+nessun discendente stia girando (`task_children_running`) oltre ai controlli che
+già c'erano sulle chat vive. La stessa regola viaggia verso l'interfaccia come
+`deletable`, calcolato in `objective` sulla famiglia già in memoria: nessuna
+query in più per card.
+
+Nell'intestazione della board c'è **Elimina le non riuscite**: una sola conferma
+con il numero, poi le elimina una per una con lo stesso comando del dettaglio,
+limitandosi a quelle visibili con i filtri attuali. Con sedici card appese non ha
+senso chiedere sedici conferme.
+
+Verifiche: suite nativa **386 passati, 0 falliti**.
+`work_that_failed_leaves_the_board_only_by_being_deleted` (un
+obiettivo in corso rifiuta `task_running`, quello fallito rifiuta `complete`,
+espone `deletable: true` e sparisce con `remove`); `tests/agents-tasks.cjs` copre
+il pulsante nel dettaglio di una card non riuscita e la pulizia in blocco con
+annulla e conferma.

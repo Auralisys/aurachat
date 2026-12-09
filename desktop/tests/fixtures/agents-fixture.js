@@ -60,7 +60,7 @@
     agent_task_add:({title,description,project_id,agent_id}) => {
       if (!title.trim()) throw 'task_title_required';
       const task={id:`manual-${objectives.length}`,manual:true,unassigned:!agent_id,agent_id:agent_id || '',title,note:description,project_id,
-        conversation_id:agent_id ? `chat-${agent_id}` : null,stage:'todo',state:'queued',revision:1,activity:{kind:'queued'},
+        conversation_id:agent_id ? `chat-${agent_id}` : null,stage:'todo',state:'queued',revision:1,activity:{kind:'queued'},deletable:true,
         plan:[],children:[],events:[],updated_at:now,created_at:now};
       objectives.push(task);window.__emit?.('agent-tasks-changed',{});return clone(task);
     },
@@ -82,7 +82,7 @@
       return {anchored:task.stage==='review',conversation_id:task.conversation_id};
     },
     agent_task_delete:({id}) => {
-      const index=objectives.findIndex(t=>t.id===id && t.stage==='done');
+      const index=objectives.findIndex(t=>t.id===id && t.deletable===true);
       if (index<0) throw 'task_not_completed';
       objectives.splice(index,1);window.__emit?.('agent-tasks-changed',{});return {deleted:true};
     },
@@ -92,7 +92,7 @@
       if (revision !== task.revision) throw 'task_revision_conflict';
       if (task.state !== 'done' || task.stage!=='review' || task.needs_input) throw 'task_not_delivered';
       task.revision++;
-      Object.assign(task,{stage:'done', review:'accepted', reviewed_at:now});
+      Object.assign(task,{stage:'done', review:'accepted', reviewed_at:now, deletable:true});
       task.events ||= [];
       task.events.push({id:task.events.length + 1, task_id:id, kind:'accepted', actor:'user', body:'', created_at:now});
       window.__emit?.('agent-tasks-changed', {});

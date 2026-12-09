@@ -464,6 +464,8 @@ fn objective(c: &Connection, root: &Task, all: &[Task], live: &HashSet<String>, 
     out["needs_input"] = json!(out["needs_input"] == true || children.iter().any(|t| t["needs_input"] == true));
     // Whatever waits for the user is in the check column; only a delivered objective can be completed.
     if out["needs_input"] == true && out["stage"] != "done" && out["interrupted"] != true { out["stage"] = json!("review"); }
+    // What «Elimina» offers, from the family already in hand: no second pass over the table.
+    out["deletable"] = json!(closable(root).is_ok() && !members.iter().any(|t| t.state == "running"));
     let mut links = vec![];
     for child in children.iter().rev().filter(|t| t["kind"] == "chat" && t["review"] != "superseded") {
         if !chat_exists(c, child["conversation_id"].as_str())? { continue; }
@@ -674,9 +676,25 @@ fn anchored(c: &Connection, agent: &str, chat: &str) -> Result<Option<Task>, Str
 /// What goes with a completed objective: its delegations, history and messages, and only the project
 /// chats that its agent opened for it (never the chat it came from, never a chat of the user).
 /// Returns the chats to hide; the caller refreshes the cached tree.
+/// Whether an objective can be deleted. Work the agent delivered is deleted after the user's own
+/// check, so that a delivery is never thrown away by mistake; one that failed, was cancelled or
+/// never started is deleted as it stands — discarding an attempt is not confirming it, and it is
+/// the only way those ever leave the board. Work still running stays: stopping it is another
+/// action, in its chat.
+fn closable(task: &Task) -> Result<(), String> {
+    match task.state.as_str() {
+        "running" => Err("task_running".into()),
+        "done" if task.review != "accepted" => Err("task_not_completed".into()),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn remove(c: &Connection, id: &str, live: &HashSet<String>) -> Result<Vec<String>, String> {
     let task = root_task(c, id)?;
-    if task.state != "done" || task.review != "accepted" { return Err("task_not_completed".into()); }
+    closable(&task)?;
+    let running: i64 = sql(c.query_row(&format!("{DESCENDANTS} SELECT count(*) FROM agent_tasks WHERE id IN children AND state='running'"),
+        [id], |r| r.get(0)))?;
+    if running != 0 { return Err("task_children_running".into()); }
     let ids: Vec<String> = sql(c.prepare(&format!("{DESCENDANTS} SELECT ?1 UNION SELECT id FROM children"))
         .and_then(|mut s| s.query_map([id], |r| r.get(0))?.collect()))?;
     let members: Vec<Task> = ids.iter().map(|member| get(c, member)).collect::<Result<_, _>>()?;

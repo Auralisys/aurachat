@@ -1742,6 +1742,35 @@ fn project_chats_and_delegations_are_part_of_the_objective_and_never_cards() {
 }
 
 #[test]
+fn work_that_failed_leaves_the_board_only_by_being_deleted() {
+    use super::tasks;
+    let s = store();
+    let cx = Ctx::new(&s, UID);
+    let agent = create(&cx, "Ada", None);
+    let direct = direct_id(&agent);
+    let db = cx.db().unwrap();
+    let board = || db.read(|c| Ok(tasks::list(c, &Default::default()))).unwrap().unwrap();
+    db.write(|tx| {
+        let task = tasks::add(tx, &Actor::User, "Finire il corso", "", None, None)?;
+        tasks::assign(tx, &Actor::User, &task.id, &agent)?;
+        assert!(tasks::claim(tx, &task.id, &direct)?);
+        tasks::start(tx, &agent, &direct, false)?;
+        assert_eq!(tasks::remove(tx, &task.id, &Default::default()).err().as_deref(), Some("task_running"),
+            "work in progress is not thrown away: stopping it is another action");
+        tasks::finish(tx, &tasks::get(tx, &task.id)?, "failed", "no_api_key")?;
+        // It cannot be marked completed, because it was not completed.
+        let revision = tasks::get(tx, &task.id)?.revision;
+        assert_eq!(tasks::complete(tx, &Actor::User, &task.id, revision).err().as_deref(), Some("task_not_delivered"));
+        Ok(())
+    }).unwrap();
+    let card = board().remove(0);
+    assert_eq!((card["state"].clone(), card["deletable"].clone()), (json!("failed"), json!(true)),
+        "an attempt that failed offers «Elimina»: without it the card would stay on the board for ever");
+    db.write(|tx| tasks::remove(tx, card["id"].as_str().unwrap(), &Default::default())).unwrap();
+    assert!(board().is_empty());
+}
+
+#[test]
 fn activities_added_by_hand_wait_for_an_agent_and_start_on_dispatch() {
     use super::tasks;
     use std::collections::HashSet;
