@@ -313,4 +313,99 @@ void main() {
       expect(updates, isEmpty);
     });
   });
+
+  group('assembleMessages', () {
+    // One chat open on the phone: the headers of two large messages and one
+    // small one, as `sync.rs::message_writes` writes them.
+    List<Json> headers({int epoch = 1}) => [
+      message(0),
+      {'sequence': 1, 'epoch': epoch, 'chunked': true, 'part_count': 2},
+      {'sequence': 2, 'epoch': epoch, 'chunked': true, 'part_count': 1},
+    ];
+    late List<Map<int, int>> asked;
+    Future<Map<int, List<String?>>> parts(Map<int, int> wanted) async {
+      asked.add(wanted);
+      return {
+        for (final index in wanted.keys)
+          index: index == 1
+              ? ['{"sequence":1,"content":"gran', 'de"}']
+              : ['{"sequence":2,"content":"anche"}'],
+      };
+    }
+
+    setUp(() => asked = []);
+
+    test('reassembles the chunked messages and leaves the others', () async {
+      final out = await assembleMessages(headers(), fetchParts: parts);
+      expect([for (final m in out) m['content']], ['m0', 'grande', 'anche']);
+      // Every message still to be read is asked for in one go, not one at a time.
+      expect(asked, [
+        {1: 2, 2: 1},
+      ]);
+    });
+
+    test('a later snapshot of the same chat reads nothing again', () async {
+      final cache = <String, Json>{};
+      await assembleMessages(headers(), fetchParts: parts, cache: cache);
+      asked.clear();
+      final out = await assembleMessages(
+        [...headers(), message(3)],
+        fetchParts: parts,
+        cache: cache,
+      );
+      expect(asked, isEmpty, reason: 'the large messages are already decoded');
+      expect([for (final m in out) m['content']], ['m0', 'grande', 'anche', 'm3']);
+      expect(cache, hasLength(2));
+    });
+
+    test('a rewritten message is read again, and the old one dropped', () async {
+      final cache = <String, Json>{};
+      await assembleMessages(headers(), fetchParts: parts, cache: cache);
+      asked.clear();
+      await assembleMessages(headers(epoch: 2), fetchParts: parts, cache: cache);
+      expect(asked, [
+        {1: 2, 2: 1},
+      ]);
+      expect(cache.keys, ['1/2', '2/2']);
+    });
+
+    test('missing parts stop the read, and nothing is cached', () async {
+      final cache = <String, Json>{};
+      expect(
+        () => assembleMessages(
+          headers(),
+          cache: cache,
+          fetchParts: (wanted) async => {1: ['{"sequence":1']},
+        ),
+        throwsA(isA<StateError>()),
+      );
+      await pumpEventQueue();
+      expect(cache, isEmpty);
+    });
+
+    test('a part belonging to another message is refused', () async {
+      expect(
+        () => assembleMessages(
+          [headers()[1]],
+          fetchParts: (wanted) async => {
+            0: ['{"sequence":9}', ''],
+          },
+        ),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('an invalid part count is refused before any read', () async {
+      expect(
+        () => assembleMessages(
+          [
+            {'sequence': 0, 'epoch': 1, 'chunked': true, 'part_count': 0},
+          ],
+          fetchParts: parts,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(asked, isEmpty);
+    });
+  });
 }

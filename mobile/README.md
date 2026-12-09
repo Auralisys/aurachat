@@ -202,6 +202,36 @@ Le etichette delle sessioni e i numeri seguono la lingua del telefono
 (inglese per `en`, italiano altrimenti). Un PC non aggiornato risponde
 `unsupported_remote_action` e il telefono invita ad aggiornare AuraChat.
 
+### Apertura di una chat lunga: cosa si rilegge e cosa no
+
+Firestore consegna una nuova istantanea della sottoraccolta `messages` ogni
+volta che arriva un messaggio, e le regole di lettura dei contratti §1
+(`planRead`) decodificano **la versione intera**: prima, a ogni istantanea, i
+messaggi grandi venivano riletti dalla rete e riparsati da capo. Nella chat
+diretta di Rodrigo sono 1166 messaggi, di cui 25 oltre i 900 KB (quindi spezzati
+in 70 documenti `parts`): ogni aggiornamento valeva 25 letture Firestore in fila
+più il parsing di ~70 MB di JSON sull'isolate dell'interfaccia.
+
+`assembleMessages` (`lib/history_v3.dart`, puro e testato) ora:
+
+- chiede **insieme** le `parts` di tutti i messaggi ancora da leggere, invece di
+  una `get()` per messaggio in sequenza;
+- tiene in una cache, viva quanto la chat aperta, ciò a cui ogni messaggio
+  spezzato si è ricomposto, con chiave `sequenza/epoch`: l'istantanea successiva
+  non rilegge e non riparsa nulla di già fatto, e un messaggio riscritto (epoch
+  nuovo) viene riletto e quello vecchio buttato;
+- affida il `jsonDecode` dei pezzi a `Isolate.run`, fuori dall'isolate
+  dell'interfaccia (`Companion._parseInBackground`).
+
+Le regole §1 non cambiano: parti mancanti restano `StateError` e il lettore
+continua ad aspettare, e nulla entra in cache finché il messaggio non si è
+ricomposto per intero. La **prima** apertura legge ancora tutta la cronologia:
+mostrare solo l'ultima sessione richiede una lettura a finestra, cioè cambiare
+la regola di completezza (oggi vale sull'intera chat) e far pubblicare al
+desktop un riassunto per sessione — non è stato fatto qui.
+
+Verifica: gruppo `assembleMessages` in `test/history_v3_test.dart`.
+
 La distinzione tra superficie e strumenti segue il confronto diretto con le
 [immagini ufficiali ChatGPT per iPhone](https://apps.apple.com/us/app/chatgpt/id6448311069),
 in particolare "Create new worlds" e "Get quick answers": campo a capsula

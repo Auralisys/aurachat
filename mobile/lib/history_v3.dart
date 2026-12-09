@@ -3,6 +3,8 @@
 /// Pure functions over Firestore maps, so every rule is unit tested.
 library;
 
+import 'dart:convert';
+
 /// Desktops from relay protocol 11 publish the v3 history and accept
 /// `agent_id` in `watch`. The phone ignores older PCs (contracts §4.7).
 const relayProtocol = 11;
@@ -292,6 +294,83 @@ class HistoryReader<D> {
     }
   }
 }
+
+/// What a chunked message reassembled to, kept between the snapshots of one
+/// open chat. The key is the message's sequence and epoch, so a rewritten
+/// message is never served from an older version.
+typedef ChunkCache = Map<String, Map<String, dynamic>>;
+
+String _chunkKey(Map<String, dynamic> header) =>
+    '${_number(header['sequence'])}/${_number(header['epoch'])}';
+
+/// One chat's messages from their documents, reassembling the chunked ones.
+///
+/// Firestore sends a new snapshot for every message that arrives, and the
+/// reader decodes the whole version each time: without [cache] the parts of
+/// every large message were read from the network and parsed again on every
+/// snapshot — in Rodrigo's chat, 25 reassemblies of 70 MB per update. The
+/// cache holds what each chunked message decoded to and keeps only what the
+/// version on screen still has.
+///
+/// [fetchParts] receives every header still to be read — index to `part_count`
+/// — and returns their parts together: one message at a time was one network
+/// round trip per message, in a row.
+///
+/// [parse] turns the joined parts into a message; `Companion` runs it off the
+/// interface isolate. Throws [StateError] exactly where the serial version did,
+/// so the reader keeps waiting for parts that have not arrived.
+Future<List<Map<String, dynamic>>> assembleMessages(
+  List<Map<String, dynamic>> headers, {
+  required Future<Map<int, List<String?>>> Function(Map<int, int> wanted)
+  fetchParts,
+  ChunkCache? cache,
+  Future<Map<String, dynamic>> Function(String source)? parse,
+}) async {
+  final wanted = <int, int>{};
+  final keys = <int, String>{};
+  for (final (index, header) in headers.indexed) {
+    if (header['chunked'] != true) continue;
+    final count = header['part_count'];
+    if (count is! int || count < 1) throw StateError('invalid_message_parts');
+    final key = _chunkKey(header);
+    keys[index] = key;
+    if (cache?[key] == null) wanted[index] = count;
+  }
+  final fetched = wanted.isEmpty ? const <int, List<String?>>{} : await fetchParts(wanted);
+  final assembled = <int, Map<String, dynamic>>{};
+  for (final index in wanted.keys) {
+    final parts = fetched[index];
+    if (parts == null || parts.length < wanted[index]!) {
+      throw StateError('incomplete_message');
+    }
+    final chunks = parts.take(wanted[index]!).toList();
+    if (chunks.any((chunk) => chunk == null)) {
+      throw StateError('incomplete_message');
+    }
+    final message = await (parse ?? _parseMessage)(chunks.join());
+    if (_number(message['sequence']) != _number(headers[index]['sequence'])) {
+      throw StateError('invalid_message_sequence');
+    }
+    assembled[index] = message;
+  }
+  if (cache != null) {
+    for (final entry in assembled.entries) {
+      cache[keys[entry.key]!] = entry.value;
+    }
+    final live = keys.values.toSet();
+    cache.removeWhere((key, _) => !live.contains(key));
+  }
+  return [
+    for (final (index, header) in headers.indexed)
+      if (keys.containsKey(index))
+        assembled[index] ?? cache![keys[index]!]!
+      else
+        header,
+  ];
+}
+
+Future<Map<String, dynamic>> _parseMessage(String source) async =>
+    Map<String, dynamic>.from(jsonDecode(source) as Map);
 
 /// The open chat's agent for the `watch` signal: its own `agent_id`.
 String? watchedAgent(Map<String, dynamic>? chat) {

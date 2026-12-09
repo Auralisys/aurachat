@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:ui' show DartPluginRegistrant;
 import 'package:agent_shortcuts/agent_shortcuts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -266,6 +267,10 @@ class Companion {
   Stream<HistoryUpdate> history(String id) {
     final chat = user.collection('conversations').doc(id);
     final subscriptions = <StreamSubscription<dynamic>>[];
+    // Lives as long as the chat stays open: every snapshot decodes the whole
+    // version, so without it the large messages were read and parsed again
+    // each time one new message arrived.
+    final chunks = <String, Map<String, dynamic>>{};
     HistoryReader<DocumentSnapshot<Map<String, dynamic>>>? reader;
     Timer? retry;
     late final StreamController<HistoryUpdate> controller;
@@ -273,7 +278,7 @@ class Companion {
       onListen: () {
         final current = reader = HistoryReader(
           data: (doc) => doc.data() ?? const {},
-          decode: decodeMessages,
+          decode: (docs) => decodeMessages(docs, cache: chunks),
           reread: () async {
             try {
               final fresh = await chat.get(
@@ -328,6 +333,7 @@ class Companion {
       onCancel: () async {
         reader?.close();
         retry?.cancel();
+        chunks.clear();
         for (final subscription in subscriptions) {
           await subscription.cancel();
         }
@@ -585,40 +591,41 @@ class Companion {
 
   /// Message documents to messages. A chunked message is reassembled from
   /// its first `part_count` parts: a shorter rewrite can leave stale parts
-  /// after them (desktop `sync.rs::fetch_messages`).
+  /// after them (desktop `sync.rs::fetch_messages`). The parts of every
+  /// chunked message are read together instead of one message at a time, and
+  /// [cache] keeps what each one decoded to, so the next snapshot of the same
+  /// chat does not read and parse the whole history again.
   Future<List<Map<String, dynamic>>> decodeMessages(
-    List<DocumentSnapshot<Map<String, dynamic>>> docs,
-  ) async {
-    final result = <Map<String, dynamic>>[];
-    for (final doc in docs) {
-      final value = doc.data() ?? const <String, dynamic>{};
-      if (value['chunked'] == true) {
-        final count = value['part_count'];
-        if (count is! int || count < 1) {
-          throw StateError('invalid_message_parts');
-        }
-        final parts = await doc.reference
-            .collection('parts')
-            .orderBy(FieldPath.documentId)
-            .get();
-        if (parts.docs.length < count) {
-          throw StateError('incomplete_message');
-        }
-        final chunks = parts.docs.take(count).map((p) => p.data()['data']);
-        if (chunks.any((chunk) => chunk is! String)) {
-          throw StateError('incomplete_message');
-        }
-        final message = Map<String, dynamic>.from(jsonDecode(chunks.join()));
-        if (message['sequence'] != value['sequence']) {
-          throw StateError('invalid_message_sequence');
-        }
-        result.add(message);
-      } else {
-        result.add(value);
-      }
-    }
-    return result;
-  }
+    List<DocumentSnapshot<Map<String, dynamic>>> docs, {
+    ChunkCache? cache,
+  }) => assembleMessages(
+    [for (final doc in docs) doc.data() ?? const <String, dynamic>{}],
+    cache: cache,
+    parse: _parseInBackground,
+    fetchParts: (wanted) async {
+      final reads = await Future.wait([
+        for (final index in wanted.keys)
+          docs[index].reference
+              .collection('parts')
+              .orderBy(FieldPath.documentId)
+              .get(),
+      ]);
+      return {
+        for (final (position, index) in wanted.keys.indexed)
+          index: [
+            for (final part in reads[position].docs)
+              part.data()['data'] is String
+                  ? part.data()['data'] as String
+                  : null,
+          ],
+      };
+    },
+  );
+
+  /// A chunked message is at least 900 KB of JSON: parsing it where the
+  /// interface runs dropped frames for as long as it took.
+  static Future<Map<String, dynamic>> _parseInBackground(String source) =>
+      Isolate.run(() => Map<String, dynamic>.from(jsonDecode(source) as Map));
 }
 
 class NotificationTarget {

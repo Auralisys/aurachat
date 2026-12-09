@@ -3225,11 +3225,9 @@ tocca `save_index`, che confronta i messaggi salvati con quelli ricevuti: andreb
 fatto con una rappresentazione «ridotta» esplicita, non di nascosto.
 
 Il mobile non ha lo stesso difetto: `app.dart` costruisce già solo i
-`MessageView` della sessione mostrata. La sua lentezza viene dal trasporto —
-`companion.dart` si abbona all'intera sottoraccolta `messages` ordinata per
-`sequence`, quindi scarica tutta la cronologia a ogni apertura sotto le regole di
-lettura dei contratti §1. È un lavoro a sé (paginazione della sottoraccolta più
-revisione di quelle regole) e non è stato aperto a metà qui.
+`MessageView` della sessione mostrata. La sua lentezza viene dal trasporto; il
+riuso fra istantanee e la lettura in parallelo delle `parts` sono stati corretti
+subito dopo, vedi [[Companion mobile - Flutter]] del 9 dicembre 2026.
 
 Verifiche: `tests/agents-session-render.cjs` (480 messaggi in 12 sessioni),
 `tests/agents-sessions.cjs` e `tests/agents-chat.cjs` aggiornati alle nuove

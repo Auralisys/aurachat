@@ -548,3 +548,38 @@ reale via Firestore, iOS e telefoni fisici. Serve una nuova build mobile.
 
 Test: `test/markdown_table_test.dart`. Non verificato l'incolla in WhatsApp
 reale.
+
+## La chat lunga si rileggeva a ogni messaggio — 9 dicembre 2026
+
+Il render era già a posto: `app.dart` costruisce solo i `MessageView` della
+sessione mostrata, come ora fa anche il desktop. Il costo stava nel trasporto.
+
+Firestore manda una nuova istantanea di `messages` ogni volta che arriva un
+messaggio, e le regole §1 (`planRead`) decodificano la versione intera: ogni
+istantanea rifaceva da capo la ricomposizione dei messaggi spezzati. Nella chat
+diretta di Rodrigo — 1166 messaggi, 25 oltre i 900 KB, 70 documenti `parts` —
+`decodeMessages` faceva 25 `get()` in fila sulle sottoraccolte `parts` e poi
+`jsonDecode` di ~70 MB sull'isolate dell'interfaccia. A ogni aggiornamento.
+
+Ora la parte pura sta in `assembleMessages` (`history_v3.dart`): le `parts` di
+tutti i messaggi ancora da leggere si chiedono insieme con una sola `Future.wait`;
+una cache viva quanto la chat aperta, con chiave `sequenza/epoch`, conserva ciò a
+cui ogni messaggio spezzato si è ricomposto, così l'istantanea successiva non
+rilegge e non riparsa niente di già fatto; un messaggio riscritto porta un epoch
+nuovo, quindi viene riletto e la voce vecchia cade. Il `jsonDecode` dei pezzi
+passa per `Isolate.run`, fuori dall'isolate dell'interfaccia.
+
+Le regole §1 non sono state toccate: parti mancanti restano `StateError`, il
+lettore aspetta, e nulla entra in cache finché il messaggio non è intero.
+
+Resta che la **prima** apertura legge comunque tutta la cronologia. Per mostrare
+solo l'ultima sessione servirebbe una lettura a finestra, e la regola di
+completezza oggi vale sull'intera chat; inoltre le card delle sessioni passate
+mostrano titolo, conteggio e costo, che oggi si calcolano solo avendo tutti i
+messaggi. Sarebbe un riassunto per sessione pubblicato dal desktop, cioè un
+cambio di contratto su tre componenti: non aperto qui.
+
+Test: gruppo `assembleMessages` in `test/history_v3_test.dart` (lettura unica,
+riuso fra istantanee, riscrittura, parti mancanti, parte di un altro messaggio,
+`part_count` non valido). Suite mobile 198 test verdi, `flutter analyze` pulito.
+Non verificato su un telefono reale con un PC che scrive.
