@@ -47,7 +47,8 @@ const setup = () => {
 
   // Earlier days fold into session cards that scroll with the text (sessions.rs); today's session shows in full.
   assert.deepEqual(await box.locator(':scope > .sa-session strong').allTextContents(), ['26 novembre', '30 novembre']);
-  assert.equal(await box.locator(':scope > article.sa-folded').count(), 2);
+  // Their messages are not built at all: only today's session has bubbles.
+  assert.deepEqual(await box.locator(':scope > article.msg[data-message-index]').evaluateAll(rows => rows.map(row => row.dataset.messageIndex)), ['2', '3', '4']);
 
   // Day pills where a new day starts, the time under every message of yours, ticks only on the unanswered tail.
   assert.deepEqual(await box.locator('.sa-day:visible').allTextContents(), ['Oggi']);

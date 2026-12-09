@@ -2446,6 +2446,39 @@ mentre la chat e aperta; una lettura non sposta e non cancella nulla.
 
 Verifiche: `tests/agents-chat.cjs`.
 
+### Apertura di una chat con molte sessioni
+
+La chat diretta di un Super agent cresce per mesi: quella di Rodrigo conta 1166
+messaggi e circa 80 MB di `activity` (screenshot, output degli strumenti,
+ragionamento). Le sessioni precedenti sono card piegate, ma fino a questa
+versione `renderMessages` costruiva comunque il fumetto di *ogni* messaggio e
+poi lo nascondeva con la classe `sa-folded`: all'apertura si pagavano il parsing
+Markdown, le righe di attività e centinaia di immagini che nessuno vedeva.
+
+Ora `agents.js` espone `renderRange()` — l'intervallo della sola sessione
+mostrata — e `renderMessages` costruisce soltanto quei messaggi; le voci di
+`renderedMessages` fuori intervallo vengono lasciate cadere, così il DOM non
+trattiene decine di MB. Le card si impilano in ordine sopra la sessione mostrata
+(i messaggi precedenti non esistono più nel DOM a cui agganciarle) e aprire o
+chiudere una card rifà il render (`sessionsChanged`) invece di limitarsi a
+cambiare le classi. La cronologia completa resta in `state.messages`: aprire una
+sessione vecchia non rilegge la chat.
+
+Nello stesso giro `activityItems` ha smesso di rifare il parsing Markdown di
+tutti i messaggi utente a ogni render per estrarne i link: ora i link sono
+memorizzati in una `WeakMap` sul messaggio.
+
+Misura su una copia reale della chat di Rodrigo (Playwright, Edge, stessi dati
+letti da `aurachat.db`): apertura da **4,29 s a 0,87 s**, di cui il render passa
+da **3,36 s a 0,21 s**; un render successivo (ogni cambio di stato) da **453 ms
+a 17 ms**; l'HTML di `#messages` da **50 MB a 11 KB** e le immagini costruite da
+**465 a 0**. Restano invariati il tempo di lettura nativo e il trasferimento
+della cronologia completa dal comando `get_conversation`.
+
+Verifica: `tests/agents-session-render.cjs` (480 messaggi in 12 sessioni: si
+costruiscono solo i 40 della sessione corrente, una card apre la sua sessione
+senza una seconda `get_conversation`).
+
 ### Pulizia delle chat di progetto
 
 Le chat che il Super agent crea in un progetto non compaiono in **Progetti**

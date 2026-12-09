@@ -782,6 +782,8 @@
     }
     const info = describeSessions(messages, sessions, runSince(conv));
     const keep = new Set();
+    // Earlier sessions are not in the DOM at all, so the cards stack, in their order, above the session on screen.
+    let previous = null;
     if (!open) sessions.slice(0, -1).forEach((session, i) => {
       const meta = sessionMeta(info[i]);
       const sig = JSON.stringify([session.end, info[i].title, meta, info[i].snippet, loc()]);
@@ -797,9 +799,9 @@
         S.sessionCards.set(session.start, card);
       }
       keep.add(card);
-      const before = box.querySelector(`:scope > article.msg[data-message-index="${session.start}"]`);
-      if (before) {if (before.previousElementSibling !== card) box.insertBefore(card, before);}
-      else if (!card.isConnected) box.prepend(card);
+      const where = previous ? previous.nextSibling : box.firstChild;
+      if (card !== where) box.insertBefore(card, where);
+      previous = card;
     });
     box.querySelectorAll(':scope > .sa-session').forEach(node => {if (!keep.has(node)) node.remove();});
     let bar = box.querySelector(':scope > .sa-session-bar');
@@ -824,7 +826,8 @@
   }
 
   function sessionsChanged() {
-    afterRender();
+    // The session on screen decides which messages exist in the DOM: opening or closing one rebuilds them.
+    if (typeof renderMessages === 'function') renderMessages(); else afterRender();
     if (typeof chatRail === 'object') chatRail.refresh();
     if (typeof updateContextInfo === 'function') updateContextInfo();
   }
@@ -878,6 +881,15 @@
     if (!shown) return null;
     const info = describeSessions(messages, sessions, runSince(conv))[sessions.indexOf(shown)];
     return {start:shown.start, end:shown.end, title:info.title, current:!open, usage:info.usage};
+  }
+
+  // Which messages renderMessages builds at all (app.js): only the session on screen. A direct chat grows for
+  // months, and its earlier sessions are folded cards; building their bubbles — Markdown, reasoning, tool output,
+  // screenshots — only to hide them cost seconds on every open. Null means «the whole chat», as everywhere else.
+  function renderRange() {
+    const conv = activeConv();
+    const {shown} = sessionView(chatAgent(conv), conv);
+    return shown ? {start:shown.start, end:shown.end} : null;
   }
 
   // Index of the first message of the current session of the chat on screen (0 outside direct chats).
@@ -2403,7 +2415,7 @@
 
   mount();
   window.saAgents = {
-    renderSidebar, afterRender, beforeRender, sessionScope, sessionStart, closePage, openPage, openAgentChat, openCreate, refresh, placeholder, acknowledgeRead,
+    renderSidebar, afterRender, beforeRender, sessionScope, sessionStart, renderRange, closePage, openPage, openAgentChat, openCreate, refresh, placeholder, acknowledgeRead,
     // Followed project chats stay in their project and in Recenti; the agent's own chats live in its section.
     isAgentChat:conv => !!conv && (conv.type === 'training' || conv.type === 'team_management' || !!conv.agent_id && (conv.origin === 'agent' || !followed(conv))),
     // Shared helpers for agent-cards.js.

@@ -40,7 +40,9 @@ const now = at(11, 1, 12, 0);
   assert.deepEqual(await cards.locator('.sa-session__meta').allTextContents(),
     [`2 messaggi · ${await usageText(1000, .01)}`, `2 messaggi · ${await usageText(2000, .02)}`, `2 messaggi · ${await usageText(3000, .03)}`]);
   assert.equal(await cards.nth(1).locator('.sa-session__text').textContent(), 'Controlla le fatture di ottobre');
-  assert.deepEqual(await box.evaluate(node => [...node.children].slice(0, 4).map(child => child.className.includes('sa-session') ? 'card' : child.dataset.messageIndex)), ['card', '0', '1', 'card']);
+  // Earlier sessions are cards only: their messages are never built, so the chat opens with the session on screen alone.
+  assert.deepEqual(await box.evaluate(node => [...node.children].map(child => child.className.includes('sa-session') ? 'card' : child.dataset.messageIndex).filter(Boolean)),
+    ['card', 'card', 'card', '6', '7']);
   assert.equal(await cards.first().evaluate(card => getComputedStyle(card).position), 'static', 'earlier sessions scroll with the text');
   assert.deepEqual(await shown(), [6, 7]);
   assert.deepEqual(await box.locator('.sa-day:visible').allTextContents(), ['Oggi']);

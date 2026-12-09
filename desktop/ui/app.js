@@ -1454,8 +1454,15 @@ function renderMessages() {
     renderedMessages.conversation = state.activeConversationId;renderedMessages.entries = [];box.replaceChildren();
   }
   const latest = state.messages.findLastIndex(message => message.role === 'assistant');
-  const nodes = state.messages.map((message,index) => renderedMessage(message,index,index === latest));
+  // An agent's direct chat only builds the session on screen; the rest is folded cards (agents.js `renderRange`).
+  const range = window.saAgents?.renderRange?.(); // v3:ui-a
+  const from = Math.max(0, Math.min(range?.start ?? 0, state.messages.length));
+  const until = Math.min(range?.end ?? state.messages.length, state.messages.length);
+  const nodes = [];
+  for (let index = from; index < until; index++) nodes.push(renderedMessage(state.messages[index],index,index === latest));
+  // Bubbles outside it are dropped, not kept hidden: a months-long chat would hold tens of MB of DOM.
   renderedMessages.entries.length = state.messages.length;
+  for (let index = 0; index < renderedMessages.entries.length; index++) if (index < from || index >= until) renderedMessages.entries[index] = undefined;
   if (state.busy) {
     const pending = document.createElement('article');pending.className = 'msg msg--assistant msg--stream';
     pending.dataset.messageIndex = String(state.messages.length);

@@ -29,6 +29,20 @@ function activityRecord(id) {
   return activity.conversations.get(id);
 }
 
+// The links a user message carries. Re-parsing the Markdown of every message of a months-long chat on each
+// render cost more than everything else the dock does; the message object keys the result, so an edited or
+// reloaded history is read once more and no longer.
+const messageLinks = new WeakMap();
+function userMessageLinks(message) {
+  let links = messageLinks.get(message);
+  if (!links) {
+    const text = document.createElement('div');text.innerHTML = markdownHTML(message.content || '');
+    links = [...text.querySelectorAll('a[href]')].filter(link => /^https?:$/.test(link.protocol)).map(link => link.href);
+    messageLinks.set(message, links);
+  }
+  return links;
+}
+
 function activityItems() {
   const record = activity.conversations.get(state.activeConversationId);
   const sources = [], links = new Set();
@@ -42,8 +56,7 @@ function activityItems() {
     for (const [fileIndex, file] of (message.attachments || []).entries()) {
       sources.push(fileSource(`attachment-${index}-${fileIndex}`, file, t('activity.attachment')));
     }
-    const text = document.createElement('div');text.innerHTML = markdownHTML(message.content || '');
-    text.querySelectorAll('a[href]').forEach(link => {if (/^https?:$/.test(link.protocol)) links.add(link.href);});
+    for (const url of userMessageLinks(message)) links.add(url);
   });
   for (const url of links) sources.push({id:`link:${url}`, title:url, summary:t('activity.user_link'), url});
   state.attachments.forEach((file, index) => sources.push(fileSource(`draft-${index}`, file, t('activity.draft'))));

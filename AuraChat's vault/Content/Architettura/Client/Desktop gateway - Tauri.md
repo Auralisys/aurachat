@@ -3184,3 +3184,53 @@ obiettivo in corso rifiuta `task_running`, quello fallito rifiuta `complete`,
 espone `deletable: true` e sparisce con `remove`); `tests/agents-tasks.cjs` copre
 il pulsante nel dettaglio di una card non riuscita e la pulizia in blocco con
 annulla e conferma.
+
+
+### La chat di Rodrigo si apriva in quattro secondi — 9 dicembre 2026
+
+La chat diretta di Rodrigo, nel database reale, ha 1166 messaggi e 78 MB di
+`activity`: 24 MB di screenshot in base64, 27 MB di output degli strumenti, 20 MB
+di ragionamento. Il contenuto scritto è 1,4 MB. Le sessioni passate erano già
+piegate in card, ma solo per *stile*: `renderMessages` costruiva il fumetto di
+tutti i 1166 messaggi — Markdown, righe di attività, 465 `<img>` — e poi li
+nascondeva con `sa-folded`. All'apertura la pagina si ritrovava con 50 MB di HTML
+di cui zero visibile, perché l'ultima sessione era chiusa e vuota.
+
+Misurato con Playwright sulla copia reale della chat: 4,29 s per aprirla, di cui
+3,36 s dentro `renderMessages`; 453 ms per ogni render successivo (ogni cambio di
+stato della UI). Il trasferimento e il parsing dei dati erano 450 ms in tutto:
+non era il caricamento pigro a mancare, era il render.
+
+La correzione è che il render ha un intervallo. `agents.js` espone `renderRange()`
+— inizio e fine della sessione mostrata, `null` fuori dalle chat dirette — e
+`renderMessages` costruisce soltanto quei messaggi, lasciando cadere le voci di
+`renderedMessages` fuori intervallo invece di tenersene il DOM. Le card si
+impilano in ordine sopra la sessione mostrata, perché i messaggi a cui prima si
+agganciavano non esistono più; aprire o chiudere una card rifà il render. La
+cronologia intera resta in `state.messages`, quindi una sessione vecchia si apre
+senza rileggere la chat.
+
+Accanto, `activityItems` rifaceva il parsing Markdown di *ogni* messaggio utente
+a ogni render per raccoglierne i link: da solo valeva 70 ms dei 77 del render di
+regime. Ora i link sono memorizzati in una `WeakMap` sul messaggio.
+
+Risultato sulla stessa chat: apertura **4,29 s → 0,87 s**, render **3,36 s →
+0,21 s**, render successivo **453 ms → 17 ms**, HTML di `#messages` **50 MB →
+11 KB**, immagini **465 → 0**.
+
+Resta aperto il lato nativo: `get_conversation` legge e serializza comunque tutti
+gli 80 MB a ogni apertura (e `*cached = conversation.clone()` ne fa una seconda
+copia in memoria). Alleggerire i messaggi delle sessioni passate è possibile ma
+tocca `save_index`, che confronta i messaggi salvati con quelli ricevuti: andrebbe
+fatto con una rappresentazione «ridotta» esplicita, non di nascosto.
+
+Il mobile non ha lo stesso difetto: `app.dart` costruisce già solo i
+`MessageView` della sessione mostrata. La sua lentezza viene dal trasporto —
+`companion.dart` si abbona all'intera sottoraccolta `messages` ordinata per
+`sequence`, quindi scarica tutta la cronologia a ogni apertura sotto le regole di
+lettura dei contratti §1. È un lavoro a sé (paginazione della sottoraccolta più
+revisione di quelle regole) e non è stato aperto a metà qui.
+
+Verifiche: `tests/agents-session-render.cjs` (480 messaggi in 12 sessioni),
+`tests/agents-sessions.cjs` e `tests/agents-chat.cjs` aggiornati alle nuove
+asserzioni sul DOM, suite nativa invariata.
