@@ -662,9 +662,7 @@ fn toast_activated(app: &tauri::AppHandle, activation: crate::agent_notice::Acti
 /// Brings the window forward on a chat, like a click on a completion notification.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn open_chat_window(app: &tauri::AppHandle, conversation: &str) {
-    let Some(window) = app.get_window("main") else { return };
-    let _ = window.unminimize(); let _ = window.show(); let _ = window.set_focus();
-    if !conversation.is_empty() { let _ = window.emit("open-conversation", conversation); }
+    crate::tray_mode::open(app, Some(conversation));
 }
 
 /// Text written in a toast: sent to the chat like a message typed on this computer (it steers the
@@ -826,13 +824,17 @@ pub fn start(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             pause(1).await;
+            if crate::tray_mode::active() {continue;}
             publish_live(&live_publisher,&live).await;
         }
     });
     let heartbeat=app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            if let Err(e)=heartbeat_once(&heartbeat).await {eprintln!("Companion heartbeat: {e}");}
+            // Dictation-only mode: the phone sees this computer offline until the window opens.
+            if !crate::tray_mode::active() {
+                if let Err(e)=heartbeat_once(&heartbeat).await {eprintln!("Companion heartbeat: {e}");}
+            }
             pause(15).await;
         }
     });
@@ -841,6 +843,7 @@ pub fn start(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut recovered:Option<String>=None;
         loop {
+            if crate::tray_mode::active() {pause(5).await;continue;}
             if let Err(e)=poll(&app,boot_time,&mut recovered).await {eprintln!("Companion relay: {e}");}
             pause(poll_interval(is_hot(data::now_millis()))).await;
         }

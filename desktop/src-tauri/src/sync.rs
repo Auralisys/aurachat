@@ -123,7 +123,9 @@ fn start(app: &tauri::AppHandle, uid: &str) {
         let mut last_pull = 0u64;
         let mut marker_checked_at = None;
         while !flag.load(Ordering::SeqCst) {
-            match tick(&app, &uid, &mut last_pull, &mut marker_checked_at).await {
+            // Dictation-only mode keeps the network quiet; opening the window wakes this loop.
+            let result = if crate::tray_mode::active() { Ok(None) } else { tick(&app, &uid, &mut last_pull, &mut marker_checked_at).await };
+            match result {
                 Ok(Some(status)) => { let _ = app.emit("sync-status", status); }
                 Ok(None) => {}
                 Err(error) if error == "session_changed" => break,

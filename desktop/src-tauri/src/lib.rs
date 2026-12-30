@@ -10,6 +10,8 @@ mod mcp;
 mod mcp_oauth;
 mod skills;
 mod speech;
+mod dictation;
+mod tray_mode;
 mod tts;
 mod media;
 mod videos;
@@ -1670,10 +1672,19 @@ fn capture_window(window: &tauri::Window) {
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    tray_mode::open(app, None);
+}
+
+/// "Esci" in the tray menu, or closing the window when it should not stay in the tray.
+fn quit_app(app: &tauri::AppHandle) {
+    app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = save_window_state(handle.state::<AppState>()).await {
+            eprintln!("Window layout save failed: {error}");
+        }
+        handle.exit(0);
+    });
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -1695,16 +1706,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
-            "quit" => {
-                app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = save_window_state(handle.state::<AppState>()).await {
-                        eprintln!("Window layout save failed: {error}");
-                    }
-                    handle.exit(0);
-                });
-            }
+            "quit" => quit_app(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -1725,9 +1727,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app,_,_| {
-            if let Some(window)=app.get_window("main") {let _=window.show();let _=window.set_focus();}
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app,_,_| tray_mode::open(app, None)))
         .manage(std::sync::Arc::new(managed_shells::Shells::default()))
         .manage(std::sync::Arc::new(media::Media::default()))
         .manage(approvals::Approvals::default())
@@ -1746,6 +1746,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // macOS defaults to a Launch Agent in ~/Library/LaunchAgents; Windows uses the Run registry key.
+        .plugin(tauri_plugin_autostart::Builder::new().arg(dictation::AUTOSTART_ARG).build())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let config = AppConfig::load(&config_dir);
@@ -1786,12 +1788,17 @@ pub fn run() {
             let handle=app.handle().clone();
             tauri_plugin_notification::NotificationExt::notification(app.handle()).on_action(move |action| {
                 if action.action_id()!="tap" {return;}
-                let Some(window)=handle.get_window("main") else {return;};
-                let _=window.unminimize();let _=window.show();let _=window.set_focus();
-                if let Some(id)=action.notification().and_then(|n|n.extra().get("conversation_id")).and_then(|v|v.as_str()).filter(|id|!id.is_empty()) {
-                    let _=window.emit("open-conversation",id);
-                }
+                let id=action.notification().and_then(|n|n.extra().get("conversation_id")).and_then(|v|v.as_str()).map(str::to_string);
+                let handle=handle.clone();
+                // Toast callbacks arrive off the main thread; recreating the window must not.
+                let _=handle.clone().run_on_main_thread(move || tray_mode::open(&handle, id.as_deref()));
             })?;
+            app.manage(dictation::Dictation::load(&app.state::<AppState>().config_dir));
+            dictation::start(app.handle());
+            let autostart = app.state::<dictation::Dictation>().prefs().autostart;
+            if let Err(error) = dictation::apply_autostart(app.handle(), &autostart) { eprintln!("Login item: {error}"); }
+            // Started at login in the tray: the window is released right away and only dictation runs.
+            if autostart == "minimized" && dictation::started_at_login() { tray_mode::enter(app.handle()); }
             companion::start(app.handle());
             // v3:agents — Super agent timers (report cadences) and waits of their turns.
             super_agents::start(app.handle().clone());
@@ -1812,11 +1819,11 @@ pub fn run() {
                     .quitting
                     .load(Ordering::SeqCst);
                 if !quitting {
-                    // La chiusura della finestra nasconde nel tray: il processo
-                    // resta in background. Si esce solo dal menu del tray ("Esci").
-                    if let Err(error)=window.emit("dictation-cancel",()) {eprintln!("Cannot cancel dictation on close: {error}");}
-                    let _ = window.hide();
+                    // Closing leaves only dictation in the tray unless the user chose to quit on close.
                     api.prevent_close();
+                    if window.label() != "main" { let _ = window.hide(); }
+                    else if window.state::<dictation::Dictation>().prefs().close_to_tray { tray_mode::close_requested(window); }
+                    else { quit_app(window.app_handle()); }
                 }
             }
         })
@@ -1882,6 +1889,9 @@ pub fn run() {
             ,speech_model_status, download_speech_model, cancel_speech_download, remove_speech_model, prepare_speech_model, transcribe_audio, preview_audio
             ,tts_model_status, download_tts_model, cancel_tts_download, remove_tts_model, prepare_tts_model, synthesize_tts
             ,pause_dictation_media, resume_dictation_media
+            ,dictation::dictation_prefs, dictation::set_dictation_prefs, dictation::dictation_history, dictation::delete_dictation_entry
+            ,dictation::clear_dictation_history, dictation::copy_dictation_text, dictation::preview_dictation_sound, dictation::speech_models, dictation::select_speech_model
+            ,tray_mode::minimize_prompt_seen, tray_mode::minimize_choice, tray_mode::take_pending_conversation
             // v3:agents
             ,super_agents::commands::agent_mark_read
             ,super_agents::commands::agents_list, super_agents::commands::agent_get, super_agents::commands::agent_create, super_agents::commands::agent_update, super_agents::commands::agent_set_state, super_agents::commands::agent_delete_preview, super_agents::commands::agent_delete, super_agents::commands::agent_open_chat, super_agents::commands::team_chat_open, super_agents::commands::agent_release_chat, super_agents::commands::agent_close_session, super_agents::commands::agents_org, super_agents::commands::agent_boss_options, super_agents::commands::agent_route, super_agents::commands::agent_profile_versions, super_agents::commands::agent_profile_propose, super_agents::commands::agent_profile_apply, super_agents::commands::agent_profile_reject, super_agents::commands::agent_profile_restore, super_agents::commands::agent_memory_search, super_agents::commands::agent_memory_add, super_agents::commands::agent_memory_forget, super_agents::commands::agent_examples, super_agents::commands::agent_example_add, super_agents::commands::agent_examples_run, super_agents::commands::agent_journal, super_agents::commands::agent_messages, super_agents::commands::agent_mandate_grant, super_agents::commands::agent_mandate_revoke, super_agents::commands::agent_permission_mode, super_agents::commands::set_agent_permission_mode, super_agents::commands::agent_package_get, super_agents::commands::agent_package_apply, super_agents::commands::agent_package_reject, super_agents::commands::clients_list, super_agents::commands::client_create, super_agents::commands::client_update, super_agents::commands::client_delete, super_agents::commands::client_trait_delete, super_agents::commands::client_unlink
@@ -1894,6 +1904,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di AuraChat")
         .run(|app, event| {
+            // Destroying the last window keeps the process alive for dictation; only "Esci" quits.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
+                if !app.state::<AppState>().quitting.load(Ordering::SeqCst) { api.prevent_exit(); }
+            }
+            // macOS: clicking the Dock icon while only dictation runs opens the window again.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = &event { tray_mode::open(app, None); }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<terminal::Terminals>().close_all();
                 app.state::<std::sync::Arc<managed_shells::Shells>>().stop_all();

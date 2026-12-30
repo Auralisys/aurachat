@@ -2489,6 +2489,15 @@ async function init() {
     if (findConversation(payload) && state.config.firebase_auth_set) {showView('chat');openConversation(payload);}
     else pendingConversationLink = payload;
   });
+  // A notification clicked while only dictation was running: the chat it named opens now.
+  try {
+    const pending = await invoke('take_pending_conversation');
+    if (typeof pending === 'string' && pending) {
+      if (findConversation(pending) && state.config.firebase_auth_set) {showView('chat');openConversation(pending);}
+      else pendingConversationLink = pending;
+    }
+  } catch (error) { console.warn('Pending conversation unavailable:', error); }
+  setupDictation();
   await appWindow.listen('window-geometry-changed', () => {
     clearTimeout(windowSaveTimer);
     windowSaveTimer = setTimeout(saveWindowState, 1000);

@@ -259,6 +259,15 @@ impl Tts {
         Ok(status)
     }
 
+    /// Releases the voice weights until the next synthesis loads them again.
+    pub fn unload(&self) -> Result<(), String> {
+        let guard = self.operation()?;
+        *self.model.lock().map_err(|_| "tts_engine")? = None;
+        self.loaded.store(false, Ordering::SeqCst);
+        drop(guard);
+        Ok(())
+    }
+
     pub fn remove(&self) -> Result<ModelStatus, String> {
         let guard = self.operation()?;
         *self.model.lock().map_err(|_| "tts_engine")? = None;

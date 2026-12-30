@@ -85,6 +85,19 @@ Quando cambia un comportamento, aggiornare insieme codice e nota. Quando si
 trova un difetto, aggiungerlo a [[Problemi noti]] con il rimando alla nota dove
 è descritto.
 
+## Desktop 0.3.2 — 30 dicembre 2026
+
+Dettatura ovunque come Superwhisper: **Ctrl+Spazio** in qualsiasi app registra,
+mostra una pillola di ascolto, trascrive in locale con Whisper e incolla il
+testo nel campo attivo lasciandolo negli appunti, con segnale sonoro e musica in
+pausa. Chiudendo la finestra AuraChat resta nell'area di notifica come sola
+dettatura (da circa 4,6 GB a circa 120 MB), con un avviso se ci sono lavori in
+corso. In Impostazioni: modello voce, ultime dettature con limite, chiusura
+nell'area di notifica e avvio con il sistema (spento, ridotto, finestra aperta).
+La dettatura ovunque è solo Windows; su macOS il resto va ancora provato.
+Superwhisper va chiuso o deve usare un'altra scorciatoia. Dettagli in
+[[Desktop gateway - Tauri]].
+
 ## Desktop — 7 dicembre 2026
 
 Su `main` e installata su questo PC come build 0.3.0; non è ancora in una

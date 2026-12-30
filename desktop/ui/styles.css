@@ -799,6 +799,22 @@ button:active:not(:disabled) { filter:brightness(1.15); }
 .voice-tts-choice { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:16px; color:var(--c-text-muted); font-size:13px; }
 .voice-tts-choice select { min-width:150px; padding:7px 28px 7px 10px; border:1px solid var(--c-soft-border); border-radius:8px; background:var(--c-hover); color:var(--c-text); }
 .voice-tts-choice select:focus-visible { outline:2px solid var(--c-accent); outline-offset:2px; }
+.dictation-card .preference-row { padding:12px 0; font-size:13px; }
+.dictation-card .preference-row input,#minimize-confirm,#close-to-tray { flex-shrink:0; width:20px; height:20px; accent-color:var(--c-accent); }
+.dictation-card .preference-row input[type=range] { width:160px; }
+.dictation-card .preference-row input[type=range]:disabled { opacity:.45; }
+.dictation-history-head { display:flex; align-items:center; justify-content:space-between; margin-top:20px; }
+.dictation-history-head button,.dictation-history-actions button { padding:5px 10px; border-radius:8px; background:var(--c-hover); color:var(--c-text); font-size:12px; }
+.dictation-history-head button:hover,.dictation-history-actions button:hover { filter:brightness(1.2); }
+.dictation-history { list-style:none; margin:10px 0 0; padding:0; max-height:360px; overflow-y:auto; }
+.dictation-history li { display:grid; grid-template-columns:1fr auto; gap:4px 12px; padding:10px 0; border-top:1px solid var(--c-border); }
+.dictation-history p { grid-column:1; margin:0; font-size:13px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.dictation-history-meta { grid-column:1; color:var(--c-text-muted); font-size:11px; }
+.dictation-history-actions { grid-column:2; grid-row:1 / span 2; display:flex; align-items:flex-start; gap:6px; }
+.settings-note { margin-top:8px; color:var(--c-text-muted); font-size:12px; line-height:1.6; }
+.minimize-activities { margin:12px 0 0; padding-left:18px; font-size:13px; line-height:1.7; color:var(--c-text); }
+.minimize-activities span { margin-left:6px; color:var(--c-text-muted); font-size:12px; }
+.minimize-activity--paused { color:var(--c-text-muted); }
 .voice-privacy { margin-top:20px; line-height:1.6; color:var(--c-text-muted); }
 .voice-source { display:inline-block; margin-top:12px; color:var(--c-text-muted); text-decoration:underline; }
 .voice-recording { display:flex; align-items:center; gap:10px; min-width:0; flex:1; }

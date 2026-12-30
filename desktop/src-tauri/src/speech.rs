@@ -3,27 +3,41 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use transcribe_rs::whisper_cpp::{WhisperEngine, WhisperInferenceParams};
 
-// Whisper Large v3 (GGML, f16) from the whisper.cpp model repository, pinned by revision and hash.
+// Whisper GGML weights from the whisper.cpp model repository, pinned by revision and hash.
 const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
-const MODEL: &str = "ggml-large-v3.bin";
-const FILES: &[(&str, u64, &str)] = &[
-    (MODEL, 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
-];
 const LEGACY_DIR: &str = "models/cohere-int4-2c870f89";
+const SELECTION_FILE: &str = "speech-model.txt";
 
-#[derive(Clone, Serialize)]
-pub struct ModelStatus { pub ready: bool, pub busy: bool, pub loading: bool, pub loaded: bool, pub downloaded: u64, pub total: u64 }
+pub struct ModelInfo { pub id: &'static str, file: &'static str, size: u64, sha256: &'static str }
+/// Large v3 stays the default so existing installs keep their model; the others trade accuracy for memory.
+pub const MODELS: &[ModelInfo] = &[
+    ModelInfo { id: "large-v3", file: "ggml-large-v3.bin", size: 3095033483, sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2" },
+    ModelInfo { id: "large-v3-turbo", file: "ggml-large-v3-turbo.bin", size: 1624555275, sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69" },
+    ModelInfo { id: "large-v3-turbo-q5_0", file: "ggml-large-v3-turbo-q5_0.bin", size: 574041195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
+    ModelInfo { id: "small-q5_1", file: "ggml-small-q5_1.bin", size: 190085487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" },
+];
+
+fn model_info(id: &str) -> Option<&'static ModelInfo> { MODELS.iter().find(|m| m.id == id) }
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ModelStatus { pub ready: bool, pub busy: bool, pub loading: bool, pub loaded: bool, pub downloaded: u64, pub total: u64, pub model: &'static str }
+
+#[derive(Serialize)]
+pub struct ModelChoice { pub id: &'static str, pub size: u64, pub ready: bool, pub selected: bool }
 
 #[derive(Debug, Serialize)]
 pub struct Preview { pub text: String, pub committed: String, pub advance: usize }
 
 pub struct Speech {
-    root: PathBuf,
+    config_dir: PathBuf,
+    selected: Mutex<&'static ModelInfo>,
     busy: AtomicBool,
     cancel: AtomicBool,
     loading: AtomicBool,
     loaded: AtomicBool,
     model: Mutex<Option<WhisperEngine>>,
+    /// Model whose file this process already hashed.
+    verified: Mutex<Option<&'static str>>,
 }
 struct Operation<'a>(&'a AtomicBool);
 impl Drop for Operation<'_> { fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); } }
@@ -37,19 +51,48 @@ impl Speech {
         // Cohere Transcribe was replaced by Whisper: reclaim its ~2 GB in the background.
         let legacy = config_dir.join(LEGACY_DIR);
         if legacy.exists() { std::thread::spawn(move || { let _ = fs::remove_dir_all(legacy); }); }
-        Self { root: config_dir.join("models/whisper-large-v3-5359861c"), busy: AtomicBool::new(false), cancel: AtomicBool::new(false), loading: AtomicBool::new(false), loaded: AtomicBool::new(false), model: Mutex::new(None) }
+        let selected = fs::read_to_string(config_dir.join(SELECTION_FILE)).ok().and_then(|id| model_info(id.trim())).unwrap_or(&MODELS[0]);
+        Self { config_dir: config_dir.to_path_buf(), selected: Mutex::new(selected), busy: AtomicBool::new(false), cancel: AtomicBool::new(false), loading: AtomicBool::new(false), loaded: AtomicBool::new(false), model: Mutex::new(None), verified: Mutex::new(None) }
     }
+    fn info(&self) -> &'static ModelInfo { *self.selected.lock().unwrap() }
+    fn root_of(&self, info: &ModelInfo) -> PathBuf { self.config_dir.join(format!("models/whisper-{}-{}", info.id, &REVISION[..8])) }
+    fn root(&self) -> PathBuf { self.root_of(self.info()) }
     fn operation(&self) -> Result<Operation<'_>, String> {
         self.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).map_err(|_| "speech_busy")?;
         Ok(Operation(&self.busy))
     }
+    fn installed(&self, info: &ModelInfo) -> bool {
+        let root = self.root_of(info);
+        fs::metadata(root.join(info.file)).is_ok_and(|m| m.len() == info.size) && fs::read_to_string(root.join("verified")).is_ok_and(|s| s == REVISION)
+    }
     pub fn status(&self) -> ModelStatus {
-        let complete = FILES.iter().all(|(name, size, _)| fs::metadata(self.root.join(name)).is_ok_and(|m| m.len() == *size));
-        let downloaded = FILES.iter().map(|(name, size, _)| {
-            let final_size = fs::metadata(self.root.join(name)).map_or(0, |m| m.len());
-            if final_size == *size { *size } else { fs::metadata(self.root.join(format!("{name}.part"))).map_or(0, |m| m.len().min(*size)) }
-        }).sum();
-        ModelStatus { ready: complete && fs::read_to_string(self.root.join("verified")).is_ok_and(|s| s == REVISION), busy: self.busy.load(Ordering::SeqCst), loading: self.loading.load(Ordering::SeqCst), loaded: self.loaded.load(Ordering::SeqCst), downloaded, total: FILES.iter().map(|f| f.1).sum() }
+        let info = self.info();
+        let root = self.root_of(info);
+        let final_size = fs::metadata(root.join(info.file)).map_or(0, |m| m.len());
+        let downloaded = if final_size == info.size { info.size } else { fs::metadata(root.join(format!("{}.part", info.file))).map_or(0, |m| m.len().min(info.size)) };
+        ModelStatus { ready: self.installed(info), busy: self.busy.load(Ordering::SeqCst), loading: self.loading.load(Ordering::SeqCst), loaded: self.loaded.load(Ordering::SeqCst), downloaded, total: info.size, model: info.id }
+    }
+    pub fn models(&self) -> Vec<ModelChoice> {
+        let selected = self.info().id;
+        MODELS.iter().map(|m| ModelChoice { id: m.id, size: m.size, ready: self.installed(m), selected: m.id == selected }).collect()
+    }
+    /// Switches the model used by every dictation; the loaded weights are released.
+    pub fn select(&self, id: &str) -> Result<ModelStatus, String> {
+        let info = model_info(id).ok_or("speech_model_unknown")?;
+        let guard = self.operation()?;
+        *self.model.lock().map_err(|_| "speech_engine")? = None;
+        self.loaded.store(false, Ordering::SeqCst);
+        *self.selected.lock().unwrap() = info;
+        fs::create_dir_all(&self.config_dir).map_err(|e| e.to_string())?;
+        fs::write(self.config_dir.join(SELECTION_FILE), info.id).map_err(|e| e.to_string())?;
+        drop(guard); Ok(self.status())
+    }
+    /// Frees the weights (several GB for Large v3) until the next transcription loads them again.
+    pub fn unload(&self) -> Result<(), String> {
+        let guard = self.operation()?;
+        *self.model.lock().map_err(|_| "speech_engine")? = None;
+        self.loaded.store(false, Ordering::SeqCst);
+        drop(guard); Ok(())
     }
     pub fn cancel(&self) { self.cancel.store(true, Ordering::SeqCst); }
     fn check_cancel(&self) -> Result<(), String> { if self.cancel.load(Ordering::SeqCst) { Err("speech_cancelled".into()) } else { Ok(()) } }
@@ -71,13 +114,14 @@ impl Speech {
     pub async fn download(&self, progress: impl Fn(ModelStatus)) -> Result<ModelStatus, String> {
         let guard = self.operation()?;
         self.cancel.store(false, Ordering::SeqCst);
-        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let (info, root) = (self.info(), self.root());
+        let (name, size, checksum) = (info.file, info.size, info.sha256);
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
-        for &(name, size, checksum) in FILES {
+        let target = root.join(name);
+        if !(fs::metadata(&target).is_ok_and(|m| m.len() == size) && self.verify(&target, checksum).is_ok()) {
             self.check_cancel()?;
-            let target = self.root.join(name);
-            if fs::metadata(&target).is_ok_and(|m| m.len() == size) && self.verify(&target, checksum).is_ok() { continue; }
-            let partial = self.root.join(format!("{name}.part"));
+            let partial = root.join(format!("{name}.part"));
             let mut offset = fs::metadata(&partial).map_or(0, |m| m.len());
             if offset > size { fs::remove_file(&partial).map_err(|e| e.to_string())?; offset = 0; }
             if offset < size {
@@ -110,8 +154,9 @@ impl Speech {
             fs::rename(&partial, &target).map_err(|e| e.to_string())?;
             progress(self.status());
         }
-        fs::write(self.root.join("LICENSE.txt"), include_str!("../../ui/vendor/whisper-MIT.txt")).map_err(|e| e.to_string())?;
-        fs::write(self.root.join("verified"), REVISION).map_err(|e| e.to_string())?;
+        fs::write(root.join("LICENSE.txt"), include_str!("../../ui/vendor/whisper-MIT.txt")).map_err(|e| e.to_string())?;
+        fs::write(root.join("verified"), REVISION).map_err(|e| e.to_string())?;
+        *self.verified.lock().unwrap() = Some(info.id);
         drop(guard);
         let status = self.status(); progress(status.clone()); Ok(status)
     }
@@ -120,24 +165,25 @@ impl Speech {
         let guard = self.operation()?;
         *self.model.lock().map_err(|_| "speech_engine")? = None;
         self.loaded.store(false, Ordering::SeqCst);
-        for &(name, _, _) in FILES {
-            for path in [self.root.join(name), self.root.join(format!("{name}.part"))] {
-                if path.exists() { fs::remove_file(path).map_err(|e| e.to_string())?; }
-            }
+        *self.verified.lock().unwrap() = None;
+        let (info, root) = (self.info(), self.root());
+        for path in [root.join(info.file), root.join(format!("{}.part", info.file)), root.join("LICENSE.txt"), root.join("verified")] {
+            if path.exists() { fs::remove_file(path).map_err(|e| e.to_string())?; }
         }
-        let license=self.root.join("LICENSE.txt");
-        if license.exists() { fs::remove_file(license).map_err(|e| e.to_string())?; }
-        let marker = self.root.join("verified");
-        if marker.exists() { fs::remove_file(marker).map_err(|e| e.to_string())?; }
         drop(guard); Ok(self.status())
     }
 
     fn load_model(&self, model: &mut Option<WhisperEngine>) -> Result<(), String> {
         if model.is_none() {
             let _loading = Loading::new(&self.loading);
-            for &(name, _, hash) in FILES { self.verify(&self.root.join(name), hash)?; }
+            let (info, root) = (self.info(), self.root());
+            // Hashing 3 GB takes seconds: once per model and process is enough to catch a damaged file.
+            if *self.verified.lock().unwrap() != Some(info.id) {
+                self.verify(&root.join(info.file), info.sha256)?;
+                *self.verified.lock().unwrap() = Some(info.id);
+            }
             self.check_cancel()?;
-            *model = Some(WhisperEngine::load(&self.root.join(MODEL)).map_err(|e| format!("speech_engine: {e}"))?);
+            *model = Some(WhisperEngine::load(&root.join(info.file)).map_err(|e| format!("speech_engine: {e}"))?);
             self.loaded.store(true, Ordering::SeqCst);
         }
         Ok(())
@@ -253,14 +299,28 @@ mod tests {
     #[test] fn partial_model_is_never_ready() {
         let root = std::env::temp_dir().join(format!("aurachat-speech-test-{}", std::process::id()));
         let service = Speech::new(&root);
-        fs::create_dir_all(&service.root).unwrap();
-        fs::write(service.root.join(format!("{MODEL}.part")), "partial").unwrap();
+        let file = MODELS[0].file;
+        fs::create_dir_all(service.root()).unwrap();
+        fs::write(service.root().join(format!("{file}.part")), "partial").unwrap();
         assert!(!service.status().ready); assert_eq!(service.status().downloaded, 7);
         assert!(!service.status().loading && !service.status().loaded);
         assert_eq!(service.prepare().unwrap_err(), "speech_model_missing");
-        assert!(service.verify(&service.root.join(format!("{MODEL}.part")), "wrong").is_err());
+        assert!(service.verify(&service.root().join(format!("{file}.part")), "wrong").is_err());
         let guard = service.operation().unwrap(); assert!(service.remove().is_err()); drop(guard);
-        service.remove().unwrap(); fs::remove_dir(&service.root).unwrap(); fs::remove_dir(root.join("models")).unwrap(); fs::remove_dir(root).unwrap();
+        service.remove().unwrap(); fs::remove_dir(service.root()).unwrap(); fs::remove_dir(root.join("models")).unwrap(); fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn model_choice_persists_and_keeps_large_v3_where_it_was() {
+        let root = std::env::temp_dir().join(format!("aurachat-speech-choice-{}", std::process::id()));
+        let service = Speech::new(&root);
+        assert_eq!(service.status().model, "large-v3");
+        assert!(service.root().ends_with("models/whisper-large-v3-5359861c"));
+        assert_eq!(service.select("unknown").unwrap_err(), "speech_model_unknown");
+        let guard = service.operation().unwrap(); assert_eq!(service.select("small-q5_1").unwrap_err(), "speech_busy"); drop(guard);
+        let status = service.select("large-v3-turbo-q5_0").unwrap();
+        assert_eq!((status.model, status.total, status.ready), ("large-v3-turbo-q5_0", 574041195, false));
+        assert_eq!(Speech::new(&root).status().model, "large-v3-turbo-q5_0");
+        assert_eq!(service.models().iter().filter(|m| m.selected).count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test] #[ignore = "downloads 3 GB and runs real Whisper inference; AURACHAT_TEST_WAV required"]
     fn real_download_and_transcription() {

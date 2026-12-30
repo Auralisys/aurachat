@@ -647,7 +647,7 @@ fn watch(app: tauri::AppHandle) {
         let uid = state.firestore.uid();
         if uid != last_uid { dirty = true; }
         let since = last_scan.map(|t| t.elapsed());
-        let due = since.is_none_or(|s| s >= Duration::from_secs(60) || (dirty && s >= Duration::from_secs(5)));
+        let due = !crate::tray_mode::active() && since.is_none_or(|s| s >= Duration::from_secs(60) || (dirty && s >= Duration::from_secs(5)));
         if due {
             if let Some(uid) = &uid {
                 last_scan = Some(Instant::now());

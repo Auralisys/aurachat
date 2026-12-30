@@ -198,6 +198,8 @@ pub fn start(app: tauri::AppHandle) {
         let mut resumed: Option<String> = None;
         loop {
             tokio::time::sleep(TICK).await;
+            // Agents stay asleep while AuraChat runs as dictation only; overdue timers fire on reopening.
+            if crate::tray_mode::active() { continue; }
             let state = app.state::<crate::AppState>();
             let Some(owner) = state.firestore.uid() else { continue };
             let Ok(db) = state.store.db(&owner) else { continue };

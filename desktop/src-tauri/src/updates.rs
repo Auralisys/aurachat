@@ -33,7 +33,8 @@ pub async fn check_app_update(
         return Ok(Some(AvailableUpdate { version: update.version.clone() }));
     }
     if updates.ready.load(Ordering::SeqCst) {
-        return Err("Update check is only available before starting the gateway.".into());
+        // The gate already passed in this process: a window recreated after dictation-only mode enters directly.
+        return Ok(None);
     }
     let update = app.updater_builder().timeout(Duration::from_secs(15))
         .build().map_err(|e| e.to_string())?.check().await.map_err(|error| {

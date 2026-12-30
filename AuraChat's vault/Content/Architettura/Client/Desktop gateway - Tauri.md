@@ -3232,3 +3232,70 @@ subito dopo, vedi [[Companion mobile - Flutter]] del 9 dicembre 2026.
 Verifiche: `tests/agents-session-render.cjs` (480 messaggi in 12 sessioni),
 `tests/agents-sessions.cjs` e `tests/agents-chat.cjs` aggiornati alle nuove
 asserzioni sul DOM, suite nativa invariata.
+
+## Dettatura ovunque e modalità nell'area di notifica — 30 dicembre 2026
+
+Obiettivo: replicare Superwhisper dentro AuraChat, senza un secondo programma.
+**Ctrl+Spazio** in qualsiasi applicazione avvia la registrazione, una pillola
+in basso al centro mostra che sta ascoltando, Whisper trascrive in locale e il
+testo viene incollato nel campo attivo e lasciato negli appunti. Un tocco avvia
+e ferma; tenendo premuto si parla finché si rilascia (push to talk); Esc annulla.
+
+**Architettura (solo Windows).** `dictation.rs` contiene preferenze, cronologia
+e comandi; `dictation/native.rs` è un thread nativo con il proprio message loop
+che possiede `RegisterHotKey`, il microfono (`dictation/audio.rs`, cpal) e la
+pillola (`dictation/overlay.rs`, finestra layered disegnata in software, mai
+attivata e trasparente ai clic, così il campo di testo resta a fuoco). Non
+dipende dalla webview: funziona anche con la finestra chiusa. L'incolla
+(`dictation/insert.rs`) scrive negli appunti e invia Ctrl+V con `SendInput`; una
+finestra in esecuzione come amministratore rifiuta l'input simulato, quindi il
+testo resta solo negli appunti e una notifica lo spiega. Il caricamento dei pesi
+parte insieme alla registrazione. Un segnale breve (`dictation/sound.rs`, tono
+sintetizzato in memoria, volume regolabile) segna inizio e fine; la musica e i
+video in riproduzione vengono messi in pausa e ripresi con `media.rs`, lo stesso
+meccanismo della dettatura in chat. I suoni di Superwhisper (`Start.m4a`,
+`Stop.m4a`, incorporati nel suo eseguibile) non sono stati copiati: sono asset
+proprietari.
+
+**Superwhisper e la scorciatoia.** Superwhisper intercetta Ctrl+Spazio con un
+hook di tastiera di basso livello: `RegisterHotKey` riesce comunque, ma il tasto
+non arriva ad AuraChat. Va chiuso o va cambiata la sua scorciatoia; AuraChat non
+può rilevare il conflitto.
+
+**Impostazioni → Voce.** Scelta del modello Whisper (catalogo in `speech.rs`),
+scorciatoia (Ctrl+Spazio, Ctrl+Maiusc+Spazio, Ctrl+Alt+Spazio, F9), lingua,
+incolla automatico, testo lasciato negli appunti, segnale e volume, pausa della
+musica, cronologia con limite (ultime 10/25/50/100, predefinito 10: oltre il
+limite la più vecchia viene eliminata, abbassarlo taglia subito anche il file
+`dictation-history.json`). Le preferenze stanno in `dictation.json` nella
+cartella dati.
+
+**Chiusura nell'area di notifica (`tray_mode.rs`).** Chiudere la finestra
+(opzione predefinita, disattivabile in Impostazioni → Generali) lascia AuraChat
+nell'area di notifica come sola dettatura: la webview viene distrutta, i modelli
+voce e Kokoro scaricati, sincronizzazione, companion, timer dei Super agents e
+registro delle sessioni si fermano finché la finestra non viene riaperta (icona,
+seconda istanza, notifica). Il modello Whisper caricato da una dettatura viene
+liberato dopo 5 minuti di inattività. Misurato sul PC di sviluppo: da circa
+586 MB di working set più 4 GB privati con il modello caricato a 118 MB / 66 MB
+con la finestra chiusa, 0 processi WebView2. Se ci sono chat in risposta,
+terminali, download o un outbox di sincronizzazione, un dialogo chiede se
+interromperli, aspettare che finiscano o annullare; i controlli programmati
+degli agenti sono elencati ma non bloccano. Il dialogo si può disattivare
+(predefinito: attivo) ricordando la scelta.
+
+**Avvio con il sistema** (Impostazioni → Generali): non avviare, avvia ridotto
+nell'area di notifica (solo dettatura, circa 45 MB), avvia con la finestra
+aperta. Usa `tauri-plugin-autostart` (chiave Run su Windows, Launch Agent su
+macOS) con l'argomento `--autostart`. Su macOS area di notifica, chiusura e
+avvio automatico sono implementati ma non ancora compilati né provati; la
+dettatura ovunque è solo Windows e la sua scheda resta nascosta.
+
+**Correzione collegata.** Riaprendo la finestra dall'area di notifica
+`check_app_update` mostrava «Controllo aggiornamenti non riuscito»: ora, se il
+gate degli aggiornamenti è già superato in questo processo, risponde subito.
+
+Verifiche: test Rust completi (395), `ui-smoke`, `voice-flow`,
+`settings-flow`, `window-state`, `question-dictation`, `sidebar-startup`,
+`background-chats`; prova reale con la build installata (registrazione,
+trascrizione, incolla, pausa di Spotify, cronologia, avvio ridotto, riapertura).

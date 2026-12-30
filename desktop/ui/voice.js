@@ -893,7 +893,7 @@ function setupLocalVoice() {
     voice.downloading = true; $('#voice-error').textContent = ''; await refreshSpeechModel();
     try { renderSpeechModel(await invoke('download_speech_model')); }
     catch (error) { if (!String(error).includes('speech_cancelled')) $('#voice-error').textContent = voiceError(error); }
-    finally { voice.downloading = false; await refreshSpeechModel(); await warmSpeechModel(); }
+    finally { voice.downloading = false; await refreshSpeechModel(); refreshSpeechModels(); await warmSpeechModel(); }
   };
   $('#voice-download-cancel').onclick = async () => {
     $('#voice-download-cancel').disabled = true;
@@ -901,7 +901,7 @@ function setupLocalVoice() {
   };
   $('#voice-remove').onclick = async () => {
     $('#voice-error').textContent = '';
-    try { voice.loaded = false; renderSpeechModel(await invoke('remove_speech_model')); } catch (error) { $('#voice-error').textContent = voiceError(error); }
+    try { voice.loaded = false; renderSpeechModel(await invoke('remove_speech_model')); refreshSpeechModels(); } catch (error) { $('#voice-error').textContent = voiceError(error); }
   };
   $('#tts-download').onclick = async () => {
     if (voice.ttsDownloading) return;
@@ -920,7 +920,11 @@ function setupLocalVoice() {
     try { renderTtsModel(await invoke('remove_tts_model')); }
     catch (error) { $('#tts-error').textContent = voiceError(error); }
   };
-  appWindow.listen('speech-model-progress', event => renderSpeechModel(event.payload)).catch(() => {});
+  appWindow.listen('speech-model-progress', event => {
+    renderSpeechModel(event.payload);
+    // A finished download or another model selected changes the installed marks in the model list.
+    if (event.payload?.ready || (event.payload?.model && event.payload.model !== $('#speech-model-select').value)) refreshSpeechModels();
+  }).catch(() => {});
   appWindow.listen('tts-model-progress', event => renderTtsModel(event.payload)).catch(() => {});
   appWindow.listen('dictation-cancel', () => cancelVoice(true)).catch(error => console.error('Dictation close listener failed', error));
   window.addEventListener('pagehide', () => cancelVoice(true));

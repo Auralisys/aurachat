@@ -120,6 +120,12 @@ impl Shells {
         let entries: Vec<_> = self.entries.lock().unwrap().values().cloned().collect();
         for entry in entries { let _ = Self::stop_entry(&entry); }
     }
+
+    /// Every account's live processes; closing the window must not hide work still running.
+    pub fn running(&self) -> Vec<Snapshot> {
+        self.entries.lock().unwrap().values().map(|entry| entry.snapshot.lock().unwrap().clone())
+            .filter(|snapshot| snapshot.status == "running").collect()
+    }
 }
 
 #[cfg(test)]
