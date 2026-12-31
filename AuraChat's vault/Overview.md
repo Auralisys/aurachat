@@ -37,8 +37,10 @@ semplificati.
 
 **REA** — [[ChatGPT desktop - Analisi locale]], nella cartella `Content/REA`,
 documenta pacchetto analizzato, permessi, remoto, chat, baseline di 206 icone,
-evidenze e limiti. Estrazioni, sessioni e screenshot restano in `.artifact/`,
-solo locali e ignorati da Git.
+evidenze e limiti. [[Superwhisper - Analisi locale]] documenta come
+Superwhisper per Windows registra, incolla e gestisce le scorciatoie, base della
+dettatura ovunque di AuraChat. Estrazioni, sessioni e screenshot restano in
+`.artifact/`, solo locali e ignorati da Git.
 
 **Client** — [[Client - Overview]] descrive le due app:
 [[Desktop gateway - Tauri]] (gateway locale in Rust/Tauri) e
@@ -91,12 +93,16 @@ Dettatura ovunque come Superwhisper: **Ctrl+Spazio** in qualsiasi app registra,
 mostra una pillola di ascolto, trascrive in locale con Whisper e incolla il
 testo nel campo attivo lasciandolo negli appunti, con segnale sonoro e musica in
 pausa. Chiudendo la finestra AuraChat resta nell'area di notifica come sola
-dettatura (da circa 4,6 GB a circa 120 MB), con un avviso se ci sono lavori in
-corso. In Impostazioni: modello voce, ultime dettature con limite, chiusura
+dettatura: 115 MB di RAM a riposo contro i 941 MB misurati per Superwhisper
+(stessa grandezza, working set), con un avviso se ci sono lavori in corso. In
+Impostazioni: modello voce, ultime dettature con limite, chiusura
 nell'area di notifica e avvio con il sistema (spento, ridotto, finestra aperta).
 La dettatura ovunque è solo Windows; su macOS il resto va ancora provato.
-Superwhisper va chiuso o deve usare un'altra scorciatoia. Dettagli in
-[[Desktop gateway - Tauri]].
+Superwhisper va chiuso o deve usare un'altra scorciatoia. Pubblicata per Windows
+il 30 dicembre 2026 (release `v0.3.2`, commit `ed1564a`); il Mac segue con lo
+script consueto. Dettagli in [[Desktop gateway - Tauri]], analisi di partenza in
+[[Superwhisper - Analisi locale]], pubblicazione in [[Build e distribuzione]],
+limiti aperti in [[Problemi noti]].
 
 ## Desktop — 7 dicembre 2026
 

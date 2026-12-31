@@ -308,6 +308,60 @@ i browser degli utenti restano sui file vecchi. Build firmata 0.3.0 con
 l'estensione installata su questo PC con `install-prod.ps1 -SkipBuild`; la
 release v0.3.0 pubblicata non è stata sostituita.
 
+### Dettatura ovunque: Windows 0.3.2 pubblicata — 30 dicembre 2026
+
+Release della dettatura con Ctrl+Spazio e della modalità nell'area di notifica
+(vedi [[Desktop gateway - Tauri]]). Commit `8fdb21d` (funzione) e `ed1564a`
+(versione 0.3.2), pubblicati su `main` e come release
+[v0.3.2](https://github.com/Auralisys/aurachat/releases/tag/v0.3.2) con
+installer, firma e `latest.json` per Windows. Il Mac si compila e si pubblica a
+parte con lo script consueto.
+
+**Ambiente di build.** Visual Studio 18 è stato rimosso e `vcvars64` non c'è
+più. Le variabili si impostano a mano in PowerShell:
+- MSVC Build Tools 2022 `14.44.35207` e Windows SDK `10.0.26100.0` in `PATH`,
+  `INCLUDE`, `LIB`;
+- Ninja (installato con pip nella cartella `Scripts` dell'utente),
+  `CMAKE_GENERATOR=Ninja`, `CC`/`CXX=cl.exe`;
+- `BINDGEN_EXTRA_CLANG_ARGS` con gli include di MSVC e UCRT;
+- `CARGO_TARGET_DIR=C:\act` e `ORT_LIB_PATH` rimosso.
+
+**Problemi incontrati.**
+- La cache CMake di `whisper-rs-sys` puntava ancora a Visual Studio 18
+  («Generator Ninja does not support instance»). Si risolve cancellando
+  `C:\act\release\build\whisper-rs-sys-*\out\build` (lo stesso in `debug`).
+- `install-prod.ps1` cerca l'installer in `$env:CARGO_TARGET_DIR\release`,
+  altrimenti in `desktop\src-tauri\target\release`, dove resta un vecchio
+  `AuraChat_0.1.6_x64-setup.exe`. Senza la variabile ha installato
+  silenziosamente quella versione: impostare sempre `CARGO_TARGET_DIR=C:\act`
+  e controllare il nome dell'installer stampato.
+- L'aggiornamento NSIS con `/S /UPDATE /NS` è uscito con codice `2`; un `/S`
+  semplice ha installato correttamente.
+- `release.cjs --publish` rifiuta un albero Git sporco e richiede che
+  l'impronta dei sorgenti coincida con la ricevuta di build
+  (`C:\act\release\updater\build-receipt.json`). Il commit della versione va
+  fatto dopo la build, senza altre modifiche.
+- Push e pubblicazione vanno fatti con l'account Auralisys: togliere il
+  `GH_TOKEN` della sessione, impostare `GH_TOKEN` con
+  `gh auth token --user Auralisys`, poi
+  `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push origin main`
+  e `node desktop\scripts\release.cjs --skip-build --publish`.
+- In PowerShell 5.1 `Set-Content -Encoding UTF8` aggiunge il BOM: il messaggio
+  di commit va scritto con `UTF8Encoding($false)`.
+
+Verifiche: test di `release.cjs`, `release-publish.cjs` e `updates.cjs`
+passati prima della pubblicazione. Il tag `v0.3.2` punta a `ed1564a`; la
+release risulta «Latest».
+
+- SHA-256 di `AuraChat_0.3.2_x64-setup.exe` (53.174.711 byte, uguale alla
+  ricevuta di build):
+  `8dcdfc9c5494ef40ea51049a169504e2020ded61909533439fd865c124409f92`.
+- SHA-256 della firma `.sig`:
+  `bb06341ebcad4aa65fd194de349b774b36e9c1bf9c5eea4a909849bc6102994c`.
+- SHA-256 di `%LOCALAPPDATA%\AuraChat\aurachat.exe` installato (versione
+  `0.3.2`):
+  `ecf117937fa67fbe992e990d3bbd0cd2fa3bcc0ac44c1d0a68db5703b190a7e8`.
+
 ## Limiti
 
 La firma dell'updater non sostituisce la firma del sistema operativo: su Windows

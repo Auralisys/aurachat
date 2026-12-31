@@ -3284,6 +3284,22 @@ interromperli, aspettare che finiscano o annullare; i controlli programmati
 degli agenti sono elencati ma non bloccano. Il dialogo si può disattivare
 (predefinito: attivo) ricordando la scelta.
 
+**Consumo in background della 0.3.2 installata** (30 dicembre 2026, solo area
+di notifica, 0 processi WebView2):
+
+| Stato | Memoria privata nel working set | Working set | Memoria impegnata | Memoria video dedicata |
+|---|---|---|---|---|
+| Subito dopo una dettatura, modello caricato | 87,6 MB | 160,3 MB | 4.363 MB | 3.920 MB |
+| Dopo lo scarico per inattività (5 minuti) | 42,4 MB | 115,5 MB | 66,2 MB | 75,2 MB |
+
+La colonna «Memoria» di Gestione attività è la memoria privata nel working set;
+l'utente vi ha letto circa 70 MB. Superwhisper in background, misurato lo stesso
+giorno, occupava 941 MB di working set in 9 processi (7 WebView2): AuraChat a
+riposo ne usa circa un ottavo. Il costo vero di AuraChat è la memoria video del
+modello Whisper per 5 minuti dopo ogni dettatura; la dettatura successiva allo
+scarico ricarica i pesi ed è più lenta. Misure e analisi in
+[[Superwhisper - Analisi locale]].
+
 **Avvio con il sistema** (Impostazioni → Generali): non avviare, avvia ridotto
 nell'area di notifica (solo dettatura, circa 45 MB), avvia con la finestra
 aperta. Usa `tauri-plugin-autostart` (chiave Run su Windows, Launch Agent su

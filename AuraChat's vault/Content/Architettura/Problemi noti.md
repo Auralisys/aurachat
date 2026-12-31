@@ -214,3 +214,44 @@ repo la sotto-build Vulkan di `whisper.cpp` fallisce per la lunghezza dei
 percorsi (`cl.exe` non è long-path aware: `C1041` sul `.pdb`, oppure «No
 CMAKE_C_COMPILER» dal generatore Visual Studio). Non è un problema di Visual
 Studio 18. Dettagli in [[Desktop gateway - Tauri]] e [[Build e distribuzione]].
+
+## Dettatura ovunque e area di notifica — 30 dicembre 2026
+
+Limiti aperti della 0.3.2, verificati sul codice o nella prova reale. Dettagli
+in [[Desktop gateway - Tauri]] e [[Superwhisper - Analisi locale]].
+
+- **Conflitto con Superwhisper.** Il suo hook di tastiera di basso livello
+  intercetta Ctrl+Spazio prima di AuraChat; `RegisterHotKey` va a buon fine
+  comunque, quindi il conflitto non è rilevabile. Va chiuso Superwhisper o
+  scelta un'altra scorciatoia.
+- **Solo Windows.** La dettatura ovunque (`dictation/native.rs`) esiste solo su
+  Windows. Area di notifica, chiusura e avvio automatico su macOS sono scritti
+  ma non ancora compilati né provati.
+- **Uscire non avvisa.** Il dialogo sui lavori in corso (`tray_mode.rs`,
+  `close_requested`) compare solo chiudendo verso l'area di notifica. Con
+  «chiudi nell'area di notifica» disattivato, o con «Esci» dal menu
+  dell'icona, `quit_app` (`lib.rs`) chiude subito anche con chat, terminali o
+  sincronizzazione in corso.
+- **Memoria video.** Dopo una dettatura il modello Whisper resta caricato
+  (circa 3,9 GB di memoria video, 4,4 GB impegnati) finché non passano 5 minuti
+  senza dettature. Lo scarico automatico vale solo con la finestra chiusa: con
+  AuraChat aperto i pesi restano in memoria. La prima dettatura dopo lo scarico
+  è più lenta.
+- **Titolo del modello fisso.** La scheda Voce mostra sempre «Whisper Large v3»
+  (`voice.transcribe_title` in `it.json` ed `en.json`) anche se nel menu è
+  scelto un altro modello.
+- **Finestre da amministratore.** Non accettano l'input simulato: il testo
+  resta negli appunti e una notifica chiede di premere Ctrl+V. Anche Superwhisper
+  ha un messaggio per questo caso.
+- **Segnale di inizio nel microfono.** La cattura parte prima del suono di
+  inizio (`begin` in `dictation/native.rs`), quindi il segnale può finire nella
+  registrazione. Non è stato osservato nelle prove.
+- **Avvio ridotto.** La finestra principale non è nascosta in
+  `tauri.conf.json`: con «avvia ridotto» viene creata e subito distrutta da
+  `tray_mode::enter`. Un eventuale lampo non è stato verificato; l'avvio paga
+  comunque la creazione della webview.
+- **Installazione locale.** `install-prod.ps1` senza `CARGO_TARGET_DIR` installa
+  il vecchio installer 0.1.6 rimasto in `desktop\src-tauri\target`; l'update
+  NSIS con `/S /UPDATE /NS` è uscito con codice `2`. `vcvars64` non esiste più
+  dopo la rimozione di Visual Studio 18: l'ambiente si imposta a mano. Vedi
+  [[Build e distribuzione]].
